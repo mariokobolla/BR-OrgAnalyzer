@@ -164,20 +164,55 @@ describe('exportToMeetingMarkdown', () => {
     expect(reduced(30)).toContain('30 Verbleibsanfragen von 30 – Orientierungswert erreicht: Betriebsänderung prüfen (§§ 111 ff. BetrVG)')
   })
 
-  it('führt die Governance-Hinweise mit Fundstelle als eigenen Unterabschnitt, ohne Änderungen keine', () => {
+  it('führt die Bank-Governance mit Fundstelle als Abschnitt 6, ohne Befunde mit Leermeldung', () => {
     const markdown = exportMarkdown(IST, buildSoll())
-    expect(markdown).toContain('- **Governance-Hinweise zur Kompetenzordnung (nicht blockierend):** 3')
-    expect(markdown).toContain('### Governance-Hinweise zur Kompetenzordnung (nicht blockierend)')
-    expect(markdown).toContain('- **Planstellen: 6 → 7 (+1)** – Eine Mehrung der Planstellen erfordert eine Entscheidung des Vorstands')
     expect(markdown).toContain(
-      '*Fundstelle: Bankinterne Kompetenzordnung, Ziff. 5.1 „Einrichtung und Veränderung von Organisationseinheiten“: MaRisk AT 8.2*',
+      '- **Prüfung interne Bank-Governance (Kompetenzordnung, nicht blockierend):** 3 Hinweise – siehe Abschnitt 6',
     )
-    // Hinweise sind keine Entscheidungsfälle: Sie bringen keine zusätzlichen Ankreuzfelder mit.
+    expect(markdown).toContain('## 6. Prüfung interne Bank-Governance (bankinterne Kompetenzordnung)')
+    expect(markdown).toContain(
+      '- **Hinweis:** Planstellenmehrung (+1 Stelle): Erfordert zwingend Genehmigung von Personalvorstand und Fachvorstand ' +
+        '\\[Ziff. 5.1 Abs. 3 Kompetenzordnung\\].',
+    )
+    expect(markdown).toContain(
+      '- **Hinweis:** Grading-Committee erforderlich: Bei Änderung/Neuschaffung der AT-Stelle P003 Carla (Sachbearbeiterin) ' +
+        'ist zwingend das Grading-Committee einzubinden \\[Ziff. 5.1 Abs. 10 Kompetenzordnung & BV Grading\\].',
+    )
+    // Der Abschnitt steht zwischen den weiteren Prüfhinweisen und dem SOLL-Baum.
+    const section = markdown.indexOf('## 6. Prüfung interne Bank-Governance')
+    expect(section).toBeGreaterThan(markdown.indexOf('## 5. Weitere Prüfhinweise'))
+    expect(section).toBeLessThan(markdown.indexOf('## 7. Organisationsstruktur (SOLL-Zustand)'))
+    // Befunde sind keine Entscheidungsfälle: Sie bringen keine zusätzlichen Ankreuzfelder mit.
     expect(markdown.match(/\[ \]/g)).toHaveLength(9)
 
     const unchanged = exportMarkdown(IST, IST)
-    expect(unchanged).toContain('- **Governance-Hinweise zur Kompetenzordnung (nicht blockierend):** keine')
-    expect(unchanged).not.toContain('### Governance-Hinweise')
+    expect(unchanged).toContain('- **Prüfung interne Bank-Governance (Kompetenzordnung, nicht blockierend):** keine')
+    expect(unchanged).toContain(
+      '## 6. Prüfung interne Bank-Governance (bankinterne Kompetenzordnung)\n\n' +
+        'Im Zuständigkeitsbereich des Betriebsrats wurden keine Auffälligkeiten gegenüber der bankinternen Kompetenzordnung erkannt.',
+    )
+  })
+
+  it('kennzeichnet Warnungen und Hinweise und nennt die Warnungen in der Zusammenfassung', () => {
+    let soll = IST
+    for (let index = 0; index < 16; index++) {
+      soll = addNode(soll, 'P002', `S${index}`, {
+        name: `Person ${index}`,
+        title: 'Sachbearbeiter',
+        grade: 8,
+        location: 'FRA',
+        department: '',
+        isInternal: true,
+      })
+    }
+    const markdown = exportMarkdown(IST, soll)
+
+    expect(markdown).toContain('3 Hinweise (davon 1 Warnung) – siehe Abschnitt 6')
+    expect(markdown).toContain(
+      '- **Warnung:** Kritische Leitungsspanne: P002 Bernd (Head of Ordering) führt 17 Mitarbeiter ' +
+        '(Zulässige Höchstspanne für ausführende Einheiten beträgt max. 15) \\[Ziff. 5.2.3 Kompetenzordnung\\].',
+    )
+    expect(markdown).toContain('- **Hinweis:** MaRisk AT 8.2 Prüfpflicht: Wesentliche Reorganisation erfordert Analyse')
   })
 
   it('setzt bei Konflikten mit der Konzern-Regelungsabrede einen Warnkasten unter die Management Summary', () => {

@@ -1,7 +1,8 @@
-import { Siren, UserMinus } from 'lucide-react'
-import type { DiffResult, FindingKind } from '../types.ts'
+import { BookOpen, Siren, UserMinus } from 'lucide-react'
+import type { DiffResult, FindingKind, GovernanceFinding } from '../types.ts'
 import { MAX_DIRECT_REPORTS, STAFF_REDUCTION_THRESHOLD } from '../utils/betrvg.ts'
 import { OBS_CONFLICT_LABEL } from '../utils/governance.ts'
+import { countSeverities } from '../utils/governanceCheck.ts'
 import { FINDING_STYLES } from './findingStyles.ts'
 import { CARD } from './ui.ts'
 
@@ -31,14 +32,17 @@ interface SummaryBarProps {
   staffReduction: number
   /** Konflikte mit der Konzern-Regelungsabrede (Bank SE / Service-Gesellschaft OBS, Saarbrücken) */
   obsConflicts: number
+  /** Befunde zur bankinternen Kompetenzordnung im Zuständigkeitsbereich des Betriebsrats (nicht blockierend) */
+  governance: readonly GovernanceFinding[]
 }
 
 /** Live-Erkennung: Zähler der Prüfpunkte im Zuständigkeitsbereich des Betriebsrats. */
-export function SummaryBar({ diff, staffReduction, obsConflicts }: SummaryBarProps) {
+export function SummaryBar({ diff, staffReduction, obsConflicts, governance }: SummaryBarProps) {
   const relevant = diff.findings.filter((finding) => finding.brRelevant)
   const outside = diff.findings.length - relevant.length
   const { summary } = diff
   const thresholdReached = staffReduction >= STAFF_REDUCTION_THRESHOLD
+  const { warnings, infos } = countSeverities(governance)
 
   return (
     <section aria-label="Live-Erkennung" className={`${CARD} flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3`}>
@@ -89,6 +93,17 @@ export function SummaryBar({ diff, staffReduction, obsConflicts }: SummaryBarPro
             {thresholdReached && ' – Betriebsänderung prüfen'}
           </li>
         )}
+        <li
+          title={
+            'Abgleich des SOLL-Zustands mit der bankinternen Kompetenzordnung (nicht blockierend): ' +
+            `${warnings} ${warnings === 1 ? 'Warnung' : 'Warnungen'}, ${infos} ${infos === 1 ? 'Hinweis' : 'Hinweise'}. ` +
+            'Details im ausklappbaren Feld unter dieser Zeile.'
+          }
+          className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold ring-1 ring-inset ${governance.length > 0 ? 'bg-blue-50 text-blue-900 ring-blue-300' : 'bg-slate-50 text-slate-500 ring-slate-300'}`}
+        >
+          <BookOpen size={13} aria-hidden />
+          Bank-Governance: {governance.length} {governance.length === 1 ? 'Hinweis' : 'Hinweise'}
+        </li>
       </ul>
 
       {outside > 0 && (

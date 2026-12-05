@@ -36,7 +36,8 @@ import {
 } from './utils/board.ts'
 import { downloadBlob } from './utils/download.ts'
 import { describeFinding, describeOccupation, nodeLabel, nodeLabelWithNumber } from './utils/findingText.ts'
-import { analyzeGovernance, analyzeObsConflicts } from './utils/governance.ts'
+import { analyzeObsConflicts } from './utils/governance.ts'
+import { checkGovernance, groupGovernanceByNode } from './utils/governanceCheck.ts'
 import { exportToMeetingMarkdown, importFromMeetingMarkdown } from './utils/markdownExport.ts'
 import { EMPTY_META, meetingFileName } from './utils/meetingDocument.ts'
 import { copyFormattedEmailToClipboard, downloadOutlookDraft } from './utils/outlookExport.ts'
@@ -133,11 +134,15 @@ export default function App() {
       locations.add(node.location)
     }
 
+    /** Befunde zur Kompetenzordnung im BR-Bereich: nur Anzeige, sie sperren weder Bearbeiten noch Exporte */
+    const governance = checkGovernance(board.ist, board.soll).filter((finding) => finding.brRelevant)
+
     return {
       diff,
       /** Verbleibsanfragen im BR-Bereich für den Zähler gegenüber dem Orientierungswert (§ 111 BetrVG) */
       staffReduction: countStaffReduction(diff.findings, board.ist),
-      governance: analyzeGovernance(board.ist, board.soll).filter((hint) => hint.brRelevant),
+      governance,
+      governanceByNode: groupGovernanceByNode(governance),
       /** Konflikte mit der Konzern-Regelungsabrede: gelten unabhängig von der BR-Zuständigkeit der betroffenen Stelle */
       obsConflicts: analyzeObsConflicts(board.soll),
       istById,
@@ -592,8 +597,13 @@ export default function App() {
               </label>
             </section>
 
-            <SummaryBar diff={view.diff} staffReduction={view.staffReduction} obsConflicts={view.obsConflicts.length} />
-            <GovernancePanel hints={view.governance} conflicts={view.obsConflicts} />
+            <SummaryBar
+              diff={view.diff}
+              staffReduction={view.staffReduction}
+              obsConflicts={view.obsConflicts.length}
+              governance={view.governance}
+            />
+            <GovernancePanel findings={view.governance} conflicts={view.obsConflicts} />
 
             <section
               aria-label="Ausgangslage und Planung"
@@ -689,6 +699,7 @@ export default function App() {
                     departments={view.sollDepartments}
                     findingsByNode={view.sollFindings}
                     describe={view.describe}
+                    governanceByNode={view.governanceByNode}
                     editing={treeEditing('soll')}
                   />
                 </div>

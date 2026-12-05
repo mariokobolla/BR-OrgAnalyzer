@@ -165,7 +165,7 @@ nicht dazu.
 | Wegfall, geänderte Stelle       | Stelle oder Besetzung entfällt; Stellenbezeichnung oder Status neu | Abschnitt 5 |
 | Fremdpersonal (§ 92, § 80 Abs. 2 BetrVG) | Extern besetzte Stelle kommt neu hinzu, ersetzt Eigenpersonal oder andere Externe, oder eine interne Person wird extern geführt; vakante und bleibende Externe nicht | Abschnitt 5 |
 | Verbleibsanfrage (§ 111 BetrVG) | Wegfall von Stelle oder Besetzung mit Eigenpersonal, das nicht auf einer anderen Stelle weitergeführt wird | Abschnitt 5, mit Ankreuzfeld |
-| Governance-Hinweise             | Abgleich mit der Kompetenzordnung, siehe unten                     | Abschnitt 5 |
+| Bank-Governance (Warnung/Hinweis) | Abgleich mit der bankinternen Kompetenzordnung, siehe unten     | Abschnitt 6 |
 | Regelungsabrede-Konflikt (OBS Saarbrücken) | Stelle in Saarbrücken im SOLL-Organigramm oder Berichtslinie zwischen OBS und Bank, siehe unten | Abschnitt 1, roter Warnkasten |
 
 Änderungen außerhalb der BR-Zuständigkeit erscheinen grau gestrichelt und in der Vorlage nur zur Information.
@@ -184,25 +184,38 @@ Rechtsprechung legt die Zahlen aus § 17 Abs. 1 KSchG zugrunde, die von der Betr
 bei 21 bis 59, 10 % oder mehr als 25 bei 60 bis 499, mindestens 30 ab 500 Arbeitnehmern, bei mehr als 600 zusätzlich
 5 %). Der Wert ist an die tatsächliche Betriebsgröße anzupassen und rechtlich zu prüfen. Externe zählen nicht mit.
 
-### Governance-Hinweise zur Kompetenzordnung
+### Bank-Governance: Prüfung gegen die Kompetenzordnung
 
-Der SOLL-Stand wird mit Regeln der bankinternen Kompetenzordnung abgeglichen. Die Hinweise sind **nicht blockierend**,
-erscheinen als ausklappbares Feld in der Oberfläche und als Unterabschnitt von Abschnitt 5 in der Vorlage – jeweils
-mit der Ziffer der Kompetenzordnung als Fundstelle. Gemeldet wird nur, was die Reorganisation herbeiführt oder
-verschlechtert.
+Der SOLL-Stand und die geplanten Änderungen werden mit Regeln der bankinternen Kompetenzordnung abgeglichen
+([governanceCheck.ts](./src/utils/governanceCheck.ts)). Die Befunde sind **nicht blockierend**: Sie sperren weder
+Bearbeiten und Drag & Drop noch Exporte. Sie erscheinen als Badge „Bank-Governance: N Hinweise“ in der Live-Erkennung,
+als ausklappbares Feld darunter, als blaues Buch-Symbol mit Tooltip an den betroffenen Kacheln des SOLL und als
+Abschnitt 6 der Vorlage („Prüfung interne Bank-Governance“) – jeweils mit der Fundstelle in eckigen Klammern. Die
+Vorlage dient als Vorprüfung, um den Arbeitgeber auf mögliche bankinterne Verfahrensfehler hinzuweisen. Eine **Warnung**
+weist auf eine mögliche Abweichung von einer Regel hin, ein **Hinweis** auf eine Genehmigungs- oder Beteiligungspflicht.
+Leitungsspanne, Führungsebenen und Berichtslinien meldet die App nur, wenn die Reorganisation die Abweichung
+herbeiführt oder verschlechtert; was schon im IST bestand, bleibt außen vor.
 
-| Regel                            | Fundstelle | Auslöser                                                                              |
-| -------------------------------- | ---------- | ------------------------------------------------------------------------------------- |
-| Führungsebenen                   | Ziff. 5.2.1 | Mehr als drei Führungsebenen unter dem Vorstand (Bereichs-, Abteilungs-, Gruppenleitung)  |
-| Regel-Leitungsspanne             | Ziff. 5.2.3 | Spanne außerhalb von 5 bis 15 internen Stellen (vakante eingeschlossen)               |
-| Berichtswesen / Berichtslinien   | Ziff. 5.2.4 | Führungsstelle berichtet an eine Führungsstelle gleicher oder höherer Stufe           |
-| Mehrung von Planstellen          | Ziff. 5.1   | Mehr interne Stellen im SOLL als im IST (netto)                                       |
-| Grading-Committee                | Ziff. 5.1   | Neue Stelle oder geänderter Grade bzw. geänderte Funktion; ob AT-Stellen betroffen sind, ist zu klären |
-| MaRisk AT 8.2                    | Ziff. 5.1   | Stellen kommen hinzu, entfallen oder erhalten eine andere Führungskraft               |
+| Regel (Gewicht)                                 | Fundstelle                      | Auslöser                                                                                  |
+| ----------------------------------------------- | ------------------------------- | ----------------------------------------------------------------------------------------- |
+| Kritische Leitungsspanne (Warnung)              | Ziff. 5.2.3                     | Mehr als 15 interne Mitarbeitende (vakante eingeschlossen)                                |
+| Leitungsspanne erhöht (Warnung)                 | Ziff. 5.2.3                     | Mehr als 10 in Zentral- oder Stabsbereichen                                               |
+| Geringe Leitungsspanne (Hinweis)                | Ziff. 5.2.3                     | Weniger als 5, außer in Spezialisten- und Stabseinheiten                                  |
+| Zu viele Führungsebenen (Warnung)               | Ziff. 5.2.1                     | Mehr als drei Führungsebenen unter dem Vorstand (Bereichs-, Abteilungs-, Gruppenleitung)  |
+| Berichtslinie gleicher Stufe (Warnung)          | Ziff. 5.2.4                     | Führungsstelle (keine Fachstruktur) berichtet an eine Führungsstelle mit gleichem Grade   |
+| Unterstellung unter Fachstruktur (Warnung)      | Ziff. 5.2.4 und 5.2.5           | Eine Stelle ist einer Team- oder Sachgebietsleitung bzw. einer Spezialisten- oder Expertenstelle unterstellt |
+| Grading-Committee (Hinweis)                     | Ziff. 5.1 Abs. 10, BV Grading   | Neue AT-Stelle oder geänderter Grade einer AT-Stelle (ab Grade 9 oder an der Bezeichnung) |
+| Planstellenmehrung (Hinweis)                    | Ziff. 5.1 Abs. 3                | Mehr interne Stellen im SOLL als im IST (netto)                                           |
+| MaRisk AT 8.2 (Hinweis)                         | Ziff. 5.1 Abs. 5                | Mehr als 5 betroffene Stellen (neu, entfallen oder mit anderer Führungskraft)             |
 
-Die Prüfungen arbeiten mit Näherungen: Die oberste Ebene des Organigramms gilt als Bereichsleitung (Stellen mit
-„Team“, „Sachgebiet“ oder „Vorstand“ in der Bezeichnung zählen nicht als Ebene), die Stufe ergibt sich aus dem Grade,
-Führungsstruktur aus unterstellten Stellen, und AT-Stellen sind in den Daten nicht erkennbar.
+Die Prüfungen arbeiten mit Näherungen, die sich in [governanceCheck.ts](./src/utils/governanceCheck.ts) anpassen
+lassen: Die oberste Ebene des Organigramms gilt als Bereichsleitung (Stellen mit „Team“, „Sachgebiet“ oder „Vorstand“
+in der Bezeichnung zählen nicht als Ebene), die Stufe ergibt sich aus dem Grade, Führungsstruktur aus unterstellten
+Stellen. Zentral- und Stabsbereiche (`STAFF_UNIT`), Spezialisten- und Stabseinheiten (`SPECIALIST_UNIT`) und die
+Fachstruktur (`FACH_STRUCTURE`) werden an Stellenbezeichnung und Abteilung erkannt, AT-Stellen am Grade
+(`AT_MIN_GRADE`) oder an der Bezeichnung. Zur Fachstruktur zählen Team- und Sachgebietsleitungen, die nur fachlich
+koordinieren und nicht disziplinarisch führen, sowie Spezialisten- und Expertenstellen; unter ihnen löst daher jede
+unterstellte Stelle eine Warnung aus. Der Vorstand ist von der Regel-Leitungsspanne ausgenommen.
 
 ### Regelungsabrede mit der OBS (Saarbrücken)
 
@@ -230,7 +243,8 @@ Druckvorschau, PDF, Word, Markdown und E-Mail. Die Alarme blockieren nichts. Ext
   gepflegt ist; ältere Dateien ohne dieses Feld lassen sich unverändert öffnen.
 - **Beschlussvorlage:** Management Summary (bei einem Konflikt mit der Konzern-Regelungsabrede mit rotem Warnkasten),
   Tabelle der zustimmungspflichtigen Maßnahmen mit Feldern für die Beschlussfassung, Prüfung der internen
-  Ausschreibung, Führungsspannen, weitere Hinweise (mit Verbleibsanfragen und Governance-Hinweisen), der SOLL-Baum
+  Ausschreibung, Führungsspannen, weitere Hinweise (mit Verbleibsanfragen), die Prüfung der Bank-Governance (Abschnitt 6),
+  der SOLL-Baum
   als Textgrafik und ein Abschnitt für Sitzungsnotizen.
 
 ## Anpassen
@@ -246,7 +260,8 @@ Druckvorschau, PDF, Word, Markdown und E-Mail. Die Alarme blockieren nichts. Ext
 | Zuordnung von Personen zwischen IST und SOLL | `matchPersons` in [betrvg.ts](./src/utils/betrvg.ts)                  |
 | Kennzeichnungen für vakante Stellen        | `VACANCY_MARKER` in [betrvg.ts](./src/utils/betrvg.ts)                  |
 | Spaltenüberschriften der Schnelleingabe    | `HEADER_ALIASES` in [quickInput.ts](./src/utils/quickInput.ts)          |
-| Governance-Regeln, Fundstellen und OBS-Prüfung | [governance.ts](./src/utils/governance.ts)                          |
+| Bank-Governance: Regeln, Schwellen, Fundstellen, Erkennungsmuster | [governanceCheck.ts](./src/utils/governanceCheck.ts) |
+| Regelungsabrede (OBS): Prüfung, Fundstellen und Texte | [governance.ts](./src/utils/governance.ts)             |
 | Zustandswechsel von IST und SOLL (Rückgängig, Abgleich von IST-Korrekturen) | [board.ts](./src/utils/board.ts) |
 | Formulierungen der Prüfhinweise            | [findingText.ts](./src/utils/findingText.ts)                            |
 | Inhalt und Texte der Beschlussvorlage      | [meetingDocument.ts](./src/utils/meetingDocument.ts), gilt für alle Formate |
@@ -277,11 +292,11 @@ Exportierte Vorlagen und HR-Exporte enthalten Personaldaten, in jedem Format:
   kopiert wird.
 - **Andere Geräte:** Wer die gehostete App auf einem anderen Rechner nutzt, verarbeitet die Daten in dessen
   Browser und speichert Exporte in dessen Download-Ordner.
-- **Interne Regelwerke:** Die Governance-Hinweise geben Regeln der bankinternen Kompetenzordnung in kurzen
-  Paraphrasen wieder (gesammelt in [governance.ts](./src/utils/governance.ts)). Als Fundstelle steht nur die Ziffer;
-  Dokumentnummer, Version, Stand und Seitenzahlen des internen Dokuments gehören nicht in dieses Repository. Auch die
-  Paraphrasen bleiben interne Inhalte: Vor einer Veröffentlichung klären, ob sie öffentlich sein dürfen, andernfalls
-  die Datei entfernen oder allgemein halten.
+- **Interne Regelwerke:** Die Bank-Governance-Prüfung gibt Regeln der bankinternen Kompetenzordnung in kurzen
+  Paraphrasen wieder (gesammelt in [governanceCheck.ts](./src/utils/governanceCheck.ts)). Als Fundstelle stehen nur
+  Ziffer und Absatz; Klarname der Bank, Dokumentnummer, Version, Stand und Seitenzahlen des internen Dokuments gehören
+  nicht in dieses Repository. Auch die Paraphrasen bleiben interne Inhalte: Vor einer Veröffentlichung klären, ob sie
+  öffentlich sein dürfen, andernfalls die Datei entfernen oder allgemein halten.
 - **Konzern-Regelungsabrede und Wahlausschreiben:** Die Prüfung der Konzern-Regelungsabrede (Texte in
   [governance.ts](./src/utils/governance.ts), Warnkasten in [meetingDocument.ts](./src/utils/meetingDocument.ts))
   verzichtet auf Klarnamen der Gesellschaften und auf den vollen Vertragstitel. Sie nennt nur „Bank SE“,

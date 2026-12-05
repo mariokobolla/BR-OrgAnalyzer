@@ -1,8 +1,9 @@
 import { useState, type DragEvent } from 'react'
-import { ChevronDown, ChevronRight, MapPin, Pencil, Plus, Trash2, UserPlus } from 'lucide-react'
-import type { DiffFinding, EmployeeNode, OrgTree } from '../types.ts'
+import { BookOpen, ChevronDown, ChevronRight, MapPin, Pencil, Plus, Trash2, UserPlus } from 'lucide-react'
+import type { DiffFinding, EmployeeNode, GovernanceFinding, OrgTree } from '../types.ts'
 import { LOCATION_LABELS, displayName, isVacant } from '../utils/betrvg.ts'
 import type { FindingText } from '../utils/findingText.ts'
+import { SEVERITY_LABELS } from '../utils/governanceCheck.ts'
 import { flattenTree } from '../utils/tree.ts'
 import { FINDING_STYLES, OUTSIDE_BADGE, tileStyle } from './findingStyles.ts'
 import { BUTTON_SMALL, ICON_BUTTON } from './ui.ts'
@@ -34,6 +35,8 @@ interface OrgTreeViewProps {
   departments: ReadonlyMap<string, string>
   findingsByNode: ReadonlyMap<string, readonly DiffFinding[]>
   describe: (finding: DiffFinding) => FindingText
+  /** Befunde zur bankinternen Kompetenzordnung je Stelle: Die Kachel zeigt dafür ein dezentes Symbol mit Fundstelle */
+  governanceByNode?: ReadonlyMap<string, readonly GovernanceFinding[]>
   /** Aktiviert Drag & Drop und Bearbeitung; ohne diese Angabe ist der Baum nur zur Ansicht */
   editing?: TreeEditing
   /** Hinweis in der Zeile über dem Baum, solange nichts gezogen wird */
@@ -41,10 +44,26 @@ interface OrgTreeViewProps {
 }
 
 const NO_FINDINGS: readonly DiffFinding[] = []
+const NO_GOVERNANCE: readonly GovernanceFinding[] = []
 
 const TAG = 'inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[11px] font-semibold ring-1 ring-inset'
 
-export function OrgTreeView({ tree, departments, findingsByNode, describe, editing, hint }: OrgTreeViewProps) {
+/** Dezentes Buch-Symbol: Befunde zur Kompetenzordnung an dieser Stelle. Der Tooltip nennt Befund und Fundstelle. */
+function GovernanceMark({ findings }: { findings: readonly GovernanceFinding[] }) {
+  const details = findings.map((finding) => `${SEVERITY_LABELS[finding.severity]}: ${finding.text}`).join('\n')
+  return (
+    <span
+      role="img"
+      aria-label={`Bank-Governance, ${findings.length} ${findings.length === 1 ? 'Hinweis' : 'Hinweise'}: ${details}`}
+      title={`Bank-Governance (nicht blockierend)\n${details}`}
+      className="inline-flex shrink-0 text-blue-600"
+    >
+      <BookOpen size={14} aria-hidden />
+    </span>
+  )
+}
+
+export function OrgTreeView({ tree, departments, findingsByNode, describe, governanceByNode, editing, hint }: OrgTreeViewProps) {
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set())
   const [dragId, setDragId] = useState<string | null>(null)
   /** `fill`: Beim Ablegen wird eine Vakanz besetzt (statt unterstellt) – es folgt eine Rückfrage. */
@@ -100,6 +119,7 @@ export function OrgTreeView({ tree, departments, findingsByNode, describe, editi
 
   const renderNode = (node: EmployeeNode) => {
     const findings = findingsByNode.get(node.id) ?? NO_FINDINGS
+    const governance = governanceByNode?.get(node.id) ?? NO_GOVERNANCE
     const hasChildren = node.children.length > 0
     const isCollapsed = collapsed.has(node.id)
     const vacant = isVacant(node)
@@ -205,6 +225,7 @@ export function OrgTreeView({ tree, departments, findingsByNode, describe, editi
               ) : (
                 node.grade !== null && <span className={`${TAG} bg-white text-slate-700 ring-slate-300`}>G{node.grade}</span>
               )}
+              {governance.length > 0 && <GovernanceMark findings={governance} />}
             </div>
 
             <p className="mt-0.5 text-xs text-slate-600">

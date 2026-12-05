@@ -148,6 +148,38 @@ export interface DiffResult {
   }
 }
 
+/**
+ * Gewicht eines Befunds der Prüfung gegen die bankinterne Kompetenzordnung: Eine Warnung weist auf eine Abweichung von
+ * einer Regel hin, ein Hinweis auf eine Genehmigungs- oder Beteiligungspflicht. Beides blockiert nichts.
+ */
+export type GovernanceSeverity = 'warning' | 'info'
+
+/** Prüfregeln gegen die bankinterne Kompetenzordnung, siehe utils/governanceCheck.ts */
+export type GovernanceRuleId =
+  | 'LEITUNGSSPANNE_KRITISCH'
+  | 'LEITUNGSSPANNE_ERHOEHT'
+  | 'LEITUNGSSPANNE_GERING'
+  | 'FUEHRUNGSEBENEN'
+  | 'BERICHTSLINIE_GLEICHE_STUFE'
+  | 'BERICHTSLINIE_FACHSTRUKTUR'
+  | 'GRADING_COMMITTEE'
+  | 'PLANSTELLENMEHRUNG'
+  | 'MARISK'
+
+/** Befund der Prüfung gegen die bankinterne Kompetenzordnung (nicht blockierend). */
+export interface GovernanceFinding {
+  rule: GovernanceRuleId
+  severity: GovernanceSeverity
+  /** Betroffene Stellen: je Stelle bzw. Berichtslinie die beteiligten, bei übergreifenden Hinweisen alle Anlässe */
+  nodeIds: string[]
+  /** Mindestens eine betroffene Stelle liegt in der Zuständigkeit des Betriebsrats */
+  brRelevant: boolean
+  /** Vollständige Meldung einschließlich der Fundstelle in eckigen Klammern */
+  text: string
+  /** Fundstelle in der Kompetenzordnung, z. B. 'Ziff. 5.2.3 Kompetenzordnung' */
+  source: string
+}
+
 /** Kopfdaten der Beschlussvorlage */
 export interface MeetingMeta {
   /** Bezeichnung der Reorganisation, z. B. 'Reorganisation PWM' */

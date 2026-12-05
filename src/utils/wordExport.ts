@@ -23,6 +23,7 @@ import {
 } from 'docx'
 import type { DiffResult, MeetingMeta, OrgTree } from '../types.ts'
 import { downloadBlob } from './download.ts'
+import { SEVERITY_LABELS } from './governanceCheck.ts'
 import {
   CASE_FIELDS,
   CONSENT_COLUMNS,
@@ -49,6 +50,7 @@ const HEADER_FILL = 'E8EDF7'
 const BOX_FILL = 'F2F2F2'
 const RED = 'B91C1C'
 const RED_FILL = 'FEF2F2'
+const AMBER = 'B45309'
 const LABEL_FILL = 'F7F7F7'
 const FONT = 'Calibri'
 const MONO = 'Consolas'
@@ -443,25 +445,6 @@ function hintSection(document: MeetingDocument): Block[] {
     if (hint.inquiry) blocks.push(checkLine(DOCUMENT_TEXT.inquiryCheck, { indent: { left: 720 } }))
   }
 
-  if (document.governance.length > 0) {
-    blocks.push(
-      heading(DOCUMENT_TEXT.governanceTitle, 2),
-      para([run(DOCUMENT_TEXT.governanceIntro, { italics: true, color: MUTED })], { spacing: { after: 100 } }),
-    )
-    for (const hint of document.governance) {
-      blocks.push(
-        para(
-          [
-            run(hint.title, { bold: true }),
-            run(` – ${hint.text} `),
-            run(`${DOCUMENT_TEXT.governanceSource} ${hint.source}`, { italics: true, color: MUTED }),
-          ],
-          { bullet: { level: 0 } },
-        ),
-      )
-    }
-  }
-
   if (document.outside.length > 0) {
     blocks.push(heading(DOCUMENT_TEXT.outsideTitle, 2))
     for (const hint of document.outside) {
@@ -471,6 +454,25 @@ function hintSection(document: MeetingDocument): Block[] {
         }),
       )
     }
+  }
+  return blocks
+}
+
+function governanceSection(document: MeetingDocument): Block[] {
+  const blocks: Block[] = [heading(SECTION_TITLES.governance, 1)]
+  if (document.governance.length === 0) return [...blocks, para(DOCUMENT_TEXT.governanceEmpty)]
+
+  blocks.push(para([run(DOCUMENT_TEXT.governanceIntro, { italics: true, color: MUTED })], { spacing: { after: 100 } }))
+  for (const finding of document.governance) {
+    blocks.push(
+      para(
+        [
+          run(`${SEVERITY_LABELS[finding.severity]}: `, { bold: true, color: finding.severity === 'warning' ? AMBER : BLUE }),
+          run(finding.text),
+        ],
+        { bullet: { level: 0 } },
+      ),
+    )
   }
   return blocks
 }
@@ -564,6 +566,7 @@ export function buildWordDocument(document: MeetingDocument): Document {
           ...vacancySection(document),
           ...spanSection(document),
           ...hintSection(document),
+          ...governanceSection(document),
           ...treeSection(document),
           ...notesSection(),
         ],

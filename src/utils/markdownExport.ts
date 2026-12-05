@@ -2,6 +2,7 @@ import { Document, isMap, isSeq, parse } from 'yaml'
 import type { DiffResult, EmployeeNode, MeetingMeta, OrgTree } from '../types.ts'
 import { displayName } from './betrvg.ts'
 import { managerLabel, type NodeIndex } from './findingText.ts'
+import { SEVERITY_LABELS } from './governanceCheck.ts'
 import {
   CASE_FIELDS,
   CONSENT_COLUMNS,
@@ -210,15 +211,6 @@ function renderHints(document: MeetingDocument): string[] {
     if (hint.inquiry) lines.push(`  - [ ] ${DOCUMENT_TEXT.inquiryCheck}`)
   }
 
-  if (document.governance.length > 0) {
-    lines.push('', `### ${DOCUMENT_TEXT.governanceTitle}`, '', `*${DOCUMENT_TEXT.governanceIntro}*`, '')
-    for (const hint of document.governance) {
-      lines.push(
-        `- **${esc(hint.title)}** – ${esc(hint.text)} *${DOCUMENT_TEXT.governanceSource} ${esc(hint.source)}*`,
-      )
-    }
-  }
-
   if (document.outside.length > 0) {
     lines.push('', `### ${DOCUMENT_TEXT.outsideTitle}`, '')
     for (const hint of document.outside) {
@@ -226,6 +218,17 @@ function renderHints(document: MeetingDocument): string[] {
         `- ${esc(hint.label)}, ${esc(hint.location)} – ${hint.measure} (${esc(hint.before)} → ${esc(hint.after)})`,
       )
     }
+  }
+  return lines
+}
+
+function renderGovernance(document: MeetingDocument): string[] {
+  const lines = [`## ${SECTION_TITLES.governance}`, '']
+  if (document.governance.length === 0) return [...lines, DOCUMENT_TEXT.governanceEmpty]
+
+  lines.push(`*${DOCUMENT_TEXT.governanceIntro}*`, '')
+  for (const finding of document.governance) {
+    lines.push(`- **${SEVERITY_LABELS[finding.severity]}:** ${esc(finding.text)}`)
   }
   return lines
 }
@@ -269,6 +272,7 @@ export function exportToMeetingMarkdown(
     renderVacancies(document),
     renderSpans(document),
     renderHints(document),
+    renderGovernance(document),
     renderTree(document),
     renderNotes(),
   ]

@@ -1,9 +1,11 @@
-import { ChevronDown, ShieldCheck, Siren } from 'lucide-react'
-import { OBS_CONFLICT_LABEL, OBS_NOTICE_TEXT, OBS_NOTICE_TITLE, type GovernanceHint } from '../utils/governance.ts'
+import { BookOpen, ChevronDown, Info, Siren, TriangleAlert } from 'lucide-react'
+import type { GovernanceFinding } from '../types.ts'
+import { OBS_CONFLICT_LABEL, OBS_NOTICE_TEXT, OBS_NOTICE_TITLE, type ObsConflict } from '../utils/governance.ts'
+import { SEVERITY_LABELS, countSeverities } from '../utils/governanceCheck.ts'
 import { CARD } from './ui.ts'
 
 /** Roter Alarm bei Konflikten mit der Konzern-Regelungsabrede (Bank SE / OBS): immer sichtbar, nicht ausklappbar. */
-function ObsConflictAlert({ conflicts }: { conflicts: readonly GovernanceHint[] }) {
+function ObsConflictAlert({ conflicts }: { conflicts: readonly ObsConflict[] }) {
   return (
     <section
       role="alert"
@@ -32,50 +34,58 @@ function ObsConflictAlert({ conflicts }: { conflicts: readonly GovernanceHint[] 
   )
 }
 
-/** Hinweise zur Kompetenzordnung: ausklappbar, nicht blockierend. */
-function KompetenzordnungHints({ hints }: { hints: readonly GovernanceHint[] }) {
+/** Bank-Governance: Befunde zur Kompetenzordnung, ausklappbar und nicht blockierend. Jeder Befund nennt seine Fundstelle. */
+function BankGovernance({ findings }: { findings: readonly GovernanceFinding[] }) {
+  const { warnings } = countSeverities(findings)
   return (
     <details className={`${CARD} group`}>
       <summary className="flex cursor-pointer list-none items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-bold focus-visible:outline-2 focus-visible:outline-blue-600 [&::-webkit-details-marker]:hidden">
-        <ShieldCheck size={16} className="shrink-0 text-slate-600" aria-hidden />
-        Governance-Hinweise zur Kompetenzordnung
-        <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-700 ring-1 ring-slate-300 ring-inset">
-          {hints.length}
-        </span>
+        <BookOpen size={16} className="shrink-0 text-blue-700" aria-hidden />
+        Bank-Governance: {findings.length} {findings.length === 1 ? 'Hinweis' : 'Hinweise'}
+        {warnings > 0 && (
+          <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-900 ring-1 ring-amber-300 ring-inset">
+            {warnings} {warnings === 1 ? 'Warnung' : 'Warnungen'}
+          </span>
+        )}
         <span className="text-xs font-normal text-slate-500">nicht blockierend</span>
         <ChevronDown size={16} className="ml-auto shrink-0 transition-transform group-open:rotate-180" aria-hidden />
       </summary>
-      <ul className="space-y-3 border-t border-slate-200 px-4 py-3 text-sm">
-        {hints.map((hint) => (
-          <li key={`${hint.rule}:${hint.nodeIds.join(',')}`}>
-            <p className="font-semibold">{hint.title}</p>
-            <p className="mt-0.5 text-slate-700">{hint.text}</p>
-            <p className="mt-0.5 text-xs text-slate-500 italic">Fundstelle: {hint.source}</p>
-          </li>
-        ))}
+      <ul className="space-y-2 border-t border-slate-200 px-4 py-3 text-sm">
+        {findings.map((finding, index) => {
+          const warning = finding.severity === 'warning'
+          const Icon = warning ? TriangleAlert : Info
+          return (
+            <li key={`${finding.rule}:${finding.nodeIds.join(',')}:${index}`} className="flex gap-2">
+              <Icon size={15} className={`mt-0.5 shrink-0 ${warning ? 'text-amber-600' : 'text-blue-600'}`} aria-hidden />
+              <p>
+                <span className="font-semibold">{SEVERITY_LABELS[finding.severity]}:</span> {finding.text}
+              </p>
+            </li>
+          )
+        })}
       </ul>
     </details>
   )
 }
 
 interface GovernancePanelProps {
-  /** Hinweise zur Kompetenzordnung im Zuständigkeitsbereich des Betriebsrats */
-  hints: readonly GovernanceHint[]
+  /** Befunde zur Kompetenzordnung im Zuständigkeitsbereich des Betriebsrats */
+  findings: readonly GovernanceFinding[]
   /** Konflikte mit der Konzern-Regelungsabrede (Bank SE / Service-Gesellschaft OBS, Saarbrücken) */
-  conflicts: readonly GovernanceHint[]
+  conflicts: readonly ObsConflict[]
 }
 
 /**
  * Abgleich mit Regelungsabrede und Kompetenzordnung. Konflikte mit der Regelungsabrede stehen als roter Alarm oben,
- * die Hinweise zur Kompetenzordnung in einem ausklappbaren Feld. Nichts davon blockiert; ohne beides bleibt das Feld leer.
+ * die Befunde zur Kompetenzordnung in einem ausklappbaren Feld. Nichts davon blockiert; ohne beides bleibt das Feld leer.
  */
-export function GovernancePanel({ hints, conflicts }: GovernancePanelProps) {
-  if (hints.length === 0 && conflicts.length === 0) return null
+export function GovernancePanel({ findings, conflicts }: GovernancePanelProps) {
+  if (findings.length === 0 && conflicts.length === 0) return null
 
   return (
     <>
       {conflicts.length > 0 && <ObsConflictAlert conflicts={conflicts} />}
-      {hints.length > 0 && <KompetenzordnungHints hints={hints} />}
+      {findings.length > 0 && <BankGovernance findings={findings} />}
     </>
   )
 }

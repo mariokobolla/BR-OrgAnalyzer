@@ -65,20 +65,34 @@ describe('createWordBlob', () => {
     expect(reorg.xml('document').match(/<w14:checkbox>/g)).toHaveLength(9)
   })
 
-  it('bietet je Verbleibsanfrage ein Kontrollkästchen und führt die Governance-Hinweise ohne Kästchen auf', () => {
+  it('bietet je Verbleibsanfrage ein Kontrollkästchen', () => {
     // Carlas Stelle entfällt: eine Verbleibsanfrage, sonst keine Entscheidungsfälle
     expect(removal.xml('document').match(/<w14:checkbox>/g)).toHaveLength(1)
 
     const body = removal.text('document')
     expect(body).toContain(DOCUMENT_TEXT.inquiryCheck)
     expect(body).toContain('Verbleibsanfrage: ')
-    expect(body).toContain(DOCUMENT_TEXT.governanceIntro)
-    expect(body).toContain('MaRisk AT 8.2: Auswirkungen auf Kontrollverfahren prüfen')
-    expect(body).toContain('Fundstelle: Bankinterne Kompetenzordnung, Ziff. 5.1')
     expect(body).toContain('Personalabbau: Verbleibsanfragen (Orientierungswert § 111 BetrVG)')
-    // Der Unterabschnitt gehört zu Abschnitt 5 (die Überschrift steht außerdem als Zeile der Zusammenfassung)
-    expect(body.indexOf(DOCUMENT_TEXT.governanceIntro)).toBeGreaterThan(body.indexOf(SECTION_TITLES.hints))
-    expect(body.indexOf(DOCUMENT_TEXT.governanceIntro)).toBeLessThan(body.indexOf(SECTION_TITLES.tree))
+  })
+
+  it('führt die Bank-Governance als Abschnitt 6 mit Gewicht und Fundstelle, ohne Kontrollkästchen', () => {
+    const body = reorg.text('document')
+    expect(body).toContain(DOCUMENT_TEXT.governanceIntro)
+    expect(body).toContain(
+      'Hinweis: Planstellenmehrung (+1 Stelle): Erfordert zwingend Genehmigung von Personalvorstand und Fachvorstand ' +
+        '[Ziff. 5.1 Abs. 3 Kompetenzordnung].',
+    )
+    expect(body).toContain(
+      'Hinweis: Grading-Committee erforderlich: Bei Änderung/Neuschaffung der AT-Stelle P003 Carla (Sachbearbeiterin) ' +
+        'ist zwingend das Grading-Committee einzubinden [Ziff. 5.1 Abs. 10 Kompetenzordnung & BV Grading].',
+    )
+    expect(body).toContain('Prüfung interne Bank-Governance (Kompetenzordnung, nicht blockierend): 3 Hinweise – siehe Abschnitt 6')
+
+    // Der Abschnitt steht zwischen den weiteren Prüfhinweisen und dem SOLL-Baum, ohne eigene Kästchen.
+    const section = body.indexOf(SECTION_TITLES.governance)
+    expect(section).toBeGreaterThan(body.indexOf(SECTION_TITLES.hints))
+    expect(section).toBeLessThan(body.indexOf(SECTION_TITLES.tree))
+    expect(reorg.xml('document').match(/<w14:checkbox>/g)).toHaveLength(9)
   })
 
   it('setzt bei Konflikten mit der Konzern-Regelungsabrede einen roten Warnkasten in die Management Summary', () => {
@@ -121,6 +135,7 @@ describe('createWordBlob', () => {
     expect(body).toContain(DOCUMENT_TEXT.vacanciesEmpty)
     expect(body).toContain(DOCUMENT_TEXT.spansEmpty)
     expect(unchanged.xml('document')).not.toContain('<w14:checkbox>')
+    expect(body).toContain(DOCUMENT_TEXT.governanceEmpty)
     expect(body).not.toContain(DOCUMENT_TEXT.governanceIntro)
   })
 })

@@ -1,4 +1,11 @@
-import type { DiffFinding, DiffResult, EmployeeNode, MeetingMeta, OrgTree } from '../types.ts'
+import type {
+  DiffFinding,
+  DiffResult,
+  EmployeeNode,
+  GovernanceFinding,
+  MeetingMeta,
+  OrgTree,
+} from '../types.ts'
 import {
   BR_LOCATIONS,
   CONSENT_KINDS,
@@ -22,10 +29,10 @@ import {
   OBS_CONFLICT_LABEL,
   OBS_NOTICE_TEXT,
   OBS_NOTICE_TITLE,
-  analyzeGovernance,
   analyzeObsConflicts,
-  type GovernanceHint,
+  type ObsConflict,
 } from './governance.ts'
+import { checkGovernance, countSeverities } from './governanceCheck.ts'
 import { effectiveDepartments, flattenTree, indexTree } from './tree.ts'
 
 export interface DocumentOptions {
@@ -120,13 +127,13 @@ export interface MeetingDocument {
   spans: SpanRow[]
   hints: Hint[]
   outside: Hint[]
-  /** Hinweise aus dem Abgleich mit der Kompetenzordnung im Zuständigkeitsbereich des Betriebsrats; nicht blockierend */
-  governance: GovernanceHint[]
+  /** Befunde der Prüfung gegen die bankinterne Kompetenzordnung im Zuständigkeitsbereich des Betriebsrats; nicht blockierend */
+  governance: GovernanceFinding[]
   /**
    * Konflikte mit der Konzern-Regelungsabrede (Bank SE / Service-Gesellschaft OBS, Saarbrücken). Sie gelten unabhängig
    * von der BR-Zuständigkeit der betroffenen Stelle und stehen in einem eigenen Warnkasten statt unter den Hinweisen.
    */
-  obsConflicts: GovernanceHint[]
+  obsConflicts: ObsConflict[]
   /** SOLL-Baum als Textgrafik, eine Zeile je Stelle */
   tree: string[]
   /** Im SOLL entfallene Stellen in derselben Schreibweise */
@@ -148,8 +155,9 @@ export const SECTION_TITLES = {
   vacancies: '3. Interne Stellenausschreibung (§ 93 BetrVG)',
   spans: `4. Kritische Führungsspannen (mehr als ${MAX_DIRECT_REPORTS} direkte Mitarbeitende)`,
   hints: '5. Weitere Prüfhinweise',
-  tree: '6. Organisationsstruktur (SOLL-Zustand)',
-  notes: '7. Notizen aus der BR-Sitzung',
+  governance: '6. Prüfung interne Bank-Governance (bankinterne Kompetenzordnung)',
+  tree: '7. Organisationsstruktur (SOLL-Zustand)',
+  notes: '8. Notizen aus der BR-Sitzung',
 } as const
 
 export const CONSENT_COLUMNS = [
@@ -213,12 +221,15 @@ export const DOCUMENT_TEXT = {
     '(Unterrichtungs- und Beratungsrechte, §§ 90, 92 BetrVG).',
   hintsEmpty: 'Keine weiteren Prüfhinweise im Zuständigkeitsbereich des Betriebsrats.',
   inquiryCheck: 'Verbleibsanfrage gestellt',
-  governanceTitle: 'Governance-Hinweise zur Kompetenzordnung (nicht blockierend)',
+  governanceEmpty:
+    'Im Zuständigkeitsbereich des Betriebsrats wurden keine Auffälligkeiten gegenüber der bankinternen Kompetenzordnung erkannt.',
   governanceIntro:
-    'Automatischer Abgleich des SOLL-Zustands mit der Kompetenzordnung der Bank. Die Hinweise blockieren nichts und ' +
-    'beruhen auf Näherungen (oberste Ebene = Bereichsleitung, Stufe aus dem Grade, AT-Stellen nicht erkennbar); sie ' +
-    'ersetzen keine Prüfung durch Human Resources bzw. Organisation.',
-  governanceSource: 'Fundstelle:',
+    'Vorprüfung für den Betriebsrat: automatischer Abgleich des SOLL-Zustands und der geplanten Änderungen mit der ' +
+    'bankinternen Kompetenzordnung. Eine Warnung weist auf eine mögliche Abweichung von einer Regel hin, ein Hinweis auf ' +
+    'eine Genehmigungs- oder Beteiligungspflicht; jeder Befund nennt seine Fundstelle. Die Befunde können dem Arbeitgeber ' +
+    'als Hinweis auf mögliche bankinterne Verfahrensfehler dienen. Sie blockieren nichts, beruhen auf Näherungen ' +
+    '(oberste Ebene = Bereichsleitung, Stufe aus dem Grade, Führungs- und Fachstruktur sowie AT-Stellen aus ' +
+    'Stellenbezeichnung und Grade) und ersetzen keine Prüfung durch Human Resources bzw. Organisation.',
   obsNoticeTitle: OBS_NOTICE_TITLE,
   obsNotice: OBS_NOTICE_TEXT,
   outsideTitle: 'Änderungen außerhalb der BR-Zuständigkeit (nur zur Information)',
@@ -313,6 +324,13 @@ function staffReductionText(inquiries: number): string {
   return `${count(inquiries, 'Verbleibsanfrage', 'Verbleibsanfragen')} von ${STAFF_REDUCTION_THRESHOLD} – ${status}`
 }
 
+/** Zähler der Befunde zur Kompetenzordnung mit Verweis auf den Abschnitt der Beschlussvorlage. */
+function governanceText({ total, warnings }: { total: number; warnings: number }): string {
+  if (total === 0) return 'keine'
+  const warningPart = warnings > 0 ? ` (davon ${count(warnings, 'Warnung', 'Warnungen')})` : ''
+  return `${count(total, 'Hinweis', 'Hinweise')}${warningPart} – siehe Abschnitt 6`
+}
+
 function summarize(
   diff: DiffResult,
   consent: DocumentEntry[],
@@ -322,7 +340,7 @@ function summarize(
     hints: number
     outside: number
     inquiries: number
-    governance: number
+    governance: { total: number; warnings: number }
     obs: number
   },
 ): LabeledValue[] {
@@ -365,8 +383,8 @@ function summarize(
       value: staffReductionText(amounts.inquiries),
     },
     {
-      label: 'Governance-Hinweise zur Kompetenzordnung (nicht blockierend)',
-      value: amount(amounts.governance),
+      label: 'Prüfung interne Bank-Governance (Kompetenzordnung, nicht blockierend)',
+      value: governanceText(amounts.governance),
     },
     {
       label: OBS_CONFLICT_LABEL,
@@ -477,7 +495,7 @@ export function buildMeetingDocument(
       entry.finding.kind === 'FREMDPERSONAL_92',
   )
   const outside = entries.filter((entry) => !entry.finding.brRelevant)
-  const governance = analyzeGovernance(oldTree, newTree).filter((hint) => hint.brRelevant)
+  const governance = checkGovernance(oldTree, newTree).filter((finding) => finding.brRelevant)
   const obsConflicts = analyzeObsConflicts(newTree)
 
   const spans: SpanRow[] = []
@@ -514,7 +532,7 @@ export function buildMeetingDocument(
       hints: hints.length,
       outside: outside.length,
       inquiries: countStaffReduction(diff.findings, oldTree),
-      governance: governance.length,
+      governance: { total: governance.length, warnings: countSeverities(governance).warnings },
       obs: obsConflicts.length,
     }),
     consent: consent.map((entry, index) => ({

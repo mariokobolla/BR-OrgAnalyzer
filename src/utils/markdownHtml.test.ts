@@ -41,12 +41,12 @@ describe('renderMarkdownHtml', () => {
     expect(html).not.toContain('<li></li>')
   })
 
-  it('beginnt die Abschnitte 2 und 6 im Druck auf einer neuen Seite', () => {
+  it('beginnt die Abschnitte 2 und 7 im Druck auf einer neuen Seite', () => {
     const html = renderMarkdownHtml(exportMarkdown(), 'document')
 
     expect(html.match(/<h2 class="page-break">[^<]+/g)).toEqual([
       '<h2 class="page-break">2. Zustimmungspflichtige Einzelmaßnahmen (§ 99 BetrVG)',
-      '<h2 class="page-break">6. Organisationsstruktur (SOLL-Zustand)',
+      '<h2 class="page-break">7. Organisationsstruktur (SOLL-Zustand)',
     ])
   })
 
