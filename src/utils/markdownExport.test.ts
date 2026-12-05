@@ -1,39 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import type { MeetingMeta, OrgTree } from '../types.ts'
 import { analyzeDiff } from './betrvg.ts'
-import { exportToMeetingMarkdown, importFromMeetingMarkdown, meetingFileName } from './markdownExport.ts'
-import { parseQuickInput } from './quickInput.ts'
-import { addNode, moveNode, updateNode } from './treeEdit.ts'
-
-const IST = parseQuickInput(`
-P001; Anna; Bereichsleitung; FRA; 14; PWM
-  P002; Bernd; Head of Ordering; FRA; 12; Ordering
-    P003; Carla; Sachbearbeiterin; FRA; 9
-  P004; David; Referent; FRA; 10
-  P005; Greta; Head of Client Services; PAR; 12; Client Services
-    P006; Hugo; Analyst; PAR; 8
-`).tree
-
-const META: MeetingMeta = {
-  title: 'Reorganisation PWM',
-  division: 'COO Private Wealth Management',
-  meetingDate: '2026-12-09',
-  agendaItem: '4.1',
-}
-
-function buildSoll(): OrgTree {
-  let soll = moveNode(IST, 'P004', 'P002')
-  soll = updateNode(soll, 'P003', { grade: 10 })
-  soll = addNode(soll, 'P002', 'P007', {
-    name: '',
-    title: 'Sachbearbeiter/in Reporting',
-    grade: 9,
-    location: 'FRA',
-    department: '',
-    isInternal: true,
-  })
-  return moveNode(soll, 'P006', 'P001')
-}
+import { exportToMeetingMarkdown, importFromMeetingMarkdown } from './markdownExport.ts'
+import { meetingFileName } from './meetingDocument.ts'
+import { IST, META, buildSoll } from './testScenario.ts'
+import { updateNode } from './treeEdit.ts'
 
 function exportMarkdown(ist: OrgTree, soll: OrgTree, meta: MeetingMeta = META): string {
   return exportToMeetingMarkdown(ist, soll, analyzeDiff(ist, soll), { meta, createdAt: '2026-12-05' })
@@ -113,8 +84,8 @@ describe('importFromMeetingMarkdown', () => {
 
 describe('meetingFileName', () => {
   it('bildet einen dateisystemtauglichen Namen aus Titel und Sitzungsdatum', () => {
-    expect(meetingFileName({ ...META, title: 'Reorg Geschäftsfeld Süd/West' }, '2026-12-05')).toBe(
-      'BR-Vorlage_Reorg-Geschaeftsfeld-Sued-West_2026-12-09.md',
-    )
+    const meta = { ...META, title: 'Reorg Geschäftsfeld Süd/West' }
+    expect(meetingFileName(meta, '2026-12-05')).toBe('BR-Vorlage_Reorg-Geschaeftsfeld-Sued-West_2026-12-09.md')
+    expect(meetingFileName(meta, '2026-12-05', 'docx')).toBe('BR-Vorlage_Reorg-Geschaeftsfeld-Sued-West_2026-12-09.docx')
   })
 })

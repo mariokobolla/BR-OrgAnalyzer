@@ -1,1 +1,223 @@
 @import "tailwindcss";
+
+/*
+ * Beschlussvorlage in Vorschau und Druck. Das HTML stammt aus utils/markdownHtml.ts (Modus "document")
+ * und trägt bewusst keine eigenen Styles. Seitenformat und Ränder setzt DocumentViewerModal.tsx.
+ */
+.br-document {
+  font-family: Calibri, "Segoe UI", Arial, sans-serif;
+  font-size: 11pt;
+  line-height: 1.45;
+  color: #111827;
+}
+
+.br-document h1 {
+  margin: 0 0 10pt;
+  font-size: 20pt;
+  font-weight: 700;
+  line-height: 1.2;
+  color: #1e3a8a;
+}
+
+.br-document h2 {
+  margin: 20pt 0 8pt;
+  padding-bottom: 3pt;
+  border-bottom: 1px solid #cbd5e1;
+  font-size: 14pt;
+  font-weight: 700;
+  line-height: 1.25;
+  color: #1e3a8a;
+}
+
+.br-document h3 {
+  margin: 14pt 0 5pt;
+  font-size: 12pt;
+  font-weight: 700;
+  color: #1e3a8a;
+}
+
+.br-document p {
+  margin: 0 0 8pt;
+}
+
+.br-document ul {
+  margin: 0 0 8pt;
+  padding-left: 16pt;
+  list-style: disc;
+}
+
+.br-document li {
+  margin: 0 0 3pt;
+}
+
+.br-document hr {
+  margin: 14pt 0;
+  border: 0;
+  border-top: 1px solid #cbd5e1;
+}
+
+.br-document table {
+  width: 100%;
+  margin: 0 0 10pt;
+  border-collapse: collapse;
+  font-size: 9pt;
+  line-height: 1.3;
+}
+
+.br-document th,
+.br-document td {
+  padding: 3pt 5pt;
+  border: 1px solid #9ca3af;
+  text-align: left;
+  vertical-align: top;
+}
+
+.br-document th {
+  background: #e8edf7;
+  font-weight: 700;
+}
+
+.br-document [align="center"] {
+  text-align: center;
+}
+
+.br-document [align="right"] {
+  text-align: right;
+}
+
+.br-document code {
+  padding: 0 2pt;
+  background: #f1f5f9;
+  font-family: Consolas, "Courier New", monospace;
+  font-size: 0.9em;
+}
+
+.br-document pre {
+  margin: 0 0 8pt;
+  padding: 8pt;
+  overflow-x: auto;
+  border: 1px solid #d1d5db;
+  background: #f8fafc;
+  font-family: Consolas, "Courier New", monospace;
+  font-size: 8pt;
+  line-height: 1.3;
+  white-space: pre;
+}
+
+.br-document pre code {
+  padding: 0;
+  background: none;
+  font-size: inherit;
+}
+
+.br-document .badge {
+  display: inline-block;
+  padding: 0 4pt;
+  border: 1px solid;
+  border-radius: 3pt;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.br-document .badge-transfer {
+  border-color: #eab308;
+  background: #fef9c3;
+  color: #713f12;
+}
+
+.br-document .badge-upgrade {
+  border-color: #a855f7;
+  background: #f3e8ff;
+  color: #581c87;
+}
+
+.br-document .badge-downgrade {
+  border-color: #f43f5e;
+  background: #ffe4e6;
+  color: #881337;
+}
+
+.br-document .badge-regrade {
+  border-color: #8b5cf6;
+  background: #ede9fe;
+  color: #4c1d95;
+}
+
+.br-document .badge-arrival {
+  border-color: #22c55e;
+  background: #dcfce7;
+  color: #14532d;
+}
+
+.br-document .box {
+  font-family: "Segoe UI Symbol", "MS Gothic", sans-serif;
+  font-size: 13pt;
+  line-height: 1;
+}
+
+/* Schreiblinien für Notizen in der Sitzung */
+.br-document .notes {
+  margin: 0 0 20pt;
+}
+
+.br-document .note-line {
+  height: 22pt;
+  border-bottom: 1px solid #9ca3af;
+}
+
+/* Die Trennlinie unter den Notizen sähe wie eine weitere Schreiblinie aus. */
+.br-document .notes + hr {
+  display: none;
+}
+
+/* Druckbereich der Vorschau: am Bildschirm unsichtbar. */
+.br-print-root {
+  display: none;
+}
+
+@media print {
+  /* Bei geöffneter Vorschau wird nur die Vorlage gedruckt, nicht die Oberfläche. */
+  body:has(> .br-print-root) > #root {
+    display: none;
+  }
+
+  .br-print-root {
+    display: block;
+    color: #000;
+    font-size: 10.5pt;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  .br-print-root h1,
+  .br-print-root h2,
+  .br-print-root h3 {
+    break-after: avoid;
+  }
+
+  .br-print-root .page-break {
+    break-before: page;
+  }
+
+  .br-print-root tr,
+  .br-print-root li,
+  .br-print-root h3 + ul,
+  .br-print-root .notes {
+    break-inside: avoid;
+  }
+
+  .br-print-root thead {
+    display: table-header-group;
+  }
+
+  /* 7,5 pt fassen rund 110 Zeichen je Zeile, 6,5 pt rund 130. */
+  .br-print-root pre {
+    overflow: visible;
+    font-size: 7.5pt;
+    white-space: pre-wrap;
+  }
+
+  .br-print-root pre.long-lines {
+    font-size: 6.5pt;
+  }
+}

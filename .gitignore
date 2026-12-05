@@ -13,7 +13,7 @@ dist-ssr
 *.local
 
 # Personaldaten gehören nicht in dieses Repository: exportierte Vorlagen und HR-Exporte
-BR-Vorlage_*.md
+BR-Vorlage_*
 *.csv
 
 # Editor directories and files

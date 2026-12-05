@@ -1,0 +1,104 @@
+import { describe, expect, it } from 'vitest'
+import { analyzeDiff } from './betrvg.ts'
+import { exportToMeetingMarkdown } from './markdownExport.ts'
+import { buildEmailHtml, renderMarkdownHtml, stripFrontmatter } from './markdownHtml.ts'
+import { IST, META, buildSoll } from './testScenario.ts'
+
+function exportMarkdown(): string {
+  const soll = buildSoll()
+  return exportToMeetingMarkdown(IST, soll, analyzeDiff(IST, soll), { meta: META, createdAt: '2026-12-05' })
+}
+
+function count(text: string, part: string): number {
+  return text.split(part).length - 1
+}
+
+describe('stripFrontmatter', () => {
+  it('entfernt nur den Datenblock am Dateianfang', () => {
+    expect(stripFrontmatter('---\ntitel: "A --- B"\nist: []\n---\n\n# Vorlage\n\n---\n\nText\n')).toBe(
+      '# Vorlage\n\n---\n\nText\n',
+    )
+    expect(stripFrontmatter('---\r\ntitel: A\r\n---\r\n# Vorlage\r\n')).toBe('# Vorlage\r\n')
+    expect(stripFrontmatter('# Vorlage\n\n---\n\nText\n\n---\n')).toBe('# Vorlage\n\n---\n\nText\n\n---\n')
+  })
+})
+
+describe('renderMarkdownHtml', () => {
+  it('setzt die Beschlussvorlage für Vorschau und Druck mit Badges, Ankreuzfeldern und Notizlinien', () => {
+    const html = renderMarkdownHtml(exportMarkdown(), 'document')
+
+    expect(html).not.toContain('anzahl_gesamt')
+    expect(html).toContain('<h1>BR-Beschlussvorlage: Reorganisation PWM</h1>')
+    expect(html).toContain('<td><span class="badge badge-upgrade">Höhergruppierung</span></td>')
+    expect(html).toContain('<td><span class="badge badge-transfer">Versetzung</span></td>')
+    // Der Maßnahmenname wird nur als eigener Zelleninhalt zum Badge, nicht im Fließtext.
+    expect(html).toContain('<li><strong>Maßnahme:</strong> Versetzung (§ 99 BetrVG)</li>')
+    // Zwei Fälle mit je drei Feldern, dazu drei Felder der vakanten Stelle
+    expect(count(html, '<span class="box">&#9744;</span>')).toBe(9)
+    expect(html).not.toContain('[ ]')
+    expect(count(html, '<div class="note-line"></div>')).toBe(8)
+    expect(html).not.toContain('<li></li>')
+  })
+
+  it('beginnt die Abschnitte 2 und 6 im Druck auf einer neuen Seite', () => {
+    const html = renderMarkdownHtml(exportMarkdown(), 'document')
+
+    expect(html.match(/<h2 class="page-break">[^<]+/g)).toEqual([
+      '<h2 class="page-break">2. Zustimmungspflichtige Einzelmaßnahmen (§ 99 BetrVG)',
+      '<h2 class="page-break">6. Organisationsstruktur (SOLL-Zustand)',
+    ])
+  })
+
+  it('setzt ein Organigramm mit überlangen Zeilen im Druck kleiner', () => {
+    const tree = (line: string) => renderMarkdownHtml(`\`\`\`text\nP001 Leitung\n${line}\n\`\`\`\n`, 'document')
+
+    // „<“ steht im HTML als &lt; und zählt trotzdem als ein Zeichen.
+    expect(tree(`${'x'.repeat(109)}<`)).toContain('<pre><code')
+    expect(tree(`${'x'.repeat(110)}<`)).toContain('<pre class="long-lines"><code')
+  })
+
+  it('formatiert die E-Mail-Fassung ausschließlich mit Inline-Styles', () => {
+    const html = renderMarkdownHtml(exportMarkdown(), 'email')
+
+    expect(html).not.toContain('class=')
+    expect(html).not.toMatch(/<(?:h1|h2|h3|p|ul|li|table|th|td|pre)>/)
+    expect(html).toMatch(/<table style="[^"]*border-collapse:collapse;border:1px solid #ccc;[^"]*">/)
+    expect(html).toMatch(/<td style="[^"]*border:1px solid #ccc;[^"]*text-align:center;">/)
+    expect(html).toMatch(/<td style="[^"]*"><span style="[^"]*background-color:#fef9c3;[^"]*">Versetzung<\/span><\/td>/)
+    expect(html).toMatch(/<h1 style="[^"]*font-family:Aptos,Calibri,[^"]*">BR-Beschlussvorlage: Reorganisation PWM<\/h1>/)
+    expect(count(html, '&#9744;')).toBe(9)
+  })
+
+  it('übernimmt HTML, Links und Bilder aus dem Markdown nur als Text', () => {
+    const markdown = [
+      '# Titel <script>alert(1)</script>',
+      '',
+      '<img src="x" onerror="alert(1)">',
+      '',
+      '[Klick](javascript:alert(1)) und ![Bild](https://example.org/x.png)',
+      '',
+      '| Stelle |',
+      '| --- |',
+      '| <b onclick="alert(1)">P001</b> |',
+    ].join('\n')
+
+    for (const mode of ['document', 'email'] as const) {
+      const html = renderMarkdownHtml(markdown, mode)
+      expect(html).not.toMatch(/<(?:script|img|a|b)\b/i)
+      expect(html).not.toMatch(/<[a-z][^>]*\s(?:href|src|on\w+)=/i)
+      expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;')
+      expect(html).toContain('&lt;b onclick=&quot;alert(1)&quot;&gt;P001&lt;/b&gt;')
+      expect(html).toContain('Klick und Bild')
+    }
+  })
+})
+
+describe('buildEmailHtml', () => {
+  it('liefert ein vollständiges HTML-Dokument mit Zeichensatz und maskiertem Titel', () => {
+    const html = buildEmailHtml('# Vorlage\n', 'Reorg <A> & "B"')
+
+    expect(html).toMatch(/^<!DOCTYPE html>\n<html lang="de">\n<head>\n<meta charset="utf-8">\n/)
+    expect(html).toContain('<title>Reorg &lt;A&gt; &amp; &quot;B&quot;</title>')
+    expect(html).toMatch(/<body style="font-family:Aptos,Calibri,[^"]*">\n<h1 style="[^"]*">Vorlage<\/h1>\n<\/body>\n<\/html>\n$/)
+  })
+})

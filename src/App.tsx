@@ -1,20 +1,20 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react'
-import { Check, CircleAlert, FileDown, FolderOpen, Network, Plus, RotateCcw, Undo2, X } from 'lucide-react'
+import { Check, CircleAlert, FolderOpen, Network, Plus, RotateCcw, Undo2, X } from 'lucide-react'
+import { DocumentViewerModal } from './components/DocumentViewerModal.tsx'
 import { EditDialog, type ManagerOption } from './components/EditDialog.tsx'
+import { ExportButtons } from './components/ExportButtons.tsx'
 import { OrgTreeView, type TreeEditing } from './components/OrgTreeView.tsx'
 import { QuickInputPanel } from './components/QuickInputPanel.tsx'
 import { SummaryBar } from './components/SummaryBar.tsx'
-import { BUTTON_PRIMARY, BUTTON_SECONDARY, BUTTON_SMALL, CARD, INPUT, LABEL } from './components/ui.ts'
+import { BUTTON_SECONDARY, BUTTON_SMALL, CARD, INPUT, LABEL } from './components/ui.ts'
 import { SAMPLE_QUICK_INPUT } from './sampleData.ts'
 import type { DiffFinding, MeetingMeta, OrgTree } from './types.ts'
 import { LOCATION_LABELS, analyzeDiff } from './utils/betrvg.ts'
+import { downloadBlob } from './utils/download.ts'
 import { describeFinding, nodeLabel } from './utils/findingText.ts'
-import {
-  EMPTY_META,
-  exportToMeetingMarkdown,
-  importFromMeetingMarkdown,
-  meetingFileName,
-} from './utils/markdownExport.ts'
+import { exportToMeetingMarkdown, importFromMeetingMarkdown } from './utils/markdownExport.ts'
+import { EMPTY_META, meetingFileName } from './utils/meetingDocument.ts'
+import { copyFormattedEmailToClipboard, downloadOutlookDraft } from './utils/outlookExport.ts'
 import { parseQuickInput, type QuickInputIssue } from './utils/quickInput.ts'
 import { effectiveDepartments, flattenTree, indexTree, isInSubtree } from './utils/tree.ts'
 import {
@@ -43,16 +43,8 @@ interface Notice {
 
 const DEFAULT_GRADES = Array.from({ length: 15 }, (_, index) => index + 1)
 
-function downloadTextFile(fileName: string, content: string) {
-  const url = URL.createObjectURL(new Blob([content], { type: 'text/markdown;charset=utf-8' }))
-  const link = document.createElement('a')
-  link.href = url
-  link.download = fileName
-  document.body.append(link)
-  link.click()
-  link.remove()
-  setTimeout(() => URL.revokeObjectURL(url), 1000)
-}
+/** Anzeigedauer von Erfolgsmeldungen in Millisekunden; Fehlermeldungen bleiben bis zum Schließen stehen. */
+const NOTICE_DURATION = 8000
 
 export default function App() {
   const [board, setBoard] = useState<Board | null>(null)
@@ -63,6 +55,9 @@ export default function App() {
   const [inputOpen, setInputOpen] = useState(true)
   const [editor, setEditor] = useState<Editor | null>(null)
   const [notice, setNotice] = useState<Notice | null>(null)
+  /** Markdown der Beschlussvorlage, solange die Druckvorschau geöffnet ist */
+  const [preview, setPreview] = useState<string | null>(null)
+  const [wordBusy, setWordBusy] = useState(false)
   const fileInputRef = useRef<HTMLInputElement>(null)
 
   const dirty = board !== null && (board !== saved.board || meta !== saved.meta)
@@ -73,6 +68,12 @@ export default function App() {
     window.addEventListener('beforeunload', warn)
     return () => window.removeEventListener('beforeunload', warn)
   }, [dirty])
+
+  useEffect(() => {
+    if (notice?.kind !== 'success') return
+    const timer = setTimeout(() => setNotice(null), NOTICE_DURATION)
+    return () => clearTimeout(timer)
+  }, [notice])
 
   const view = useMemo(() => {
     if (!board) return null
@@ -161,12 +162,57 @@ export default function App() {
         : current,
     )
 
+  /** Beschlussvorlage zum aktuellen Stand; null, solange keine Organisation geladen ist. */
+  const currentMarkdown = () =>
+    board && view ? exportToMeetingMarkdown(board.ist, board.soll, view.diff, { meta }) : null
+
   const exportMarkdown = () => {
-    if (!board || !view) return
+    const markdown = currentMarkdown()
+    if (markdown === null) return
     const fileName = meetingFileName(meta)
-    downloadTextFile(fileName, exportToMeetingMarkdown(board.ist, board.soll, view.diff, { meta }))
+    downloadBlob(fileName, new Blob([markdown], { type: 'text/markdown;charset=utf-8' }))
     setSaved({ board, meta })
     setNotice({ kind: 'success', text: `Sitzungsvorlage „${fileName}“ erzeugt (Download-Ordner des Browsers).` })
+  }
+
+  const exportWord = async () => {
+    if (!board || !view || wordBusy) return
+    setWordBusy(true)
+    try {
+      // Die Word-Bibliothek ist groß und wird erst beim ersten Export nachgeladen.
+      const { downloadWordDocument } = await import('./utils/wordExport.ts')
+      const fileName = await downloadWordDocument(board.ist, board.soll, view.diff, meta)
+      setNotice({ kind: 'success', text: `Word-Datei „${fileName}“ erzeugt (Download-Ordner des Browsers).` })
+    } catch (error) {
+      console.error(error)
+      setNotice({
+        kind: 'error',
+        text: 'Die Word-Datei konnte nicht erzeugt werden. Bitte den Stand als Markdown (.md) sichern und die Seite neu laden.',
+      })
+    } finally {
+      setWordBusy(false)
+    }
+  }
+
+  const exportOutlookDraft = () => {
+    const markdown = currentMarkdown()
+    if (markdown === null) return
+    const fileName = downloadOutlookDraft(meta, markdown)
+    setNotice({
+      kind: 'success',
+      text: `Outlook-Entwurf „${fileName}“ erzeugt (Download-Ordner des Browsers). Per Doppelklick in Outlook öffnen, Empfänger ergänzen und senden.`,
+    })
+  }
+
+  const copyMail = async () => {
+    const markdown = currentMarkdown()
+    if (markdown === null) return
+    try {
+      await copyFormattedEmailToClipboard(meta, markdown)
+      setNotice({ kind: 'success', text: 'In Zwischenablage kopiert! In Outlook mit Strg+V in die Nachricht einfügen.' })
+    } catch (error) {
+      setNotice({ kind: 'error', text: error instanceof Error ? error.message : 'Kopieren war nicht möglich.' })
+    }
   }
 
   const renderEditor = () => {
@@ -265,37 +311,45 @@ export default function App() {
               className="hidden"
               onChange={openFile}
             />
-            <button type="button" className={BUTTON_PRIMARY} onClick={exportMarkdown} disabled={!board}>
-              <FileDown size={16} aria-hidden />
-              Markdown für Sitzung generieren
-            </button>
+            <ExportButtons
+              disabled={!board}
+              wordBusy={wordBusy}
+              onPreview={() => setPreview(currentMarkdown())}
+              onWord={exportWord}
+              onOutlookDraft={exportOutlookDraft}
+              onCopyMail={copyMail}
+              onMarkdown={exportMarkdown}
+            />
           </div>
         </div>
+
+        {/* Hängt unter der fixierten Kopfzeile und bleibt so auch in einem weit gescrollten Organigramm sichtbar. */}
+        {notice && (
+          <div className="pointer-events-none absolute inset-x-0 top-full flex justify-center px-4 pt-2">
+            <div
+              role={notice.kind === 'error' ? 'alert' : 'status'}
+              className={`pointer-events-auto flex max-w-3xl items-start gap-2 rounded-lg border px-3 py-2 text-sm shadow-lg ${notice.kind === 'error' ? 'border-red-300 bg-red-50 text-red-900' : 'border-emerald-300 bg-emerald-50 text-emerald-900'}`}
+            >
+              {notice.kind === 'error' ? (
+                <CircleAlert size={18} className="mt-0.5 shrink-0" aria-hidden />
+              ) : (
+                <Check size={18} className="mt-0.5 shrink-0" aria-hidden />
+              )}
+              <p className="flex-1">{notice.text}</p>
+              <button
+                type="button"
+                onClick={() => setNotice(null)}
+                aria-label="Meldung schließen"
+                className="cursor-pointer rounded p-0.5 hover:bg-black/10 focus-visible:outline-2 focus-visible:outline-blue-600"
+              >
+                <X size={16} aria-hidden />
+              </button>
+            </div>
+          </div>
+        )}
       </header>
 
       <main className="mx-auto max-w-[1600px] space-y-4 px-4 py-4">
-        {notice && (
-          <div
-            role={notice.kind === 'error' ? 'alert' : 'status'}
-            className={`flex items-start gap-2 rounded-lg border px-3 py-2 text-sm ${notice.kind === 'error' ? 'border-red-300 bg-red-50 text-red-900' : 'border-emerald-300 bg-emerald-50 text-emerald-900'}`}
-          >
-            {notice.kind === 'error' ? (
-              <CircleAlert size={18} className="mt-0.5 shrink-0" aria-hidden />
-            ) : (
-              <Check size={18} className="mt-0.5 shrink-0" aria-hidden />
-            )}
-            <p className="flex-1">{notice.text}</p>
-            <button
-              type="button"
-              onClick={() => setNotice(null)}
-              aria-label="Meldung schließen"
-              className="cursor-pointer rounded p-0.5 hover:bg-black/10 focus-visible:outline-2 focus-visible:outline-blue-600"
-            >
-              <X size={16} aria-hidden />
-            </button>
-          </div>
-        )}
-
         {!board && (
           <section className={`${CARD} px-4 py-4`}>
             <h2 className="text-base font-bold">So entsteht die Sitzungsvorlage</h2>
@@ -308,8 +362,9 @@ export default function App() {
                 Versetzungen (§ 99), Höhergruppierungen und neue Stellen (§ 93) werden sofort markiert.
               </li>
               <li>
-                <strong>3. Exportieren:</strong> Die Beschlussvorlage als Markdown-Datei erzeugen. Sie enthält den
-                vollständigen Datenstand und lässt sich später wieder öffnen.
+                <strong>3. Exportieren:</strong> Die Beschlussvorlage drucken oder als PDF speichern, als Word-Datei
+                herunterladen oder per Outlook weitergeben. Die Markdown-Datei enthält zusätzlich den vollständigen
+                Datenstand und lässt sich später wieder öffnen.
               </li>
             </ol>
             <p className="mt-3 text-xs text-slate-500">
@@ -441,6 +496,7 @@ export default function App() {
       </main>
 
       {renderEditor()}
+      {preview !== null && <DocumentViewerModal meta={meta} markdown={preview} onClose={() => setPreview(null)} />}
     </div>
   )
 }
