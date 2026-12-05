@@ -3,13 +3,14 @@ import { ArrowLeft, ArrowRight, Check, CircleAlert, FolderOpen, Network, Plus, U
 import { DocumentViewerModal } from './components/DocumentViewerModal.tsx'
 import { EditDialog, type ManagerOption } from './components/EditDialog.tsx'
 import { ExportButtons } from './components/ExportButtons.tsx'
+import { FillVacancyDialog, type FillCandidate, type FillChoice } from './components/FillVacancyDialog.tsx'
 import { OrgTreeView, type TreeEditing } from './components/OrgTreeView.tsx'
 import { QuickInputPanel } from './components/QuickInputPanel.tsx'
 import { SummaryBar } from './components/SummaryBar.tsx'
 import { BUTTON_SECONDARY, BUTTON_SMALL, CARD, INPUT, LABEL } from './components/ui.ts'
 import { SAMPLE_QUICK_INPUT } from './sampleData.ts'
 import type { DiffFinding, MeetingMeta, OrgTree } from './types.ts'
-import { LOCATION_LABELS, analyzeDiff } from './utils/betrvg.ts'
+import { LOCATION_LABELS, analyzeDiff, isVacant } from './utils/betrvg.ts'
 import {
   adoptSollAsIst,
   copyIstToSoll,
@@ -21,7 +22,7 @@ import {
   type Board,
 } from './utils/board.ts'
 import { downloadBlob } from './utils/download.ts'
-import { describeFinding, nodeLabel } from './utils/findingText.ts'
+import { describeFinding, describeOccupation, nodeLabel, nodeLabelWithNumber } from './utils/findingText.ts'
 import { exportToMeetingMarkdown, importFromMeetingMarkdown } from './utils/markdownExport.ts'
 import { EMPTY_META, meetingFileName } from './utils/meetingDocument.ts'
 import { copyFormattedEmailToClipboard, downloadOutlookDraft } from './utils/outlookExport.ts'
@@ -29,7 +30,9 @@ import { parseQuickInput, type QuickInputIssue } from './utils/quickInput.ts'
 import { effectiveDepartments, flattenTree, indexTree, isInSubtree } from './utils/tree.ts'
 import {
   addNode,
+  canFillVacancy,
   canMoveNode,
+  fillVacancy,
   findPersonnelNumberOwner,
   moveNode,
   nextNodeId,
@@ -42,6 +45,12 @@ import {
 type Side = 'ist' | 'soll'
 
 type Editor = { side: Side } & ({ mode: 'edit'; nodeId: string } | { mode: 'create'; managerId: string | null })
+
+/** Offener Besetzen-Dialog: die vakante Zielstelle und – beim Ziehen – die gewählte Person. */
+interface FillRequest {
+  targetId: string
+  sourceId?: string
+}
 
 interface Notice {
   kind: 'success' | 'error'
@@ -61,6 +70,7 @@ export default function App() {
   const [inputIssues, setInputIssues] = useState<QuickInputIssue[]>([])
   const [inputOpen, setInputOpen] = useState(true)
   const [editor, setEditor] = useState<Editor | null>(null)
+  const [fillRequest, setFillRequest] = useState<FillRequest | null>(null)
   const [notice, setNotice] = useState<Notice | null>(null)
   /** Markdown der Beschlussvorlage, solange die Druckvorschau geöffnet ist */
   const [preview, setPreview] = useState<string | null>(null)
@@ -127,6 +137,7 @@ export default function App() {
     setMeta(nextMeta)
     setSaved({ board: next, meta: nextMeta })
     setEditor(null)
+    setFillRequest(null)
     setInputOpen(false)
   }
 
@@ -301,10 +312,7 @@ export default function App() {
       .filter((candidate) => !node || !isInSubtree(node, candidate.id))
       .map((candidate) => ({
         id: candidate.id,
-        label:
-          candidate.personnelNumber && candidate.name.trim() !== ''
-            ? `${nodeLabel(candidate)} [${candidate.personnelNumber}]`
-            : nodeLabel(candidate),
+        label: nodeLabelWithNumber(candidate),
         department: departments.get(candidate.id) ?? '',
       }))
 
@@ -339,9 +347,64 @@ export default function App() {
     )
   }
 
+  /** Setzt die gewählte Person auf die Vakanz oder unterstellt sie ihr, je nach Antwort im Dialog. */
+  const confirmFill = (targetId: string, choice: FillChoice) => {
+    setFillRequest(null)
+    if (!board) return
+    if (choice.action === 'subordinate') {
+      changeSoll((soll) => moveNode(soll, choice.sourceId, targetId))
+      return
+    }
+    const next = fillVacancy(board.soll, choice.sourceId, targetId, { backfill: choice.backfill })
+    const target = flattenTree(next).find((node) => node.id === targetId)
+    if (next === board.soll || !target) {
+      setNotice({ kind: 'error', text: 'Die Stelle konnte nicht besetzt werden: Sie ist nicht mehr vakant oder die Person ist nicht mehr verfügbar.' })
+      return
+    }
+    changeSoll(() => next)
+    setNotice({
+      kind: 'success',
+      text: describeOccupation({
+        target,
+        previousId: choice.sourceId,
+        backfill: choice.backfill,
+        findings: analyzeDiff(board.ist, next).findings,
+      }),
+    })
+  }
+
+  const renderFillDialog = () => {
+    if (!board || !view || !fillRequest) return null
+    const target = view.sollById.get(fillRequest.targetId)
+    if (!target || !isVacant(target)) return null
+    const preset = fillRequest.sourceId === undefined ? undefined : view.sollById.get(fillRequest.sourceId)
+    if (fillRequest.sourceId !== undefined && !canFillVacancy(preset, target)) return null
+
+    const candidates: FillCandidate[] = flattenTree(board.soll)
+      .filter((candidate) => canFillVacancy(candidate, target))
+      .map((candidate) => ({
+        id: candidate.id,
+        label: nodeLabelWithNumber(candidate),
+        reports: candidate.children.length,
+      }))
+
+    return (
+      <FillVacancyDialog
+        key={`${target.id}-${fillRequest.sourceId ?? 'auswahl'}`}
+        targetLabel={nodeLabel(target)}
+        candidates={candidates}
+        presetSourceId={fillRequest.sourceId}
+        canSubordinate={fillRequest.sourceId !== undefined && canMoveNode(board.soll, fillRequest.sourceId, target.id)}
+        onConfirm={(choice) => confirmFill(target.id, choice)}
+        onClose={() => setFillRequest(null)}
+      />
+    )
+  }
+
   const treeEditing = (side: Side): TreeEditing | undefined => {
     if (!board || !view) return undefined
     const tree = side === 'ist' ? board.ist : board.soll
+    const byId = side === 'ist' ? view.istById : view.sollById
     return {
       gradeOptions: view.gradeOptions,
       canMove: (nodeId, managerId) => canMoveNode(tree, nodeId, managerId),
@@ -350,6 +413,15 @@ export default function App() {
       onEdit: (nodeId) => setEditor({ side, mode: 'edit', nodeId }),
       onAdd: (managerId) => setEditor({ side, mode: 'create', managerId }),
       onRemove: (nodeId) => changeTree(side, (current) => removeNode(current, nodeId)),
+      // Besetzen vakanter Stellen gehört zur Planung und gibt es nur im SOLL.
+      fill:
+        side === 'soll'
+          ? {
+              canFill: (sourceId, targetId) => canFillVacancy(byId.get(sourceId), byId.get(targetId)),
+              onDropOnVacancy: (sourceId, targetId) => setFillRequest({ targetId, sourceId }),
+              onFill: (targetId) => setFillRequest({ targetId }),
+            }
+          : undefined,
     }
   }
 
@@ -601,6 +673,7 @@ export default function App() {
       </main>
 
       {renderEditor()}
+      {renderFillDialog()}
       {preview !== null && <DocumentViewerModal meta={meta} markdown={preview} onClose={() => setPreview(null)} />}
     </div>
   )

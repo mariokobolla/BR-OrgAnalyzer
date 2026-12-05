@@ -42,7 +42,9 @@ Quelltext und Beispieldaten sind dann für alle einsehbar.
    IST entspricht. Geplante Änderungen bleiben erhalten; es entstehen keine Scheinbefunde. „IST nach SOLL übertragen“
    verwirft die Planung und setzt das SOLL wieder auf das IST.
 3. **SOLL nachbauen:** Kacheln im SOLL-Baum per Drag & Drop umhängen, Grade über das Auswahlfeld ändern,
-   Stellen ergänzen, bearbeiten oder entfernen. Jede Änderung wird sofort markiert. „Rückgängig“ gilt für IST und SOLL.
+   Stellen ergänzen, bearbeiten oder entfernen und vakante Stellen mit einer vorhandenen Person
+   [besetzen](#vakante-stelle-mit-einer-vorhandenen-person-besetzen). Jede Änderung wird sofort markiert.
+   „Rückgängig“ gilt für IST und SOLL.
 4. **Sichern:** „Markdown (.md)“ lädt die Beschlussvorlage samt Datenstand herunter (Download-Ordner des
    Browsers). Für die revisionssichere Ablage die Datei in ein eigenes, nicht öffentliches Git-Repository
    legen und committen – nicht in dieses.
@@ -61,6 +63,22 @@ Quelltext und Beispieldaten sind dann für alle einsehbar.
    - **Externe Person** (im IST nicht vorhanden): Zugang bzw. Einstellung (§ 99), Abschnitt 2.
    - **Person aus dem IST** (Stellenwechsel): Versetzung (§ 99) samt Höher- oder Rückgruppierung, wenn sich der Grade
      ändert. Ihre bisherige Stelle wird, wenn sie im SOLL ohne Besetzung bleibt, zur Nachbesetzung nach § 93.
+
+### Vakante Stelle mit einer vorhandenen Person besetzen
+
+Im SOLL-Baum gibt es zwei Wege, die Person einer besetzten Stelle auf eine Vakanz zu setzen:
+
+- **Drag & Drop:** Eine besetzte Kachel auf die vakante ziehen. Die App fragt nach, statt still zu unterstellen:
+  *Stelle besetzen* (empfohlen) oder *Als Führungskraft unterstellen*. Beim Besetzen folgt die Frage, ob die bisherige
+  Stelle der Person nachbesetzt wird (*Ja, als vakant markieren*) oder entfällt (ihre Unterstellten rücken dann auf).
+- **Ohne Maus:** An jeder vakanten Kachel die Schaltfläche „Mit vorhandener Person besetzen“ wählen, die Person über
+  Suche und Liste auswählen (auch per Tastatur oder Touch) und dieselbe Frage zur bisherigen Stelle beantworten.
+
+Beim Besetzen wechseln Name, Personalnummer und Status intern/extern auf die vakante Stelle. Titel, Grade, Abteilung,
+Standort und Führungskraft der Stelle bleiben, denn das ist die ausgeschriebene Stelle. Die Meldung nach dem Besetzen
+nennt, was erkannt wurde, z. B. „P012 mit Emil Probe [b10003] besetzt (§ 99 Versetzung, Höhergruppierung G9 → G11
+erkannt). P005 wird zur Nachbesetzung vakant (Ausschreibung § 93 prüfen).“ Ein Drop auf eine besetzte Kachel
+unterstellt weiterhin direkt.
 
 ## Exportformate
 

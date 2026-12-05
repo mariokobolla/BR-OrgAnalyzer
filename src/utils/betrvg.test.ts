@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { DiffFinding, OrgTree } from '../types.ts'
 import { analyzeDiff, displayName, isVacant, isVacantName, normalizePersonnelNumber } from './betrvg.ts'
 import { parseQuickInput } from './quickInput.ts'
-import { addNode, moveNode, removeNode, updateNode, type NodeAttributes } from './treeEdit.ts'
+import { addNode, fillVacancy, moveNode, removeNode, updateNode, type NodeAttributes } from './treeEdit.ts'
 
 function tree(text: string): OrgTree {
   const result = parseQuickInput(text)
@@ -287,6 +287,21 @@ P001; Anna; Bereichsleitung; FRA; 14; PWM
     expect(findingsIn(ist, soll, 'P013')).toMatchObject([
       { kind: 'VERSETZUNG_99', fromNodeId: 'P005' },
       { kind: 'HOEHERGRUPPIERUNG', oldGrade: 9, newGrade: 10 },
+    ])
+  })
+
+  it('erkennt das Besetzen einer Vakanz über fillVacancy als Versetzung mit Nachbesetzung bzw. Stellenwegfall', () => {
+    const ist = withNumbers(tree(STAFFING))
+
+    expect(analyzeDiff(ist, fillVacancy(ist, 'P005', 'P012', { backfill: true })).findings).toMatchObject([
+      { nodeId: 'P012', kind: 'VERSETZUNG_99', fromNodeId: 'P005' },
+      { nodeId: 'P012', kind: 'HOEHERGRUPPIERUNG', oldGrade: 9, newGrade: 11 },
+      { nodeId: 'P005', kind: 'NEUE_STELLE_93', origin: 'FREI_GEWORDEN', movedToNodeId: 'P012' },
+    ])
+    expect(analyzeDiff(ist, fillVacancy(ist, 'P005', 'P012', { backfill: false })).findings).toMatchObject([
+      { nodeId: 'P012', kind: 'VERSETZUNG_99', fromNodeId: 'P005' },
+      { nodeId: 'P012', kind: 'HOEHERGRUPPIERUNG', oldGrade: 9, newGrade: 11 },
+      { nodeId: 'P005', kind: 'WEGFALL', positionRemoved: true, personName: 'Emil Probe', movedToNodeId: 'P012' },
     ])
   })
 

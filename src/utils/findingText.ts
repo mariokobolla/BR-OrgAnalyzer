@@ -25,6 +25,19 @@ export function nodeLabel(node: EmployeeNode): string {
   return title ? `${node.id} ${displayName(node)} (${title})` : `${node.id} ${displayName(node)}`
 }
 
+/** Name der Person mit Personalnummer, z. B. „Emil Probe [b10003]“; ohne Namen nur die Personalnummer, bei Vakanz leer. */
+export function personLabel(node: EmployeeNode): string {
+  const name = displayName(node)
+  return node.personnelNumber && node.name.trim() !== '' ? `${name} [${node.personnelNumber}]` : name
+}
+
+/** Stelle mit Person und Personalnummer für Auswahllisten, z. B. „P005 Emil Probe [b10003] (Sachbearbeiter)“. */
+export function nodeLabelWithNumber(node: EmployeeNode): string {
+  if (isVacant(node)) return nodeLabel(node)
+  const title = node.title.trim()
+  return title ? `${node.id} ${personLabel(node)} (${title})` : `${node.id} ${personLabel(node)}`
+}
+
 export function managerLabel(managerId: string | null, index: NodeIndex): string {
   if (managerId === null) return 'keine (oberste Ebene)'
   const manager = index.get(managerId)
@@ -258,4 +271,53 @@ export function describeFinding(finding: DiffFinding, oldById: NodeIndex, newByI
       }
     }
   }
+}
+
+export interface OccupationSummary {
+  /** Die bisher vakante Stelle im neuen SOLL; sie ist jetzt besetzt */
+  target: EmployeeNode
+  /** Bisherige Stelle der Person */
+  previousId: string
+  /** true: die bisherige Stelle bleibt als Vakanz bestehen; false: sie entfällt */
+  backfill: boolean
+  /** Prüfpunkte des neuen SOLL gegenüber dem IST */
+  findings: readonly DiffFinding[]
+}
+
+const REGRADE_MEASURES = {
+  HOEHERGRUPPIERUNG: 'Höhergruppierung',
+  RUECKGRUPPIERUNG: 'Rückgruppierung',
+  EINGRUPPIERUNG: 'Ein-/Umgruppierung',
+} as const
+
+/**
+ * Rückmeldung nach dem Besetzen einer Vakanz, z. B. „P012 mit Emil Probe [b10003] besetzt (§ 99 Versetzung,
+ * Höhergruppierung G9 → G11 erkannt). P005 wird zur Nachbesetzung vakant (Ausschreibung § 93 prüfen).“
+ */
+export function describeOccupation({ target, previousId, backfill, findings }: OccupationSummary): string {
+  const measures: string[] = []
+  for (const finding of findings) {
+    if (finding.nodeId !== target.id) continue
+    switch (finding.kind) {
+      case 'VERSETZUNG_99':
+        measures.push('Versetzung')
+        break
+      case 'ZUGANG_99':
+        measures.push('Einstellung/Zugang')
+        break
+      case 'HOEHERGRUPPIERUNG':
+      case 'RUECKGRUPPIERUNG':
+      case 'EINGRUPPIERUNG':
+        measures.push(
+          `${REGRADE_MEASURES[finding.kind]} ${shortGrade(finding.oldGrade)} → ${shortGrade(finding.newGrade)}`,
+        )
+        break
+    }
+  }
+  const assessment =
+    measures.length > 0 ? `§ 99 ${measures.join(', ')} erkannt` : 'keine zustimmungspflichtige Maßnahme erkannt'
+  const previous = backfill
+    ? `${previousId} wird zur Nachbesetzung vakant (Ausschreibung § 93 prüfen).`
+    : `${previousId} entfällt.`
+  return `${target.id} mit ${personLabel(target)} besetzt (${assessment}). ${previous}`
 }

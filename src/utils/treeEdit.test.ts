@@ -4,7 +4,9 @@ import { flattenTree } from './tree.ts'
 import {
   addNode,
   buildTree,
+  canFillVacancy,
   canMoveNode,
+  fillVacancy,
   findPersonnelNumberOwner,
   moveNode,
   nextNodeId,
@@ -132,5 +134,81 @@ describe('Personalnummer', () => {
     expect(records.find((record) => record.id === 'P002')?.personnelNumber).toBe('x123456')
     expect(records.find((record) => record.id === 'P001')).not.toHaveProperty('personnelNumber')
     expect(buildTree(records).tree).toEqual(numbered)
+  })
+})
+
+describe('canFillVacancy und fillVacancy', () => {
+  const STAFFING = parseQuickInput(`
+P001; Anna; Bereichsleitung; FRA; 14; PWM
+  P002; Bernd; Head of Ordering; FRA; 12; Ordering
+    P003; Carla; Sachbearbeiterin; FRA; 9
+    P004; N.N.; Senior Analyst; FRA; 11
+  P005; Emil Probe; Sachbearbeiter; DUS; 9; Client Output; EXT; ; b10003
+    P006; Fiona; Praktikantin; DUS; 5
+`).tree
+
+  it('erlaubt nur, dass eine besetzte Stelle eine andere, vakante besetzt', () => {
+    const by = (id: string) => nodeOf(STAFFING, id)
+    expect(canFillVacancy(by('P005'), by('P004'))).toBe(true)
+    expect(canFillVacancy(by('P005'), by('P005'))).toBe(false)
+    expect(canFillVacancy(by('P004'), by('P005'))).toBe(false)
+    expect(canFillVacancy(by('P003'), by('P005'))).toBe(false)
+    expect(canFillVacancy(undefined, by('P004'))).toBe(false)
+    expect(canFillVacancy(by('P005'), undefined)).toBe(false)
+  })
+
+  it('überträgt Person, Personalnummer und Status und lässt die ausgeschriebene Stelle sonst unverändert', () => {
+    const filled = fillVacancy(STAFFING, 'P005', 'P004', { backfill: true })
+
+    expect(nodeOf(filled, 'P004')).toMatchObject({
+      name: 'Emil Probe',
+      personnelNumber: 'b10003',
+      isInternal: false,
+      title: 'Senior Analyst',
+      grade: 11,
+      location: 'FRA',
+      department: '',
+      managerId: 'P002',
+    })
+    // Die bisherige Stelle bleibt mit ihren Angaben und ihrem Team als Vakanz bestehen.
+    expect(nodeOf(filled, 'P005')).toMatchObject({
+      name: '',
+      title: 'Sachbearbeiter',
+      grade: 9,
+      location: 'DUS',
+      department: 'Client Output',
+      managerId: 'P001',
+    })
+    expect(nodeOf(filled, 'P005')).not.toHaveProperty('personnelNumber')
+    expect(nodeOf(filled, 'P006').managerId).toBe('P005')
+    // Die Personalnummer ist danach weiterhin nur einmal vergeben; der Ausgangsbaum bleibt unberührt.
+    expect(buildTree(toRecords(filled)).issues).toEqual([])
+    expect(nodeOf(STAFFING, 'P004').name).toBe('')
+    expect(nodeOf(STAFFING, 'P005').name).toBe('Emil Probe')
+  })
+
+  it('lässt die bisherige Stelle ohne Nachbesetzung entfallen und ihr Team aufrücken', () => {
+    const filled = fillVacancy(STAFFING, 'P005', 'P004', { backfill: false })
+    expect(nodeOf(filled, 'P005')).toBeUndefined()
+    expect(nodeOf(filled, 'P006').managerId).toBe('P001')
+    expect(nodeOf(filled, 'P004')).toMatchObject({ name: 'Emil Probe', personnelNumber: 'b10003' })
+
+    // Eine Führungskraft kann auch die Vakanz in ihrem eigenen Team besetzen.
+    const below = fillVacancy(STAFFING, 'P002', 'P004', { backfill: false })
+    expect(nodeOf(below, 'P002')).toBeUndefined()
+    expect(nodeOf(below, 'P004')).toMatchObject({ name: 'Bernd', managerId: 'P001' })
+    expect(nodeOf(below, 'P003').managerId).toBe('P001')
+  })
+
+  it('lässt den Baum unverändert, wenn die Voraussetzungen nicht erfüllt sind', () => {
+    for (const [source, target] of [
+      ['P004', 'P005'],
+      ['P003', 'P005'],
+      ['P005', 'P005'],
+      ['P005', 'P999'],
+      ['P999', 'P004'],
+    ]) {
+      expect(fillVacancy(STAFFING, source, target, { backfill: true })).toBe(STAFFING)
+    }
   })
 })

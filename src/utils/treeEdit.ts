@@ -1,5 +1,5 @@
 import type { EmployeeNode, OrgTree } from '../types.ts'
-import { isBrLocation, isVacancyMarker, normalizeLocation, normalizePersonnelNumber } from './betrvg.ts'
+import { isBrLocation, isVacancyMarker, isVacant, normalizeLocation, normalizePersonnelNumber } from './betrvg.ts'
 import { flattenTree, isInSubtree } from './tree.ts'
 
 /** Flacher Datensatz einer Stelle (Verweis auf die Führungskraft per ID). */
@@ -213,6 +213,42 @@ export function updateNode(tree: OrgTree, nodeId: string, patch: Partial<NodeAtt
   if (findPersonnelNumberOwner(next, patch.personnelNumber, nodeId)) return tree
   Object.assign(found.node, patch)
   return normalizeTree(next)
+}
+
+/** Eine besetzte Stelle kann eine andere, vakante Stelle besetzen: Die Person wechselt dorthin. */
+export function canFillVacancy(source: EmployeeNode | undefined, target: EmployeeNode | undefined): boolean {
+  return (
+    source !== undefined && target !== undefined && source.id !== target.id && !isVacant(source) && isVacant(target)
+  )
+}
+
+export interface FillOptions {
+  /** true: Die bisherige Stelle der Person bleibt als Vakanz bestehen (Nachbesetzung); false: sie entfällt */
+  backfill: boolean
+}
+
+/**
+ * Besetzt die vakante Stelle `targetId` mit der Person von `sourceId`. Name, Personalnummer und Status
+ * intern/extern wechseln auf die Zielstelle; Titel, Grade, Abteilung, Standort und Führungskraft der Zielstelle
+ * bleiben, denn das ist die ausgeschriebene Stelle. Die bisherige Stelle der Person bleibt als Vakanz bestehen
+ * (`backfill`) oder entfällt; ihre Unterstellten rücken dann zur nächsthöheren Führungskraft auf.
+ * Sind die Voraussetzungen nicht erfüllt (siehe `canFillVacancy`), bleibt der Baum unverändert.
+ */
+export function fillVacancy(tree: OrgTree, sourceId: string, targetId: string, options: FillOptions): OrgTree {
+  const next = structuredClone(tree)
+  const source = locate(next, sourceId)?.node
+  const target = locate(next, targetId)?.node
+  if (!source || !target || !canFillVacancy(source, target)) return tree
+
+  target.name = source.name
+  target.isInternal = source.isInternal
+  if (source.personnelNumber) target.personnelNumber = source.personnelNumber
+  else delete target.personnelNumber
+  source.name = ''
+  delete source.personnelNumber
+
+  normalizeTree(next)
+  return options.backfill ? next : removeNode(next, sourceId)
 }
 
 /**

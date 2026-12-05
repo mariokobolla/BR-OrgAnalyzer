@@ -15,7 +15,7 @@ import {
 import { exportToMeetingMarkdown, importFromMeetingMarkdown } from './markdownExport.ts'
 import { parseQuickInput } from './quickInput.ts'
 import { flattenTree } from './tree.ts'
-import { addNode, moveNode, removeNode, updateNode, type NodeAttributes } from './treeEdit.ts'
+import { addNode, fillVacancy, moveNode, removeNode, updateNode, type NodeAttributes } from './treeEdit.ts'
 
 function tree(text: string): OrgTree {
   const result = parseQuickInput(text)
@@ -207,5 +207,9 @@ describe('Zwei-Sitzungen-Ablauf', () => {
       updateNode(updateNode(soll, 'P005', { name: '' }), 'P012', { name: 'Emil Probe' }),
     )
     expect(findings(internal)).toEqual(['P012:VERSETZUNG_99', 'P012:HOEHERGRUPPIERUNG', 'P005:NEUE_STELLE_93'])
+
+    // Dieselbe Besetzung über die Operation, die auch die Oberfläche (Drag & Drop, Dialog) verwendet
+    const viaOperation = editSoll(baseline, (soll) => fillVacancy(soll, 'P005', 'P012', { backfill: true }))
+    expect(findings(viaOperation)).toEqual(findings(internal))
   })
 })

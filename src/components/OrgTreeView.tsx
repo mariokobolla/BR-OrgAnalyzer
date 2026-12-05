@@ -1,11 +1,21 @@
 import { useState, type DragEvent } from 'react'
-import { ChevronDown, ChevronRight, MapPin, Pencil, Plus, Trash2 } from 'lucide-react'
+import { ChevronDown, ChevronRight, MapPin, Pencil, Plus, Trash2, UserPlus } from 'lucide-react'
 import type { DiffFinding, EmployeeNode, OrgTree } from '../types.ts'
 import { LOCATION_LABELS, displayName, isVacant } from '../utils/betrvg.ts'
 import type { FindingText } from '../utils/findingText.ts'
 import { flattenTree } from '../utils/tree.ts'
 import { FINDING_STYLES, OUTSIDE_BADGE, tileStyle } from './findingStyles.ts'
-import { ICON_BUTTON } from './ui.ts'
+import { BUTTON_SMALL, ICON_BUTTON } from './ui.ts'
+
+/** Besetzen vakanter Stellen; nur im SOLL-Baum belegt. */
+export interface VacancyFilling {
+  /** Eine besetzte Stelle darf die vakante besetzen (Quelle, Ziel) */
+  canFill: (sourceId: string, targetId: string) => boolean
+  /** Besetzte Stelle wurde auf eine Vakanz gezogen: nachfragen, ob sie besetzt oder unterstellt werden soll */
+  onDropOnVacancy: (sourceId: string, targetId: string) => void
+  /** Schaltfläche an der vakanten Stelle: Person im Dialog wählen (ohne Drag & Drop) */
+  onFill: (targetId: string) => void
+}
 
 export interface TreeEditing {
   gradeOptions: readonly number[]
@@ -15,6 +25,7 @@ export interface TreeEditing {
   onEdit: (nodeId: string) => void
   onAdd: (managerId: string) => void
   onRemove: (nodeId: string) => void
+  fill?: VacancyFilling
 }
 
 interface OrgTreeViewProps {
@@ -36,7 +47,9 @@ const TAG = 'inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[11px] 
 export function OrgTreeView({ tree, departments, findingsByNode, describe, editing, hint }: OrgTreeViewProps) {
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set())
   const [dragId, setDragId] = useState<string | null>(null)
-  const [dropTarget, setDropTarget] = useState<{ managerId: string | null } | null>(null)
+  /** `fill`: Beim Ablegen wird eine Vakanz besetzt (statt unterstellt) – es folgt eine Rückfrage. */
+  const [dropTarget, setDropTarget] = useState<{ managerId: string | null; fill: boolean } | null>(null)
+  const fill = editing?.fill
 
   const setExpanded = (id: string, expanded: boolean) =>
     setCollapsed((current) => {
@@ -54,12 +67,18 @@ export function OrgTreeView({ tree, departments, findingsByNode, describe, editi
   /** Ablagefläche für eine Stelle (managerId) bzw. die oberste Ebene (null). */
   const dropHandlers = (managerId: string | null) => {
     if (!editing) return undefined
+    /** Eine besetzte Kachel auf einer Vakanz wird nicht stillschweigend unterstellt, sondern besetzt oder erfragt. */
+    const fillsVacancy = (sourceId: string) => managerId !== null && fill?.canFill(sourceId, managerId) === true
     return {
       onDragOver: (event: DragEvent<HTMLElement>) => {
-        if (dragId === null || !editing.canMove(dragId, managerId)) return
+        if (dragId === null) return
+        const filling = fillsVacancy(dragId)
+        if (!filling && !editing.canMove(dragId, managerId)) return
         event.preventDefault()
         event.dataTransfer.dropEffect = 'move'
-        if (dropTarget?.managerId !== managerId) setDropTarget({ managerId })
+        if (dropTarget?.managerId !== managerId || dropTarget.fill !== filling) {
+          setDropTarget({ managerId, fill: filling })
+        }
       },
       onDragLeave: (event: DragEvent<HTMLElement>) => {
         if (event.currentTarget.contains(event.relatedTarget as Node | null)) return
@@ -67,7 +86,9 @@ export function OrgTreeView({ tree, departments, findingsByNode, describe, editi
       },
       onDrop: (event: DragEvent<HTMLElement>) => {
         event.preventDefault()
-        if (dragId !== null && editing.canMove(dragId, managerId)) {
+        if (dragId !== null && managerId !== null && fillsVacancy(dragId)) {
+          fill?.onDropOnVacancy(dragId, managerId)
+        } else if (dragId !== null && editing.canMove(dragId, managerId)) {
           editing.onMove(dragId, managerId)
           if (managerId !== null) setExpanded(managerId, true)
         }
@@ -109,7 +130,11 @@ export function OrgTreeView({ tree, departments, findingsByNode, describe, editi
             tileStyle(findings, node.isBrRelevant),
             editing ? 'cursor-grab active:cursor-grabbing' : '',
             dragId === node.id ? 'opacity-50' : '',
-            dropTarget?.managerId === node.id ? 'ring-2 ring-blue-600 ring-offset-1' : '',
+            dropTarget?.managerId === node.id
+              ? dropTarget.fill
+                ? 'ring-2 ring-emerald-600 ring-offset-1'
+                : 'ring-2 ring-blue-600 ring-offset-1'
+              : '',
           ].join(' ')}
         >
           {hasChildren ? (
@@ -190,6 +215,10 @@ export function OrgTreeView({ tree, departments, findingsByNode, describe, editi
               )}
             </p>
 
+            {dropTarget?.managerId === node.id && dropTarget.fill && (
+              <p className="mt-1 text-xs font-semibold text-emerald-800">Loslassen: Stelle besetzen oder unterstellen</p>
+            )}
+
             {findings.length > 0 && (
               <ul className="mt-1 flex flex-wrap gap-1">
                 {findings.map((finding, index) => {
@@ -207,6 +236,18 @@ export function OrgTreeView({ tree, departments, findingsByNode, describe, editi
                   )
                 })}
               </ul>
+            )}
+
+            {vacant && fill && (
+              <button
+                type="button"
+                className={`${BUTTON_SMALL} mt-1.5`}
+                onClick={() => fill.onFill(node.id)}
+                aria-label={`Vakante Stelle ${node.id} mit vorhandener Person besetzen`}
+              >
+                <UserPlus size={13} aria-hidden />
+                Mit vorhandener Person besetzen
+              </button>
             )}
           </div>
 
