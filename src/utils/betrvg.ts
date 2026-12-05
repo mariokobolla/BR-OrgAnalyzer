@@ -45,13 +45,106 @@ export function isBrLocation(location: string): boolean {
   return BR_LOCATIONS.includes(normalizeLocation(location))
 }
 
-export function isVacant(node: Pick<EmployeeNode, 'name'>): boolean {
-  return node.name.trim() === ''
+/** Kennzeichnungen im Namensfeld, die eine unbesetzte Stelle ausdrücken. */
+const VACANCY_MARKER = /^(vakant|vacant|unbesetzt|offen|n\.?\s?n\.?|tbd|-|–)$/i
+
+/** Ausdrückliche Vakanz-Kennzeichnung wie „vakant“ oder „N.N.“ (ein leerer Name zählt nicht dazu). */
+export function isVacancyMarker(name: string): boolean {
+  return VACANCY_MARKER.test(name.trim())
 }
 
-function isSamePerson(a: string, b: string): boolean {
-  const normalize = (name: string) => name.trim().replace(/\s+/g, ' ').toLocaleLowerCase('de')
-  return normalize(a) === normalize(b)
+/** Name leer oder ausdrückliche Vakanz-Kennzeichnung. */
+export function isVacantName(name: string): boolean {
+  return name.trim() === '' || isVacancyMarker(name)
+}
+
+/** Personalnummer in der Form, in der sie verglichen wird: ohne Leerraum, ohne Unterscheidung der Schreibweise. */
+export function normalizePersonnelNumber(value: string | undefined): string {
+  return (value ?? '').trim().toUpperCase()
+}
+
+/**
+ * Eine Stelle ist vakant, wenn niemand auf ihr geführt wird: Der Name trägt eine Vakanz-Kennzeichnung
+ * („vakant“, „N.N.“ …), oder Name und Personalnummer fehlen. Eine Personalnummer allein belegt die Stelle
+ * (z. B. bei anonymisierten Namen), ein Name ohne Personalnummer ebenso (Personalnummern sind optional).
+ */
+export function isVacant(node: Pick<EmployeeNode, 'name' | 'personnelNumber'>): boolean {
+  if (isVacancyMarker(node.name)) return true
+  return node.name.trim() === '' && normalizePersonnelNumber(node.personnelNumber) === ''
+}
+
+/** Name der Person für Oberfläche und Beschlussvorlage; ohne Namen die Personalnummer, bei Vakanz leer. */
+export function displayName(node: Pick<EmployeeNode, 'name' | 'personnelNumber'>): string {
+  if (isVacant(node)) return ''
+  return node.name.trim() || (node.personnelNumber ?? '').trim()
+}
+
+function nameKey(name: string): string {
+  return name.trim().replace(/\s+/g, ' ').toLocaleLowerCase('de')
+}
+
+/** Gruppiert Stellen nach einem Schlüssel; Stellen mit leerem Schlüssel entfallen. */
+function groupBy(nodes: readonly EmployeeNode[], key: (node: EmployeeNode) => string): Map<string, EmployeeNode[]> {
+  const groups = new Map<string, EmployeeNode[]>()
+  for (const node of nodes) {
+    const value = key(node)
+    if (value === '') continue
+    const group = groups.get(value)
+    if (group) group.push(node)
+    else groups.set(value, [node])
+  }
+  return groups
+}
+
+/** Zwei Personalnummern widersprechen sich nur, wenn beide gepflegt sind und sich unterscheiden. */
+function numbersCompatible(a: EmployeeNode, b: EmployeeNode): boolean {
+  const left = normalizePersonnelNumber(a.personnelNumber)
+  const right = normalizePersonnelNumber(b.personnelNumber)
+  return left === '' || right === '' || left === right
+}
+
+/**
+ * Ordnet die Personen im SOLL den Stellen zu, auf denen sie im IST standen (Schlüssel: Stellen-ID im SOLL).
+ * Die Zuordnung erfolgt in dieser Reihenfolge:
+ * 1. Personalnummer, sofern sie im IST und im SOLL genau einmal vorkommt;
+ * 2. normalisierter Name, sofern er unter den übrigen Personen in beiden Ständen genau einmal vorkommt und sich
+ *    die Personalnummern nicht widersprechen (gleicher Name mit anderer Personalnummer ist eine andere Person);
+ * 3. Stellen-ID: dieselbe Stelle mit demselben Namen, wenn der Name nicht eindeutig ist.
+ * Personen ohne Zuordnung sind Zugänge bzw. – im IST – Abgänge.
+ */
+function matchPersons(oldNodes: readonly EmployeeNode[], newNodes: readonly EmployeeNode[]): Map<string, EmployeeNode> {
+  const pairs = new Map<string, EmployeeNode>()
+  const takenOld = new Set<string>()
+  const pair = (node: EmployeeNode, old: EmployeeNode) => {
+    pairs.set(node.id, old)
+    takenOld.add(old.id)
+  }
+  const number = (node: EmployeeNode) => normalizePersonnelNumber(node.personnelNumber)
+  const name = (node: EmployeeNode) => nameKey(node.name)
+  const oldPeople = oldNodes.filter((node) => !isVacant(node))
+  const newPeople = newNodes.filter((node) => !isVacant(node))
+
+  const oldByNumber = groupBy(oldPeople, number)
+  for (const [key, news] of groupBy(newPeople, number)) {
+    const olds = oldByNumber.get(key)
+    if (news.length === 1 && olds?.length === 1) pair(news[0], olds[0])
+  }
+
+  const freeOld = oldPeople.filter((node) => !takenOld.has(node.id))
+  const freeNew = newPeople.filter((node) => !pairs.has(node.id))
+  const oldByName = groupBy(freeOld, name)
+  for (const [key, news] of groupBy(freeNew, name)) {
+    const olds = oldByName.get(key)
+    if (news.length === 1 && olds?.length === 1 && numbersCompatible(news[0], olds[0])) pair(news[0], olds[0])
+  }
+
+  const oldById = new Map(oldNodes.map((node) => [node.id, node]))
+  for (const node of freeNew) {
+    const old = oldById.get(node.id)
+    if (pairs.has(node.id) || !old || takenOld.has(old.id) || isVacant(old)) continue
+    if (name(node) !== '' && name(node) === name(old) && numbersCompatible(node, old)) pair(node, old)
+  }
+  return pairs
 }
 
 function classifyGradeChange(oldGrade: number | null, newGrade: number | null): RegradeFinding['kind'] | null {
@@ -62,11 +155,14 @@ function classifyGradeChange(oldGrade: number | null, newGrade: number | null): 
 
 /**
  * Vergleicht IST (`oldTree`) und SOLL (`newTree`) und liefert alle Prüfpunkte für den Betriebsrat.
- * Stellen werden über ihre ID zugeordnet.
+ * Stellen werden über ihre ID zugeordnet, Personen über Personalnummer, ersatzweise Name, zuletzt Stellen-ID
+ * (siehe `matchPersons`). Dadurch ist ein Wechsel auf eine andere Stelle eine Versetzung und keine
+ * Kombination aus Wegfall und Zugang.
  *
  * Erkannt werden:
  * - Versetzung (§ 99 BetrVG): Wechsel von Führungskraft, Abteilung oder Standort bei gleicher Person
- * - Höher-/Rückgruppierung (§ 99 BetrVG): Vergleich der Grades
+ *   sowie der Wechsel einer Person auf eine andere Stelle (Grund `STELLEN_WECHSEL`)
+ * - Höher-/Rückgruppierung (§ 99 BetrVG): Vergleich der Grades, bei Stellenwechsel alte gegen neue Stelle
  * - Unbesetzte Stellen (§ 93 BetrVG): neu geschaffen, frei geworden oder als Vakanz verändert
  * - Kritische Führungsspannen: mehr als MAX_DIRECT_REPORTS direkte Mitarbeitende
  * - Zugänge (§ 99 BetrVG), Wegfall von Stellen/Besetzungen und geänderte Stellenbezeichnungen
@@ -78,88 +174,128 @@ export function analyzeDiff(oldTree: OrgTree, newTree: OrgTree): DiffResult {
   const oldNodes = flattenTree(oldTree)
   const newNodes = flattenTree(newTree)
   const oldById = new Map(oldNodes.map((node) => [node.id, node]))
-  const newIds = new Set(newNodes.map((node) => node.id))
+  const newById = new Map(newNodes.map((node) => [node.id, node]))
   const oldDepartments = effectiveDepartments(oldTree)
   const newDepartments = effectiveDepartments(newTree)
   const findings: DiffFinding[] = []
 
+  // Stelle einer Person im IST je Stelle im SOLL und – umgekehrt – Stelle im SOLL je Stelle im IST
+  const previousPosition = matchPersons(oldNodes, newNodes)
+  const nextPosition = new Map<string, EmployeeNode>()
+  for (const [newId, old] of previousPosition) nextPosition.set(old.id, newById.get(newId)!)
+
+  /** Unterschiede zwischen einer Stelle im IST und einer im SOLL – auch beim Stellenwechsel einer Person. */
+  const compare = (old: EmployeeNode, node: EmployeeNode) => {
+    const oldDepartment = oldDepartments.get(old.id) ?? ''
+    const newDepartment = newDepartments.get(node.id) ?? ''
+    const oldLocation = normalizeLocation(old.location)
+    const newLocation = normalizeLocation(node.location)
+    const reasons: TransferReason[] = []
+    if (old.managerId !== node.managerId) reasons.push('MANAGER_WECHSEL')
+    if (oldDepartment !== newDepartment) reasons.push('ABTEILUNGS_WECHSEL')
+    if (oldLocation !== newLocation) reasons.push('STANDORT_WECHSEL')
+    return {
+      reasons,
+      oldDepartment,
+      newDepartment,
+      oldLocation,
+      newLocation,
+      gradeChange: classifyGradeChange(old.grade, node.grade),
+      titleChanged: old.title.trim() !== node.title.trim(),
+      statusChanged: old.isInternal !== node.isInternal,
+    }
+  }
+
   for (const node of newNodes) {
-    const old = oldById.get(node.id)
-    const base = { nodeId: node.id, brRelevant: node.isBrRelevant || (old?.isBrRelevant ?? false) }
+    const position = oldById.get(node.id)
+    const person = previousPosition.get(node.id)
+    const base = { nodeId: node.id, brRelevant: node.isBrRelevant || (position?.isBrRelevant ?? false) }
+    // Bisherige Besetzung der Stelle; ihr Weggang ist nur dann ein Wegfall, wenn sie nicht anderswo weitergeführt wird.
+    const previousOccupant = position && !isVacant(position) ? position : undefined
+    const occupantMovesOn = previousOccupant ? nextPosition.get(previousOccupant.id) : undefined
 
-    if (!old) {
-      findings.push(
-        isVacant(node)
-          ? { ...base, kind: 'NEUE_STELLE_93', origin: 'NEU', previousPersonName: '' }
-          : {
-              ...base,
-              kind: 'ZUGANG_99',
-              isNewPosition: true,
-              personName: node.name.trim(),
-              previousPersonName: '',
-            },
-      )
-    } else {
-      const oldDepartment = oldDepartments.get(old.id) ?? ''
-      const newDepartment = newDepartments.get(node.id) ?? ''
-      const oldLocation = normalizeLocation(old.location)
-      const newLocation = normalizeLocation(node.location)
-      const reasons: TransferReason[] = []
-      if (old.managerId !== node.managerId) reasons.push('MANAGER_WECHSEL')
-      if (oldDepartment !== newDepartment) reasons.push('ABTEILUNGS_WECHSEL')
-      if (oldLocation !== newLocation) reasons.push('STANDORT_WECHSEL')
-      const gradeChange = classifyGradeChange(old.grade, node.grade)
-      const titleChanged = old.title.trim() !== node.title.trim()
-      const statusChanged = old.isInternal !== node.isInternal
-      const previousPersonName = old.name.trim()
-
-      if (isVacant(node)) {
-        // Ohne Stelleninhaber/in gibt es keine personelle Einzelmaßnahme, wohl aber eine zu besetzende Stelle.
-        if (!isVacant(old)) {
-          findings.push({ ...base, kind: 'WEGFALL', positionRemoved: false, personName: previousPersonName })
-          findings.push({ ...base, kind: 'NEUE_STELLE_93', origin: 'FREI_GEWORDEN', previousPersonName })
-        } else if (reasons.length > 0 || gradeChange || titleChanged || statusChanged) {
-          findings.push({ ...base, kind: 'NEUE_STELLE_93', origin: 'GEAENDERT', previousPersonName: '' })
-        }
-      } else if (isVacant(old) || !isSamePerson(old.name, node.name)) {
-        // Neue Person auf der Stelle: Die Besetzung selbst ist die zu prüfende Maßnahme.
-        if (!isVacant(old)) {
+    if (isVacant(node)) {
+      // Ohne Stelleninhaber/in gibt es keine personelle Einzelmaßnahme, wohl aber eine zu besetzende Stelle.
+      if (!position) {
+        findings.push({ ...base, kind: 'NEUE_STELLE_93', origin: 'NEU', previousPersonName: '' })
+      } else if (previousOccupant) {
+        const previousPersonName = displayName(previousOccupant)
+        if (!occupantMovesOn) {
           findings.push({ ...base, kind: 'WEGFALL', positionRemoved: false, personName: previousPersonName })
         }
         findings.push({
           ...base,
-          kind: 'ZUGANG_99',
-          isNewPosition: false,
-          personName: node.name.trim(),
+          kind: 'NEUE_STELLE_93',
+          origin: 'FREI_GEWORDEN',
           previousPersonName,
+          ...(occupantMovesOn ? { movedToNodeId: occupantMovesOn.id } : {}),
         })
       } else {
-        if (reasons.length > 0) {
-          findings.push({
-            ...base,
-            kind: 'VERSETZUNG_99',
-            reasons,
-            oldManagerId: old.managerId,
-            newManagerId: node.managerId,
-            oldDepartment,
-            newDepartment,
-            oldLocation,
-            newLocation,
-          })
+        const change = compare(position, node)
+        if (change.reasons.length > 0 || change.gradeChange || change.titleChanged || change.statusChanged) {
+          findings.push({ ...base, kind: 'NEUE_STELLE_93', origin: 'GEAENDERT', previousPersonName: '' })
         }
-        if (gradeChange) {
-          findings.push({ ...base, kind: gradeChange, oldGrade: old.grade, newGrade: node.grade })
+      }
+    } else if (person && person === position) {
+      const change = compare(person, node)
+      if (change.reasons.length > 0) {
+        findings.push({
+          ...base,
+          kind: 'VERSETZUNG_99',
+          reasons: change.reasons,
+          oldManagerId: person.managerId,
+          newManagerId: node.managerId,
+          oldDepartment: change.oldDepartment,
+          newDepartment: change.newDepartment,
+          oldLocation: change.oldLocation,
+          newLocation: change.newLocation,
+        })
+      }
+      if (change.gradeChange) {
+        findings.push({ ...base, kind: change.gradeChange, oldGrade: person.grade, newGrade: node.grade })
+      }
+      if (change.titleChanged || change.statusChanged) {
+        findings.push({
+          ...base,
+          kind: 'STELLENAENDERUNG',
+          oldTitle: person.title.trim(),
+          newTitle: node.title.trim(),
+          oldIsInternal: person.isInternal,
+          newIsInternal: node.isInternal,
+        })
+      }
+    } else {
+      // Andere oder neue Person auf der Stelle: Die Besetzung selbst ist die zu prüfende Maßnahme.
+      if (previousOccupant && !occupantMovesOn) {
+        findings.push({ ...base, kind: 'WEGFALL', positionRemoved: false, personName: displayName(previousOccupant) })
+      }
+      if (person) {
+        // Die Person stand im IST auf einer anderen Stelle: Stellenwechsel statt Wegfall und Zugang.
+        const change = compare(person, node)
+        const moveBase = { nodeId: node.id, brRelevant: node.isBrRelevant || person.isBrRelevant }
+        findings.push({
+          ...moveBase,
+          kind: 'VERSETZUNG_99',
+          reasons: ['STELLEN_WECHSEL', ...change.reasons],
+          fromNodeId: person.id,
+          oldManagerId: person.managerId,
+          newManagerId: node.managerId,
+          oldDepartment: change.oldDepartment,
+          newDepartment: change.newDepartment,
+          oldLocation: change.oldLocation,
+          newLocation: change.newLocation,
+        })
+        if (change.gradeChange) {
+          findings.push({ ...moveBase, kind: change.gradeChange, oldGrade: person.grade, newGrade: node.grade })
         }
-        if (titleChanged || statusChanged) {
-          findings.push({
-            ...base,
-            kind: 'STELLENAENDERUNG',
-            oldTitle: old.title.trim(),
-            newTitle: node.title.trim(),
-            oldIsInternal: old.isInternal,
-            newIsInternal: node.isInternal,
-          })
-        }
+      } else {
+        findings.push({
+          ...base,
+          kind: 'ZUGANG_99',
+          isNewPosition: !position,
+          personName: displayName(node),
+          previousPersonName: previousOccupant ? displayName(previousOccupant) : '',
+        })
       }
     }
 
@@ -169,21 +305,22 @@ export function analyzeDiff(oldTree: OrgTree, newTree: OrgTree): DiffResult {
         brRelevant: node.isBrRelevant || node.children.some((child) => child.isBrRelevant),
         kind: 'FUEHRUNGSSPANNE',
         directReports: node.children.length,
-        previousDirectReports: old ? old.children.length : null,
+        previousDirectReports: position ? position.children.length : null,
       })
     }
   }
 
   for (const old of oldNodes) {
-    if (!newIds.has(old.id)) {
-      findings.push({
-        nodeId: old.id,
-        brRelevant: old.isBrRelevant,
-        kind: 'WEGFALL',
-        positionRemoved: true,
-        personName: old.name.trim(),
-      })
-    }
+    if (newById.has(old.id)) continue
+    const movesOn = nextPosition.get(old.id)
+    findings.push({
+      nodeId: old.id,
+      brRelevant: old.isBrRelevant,
+      kind: 'WEGFALL',
+      positionRemoved: true,
+      personName: displayName(old),
+      ...(movesOn ? { movedToNodeId: movesOn.id } : {}),
+    })
   }
 
   return {

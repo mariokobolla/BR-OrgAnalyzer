@@ -1,5 +1,5 @@
 import type { OrgTree } from '../types.ts'
-import { normalizeLocation } from './betrvg.ts'
+import { isVacancyMarker, normalizeLocation, normalizePersonnelNumber } from './betrvg.ts'
 import { buildTree, type NodeRecord } from './treeEdit.ts'
 
 export interface QuickInputIssue {
@@ -14,16 +14,26 @@ export interface QuickInputResult {
   issues: QuickInputIssue[]
 }
 
-type Column = 'id' | 'name' | 'title' | 'location' | 'grade' | 'department' | 'type' | 'manager'
+type Column = 'id' | 'name' | 'title' | 'location' | 'grade' | 'department' | 'type' | 'manager' | 'personnelNumber'
 
 /** Spaltenreihenfolge, wenn die Eingabe keine Kopfzeile hat. */
-const DEFAULT_COLUMNS: Column[] = ['id', 'name', 'title', 'location', 'grade', 'department', 'type', 'manager']
+const DEFAULT_COLUMNS: Column[] = [
+  'id',
+  'name',
+  'title',
+  'location',
+  'grade',
+  'department',
+  'type',
+  'manager',
+  'personnelNumber',
+]
 
-export const QUICK_INPUT_FORMAT = 'ID; Name; Titel; Standort; Grade; Abteilung; INT/EXT; Manager-ID'
+export const QUICK_INPUT_FORMAT = 'ID; Name; Titel; Standort; Grade; Abteilung; INT/EXT; Manager-ID; Personalnummer'
 
 /** Spaltenüberschriften einer Kopfzeile, verglichen ohne Groß-/Kleinschreibung und Sonderzeichen. */
 const HEADER_ALIASES: Record<Column, string[]> = {
-  id: ['id', 'stellenid', 'personalnummer', 'persnr', 'pnr'],
+  id: ['id', 'stellenid'],
   name: ['name', 'person', 'stelleninhaber', 'stelleninhaberin', 'mitarbeiter', 'mitarbeiterin'],
   title: ['titel', 'title', 'funktion', 'stelle', 'position', 'stellenbezeichnung'],
   location: ['standort', 'location', 'ort'],
@@ -31,9 +41,22 @@ const HEADER_ALIASES: Record<Column, string[]> = {
   department: ['abteilung', 'department', 'einheit', 'bereich', 'oe', 'orgeinheit', 'organisationseinheit'],
   type: ['intext', 'internextern', 'intern', 'typ', 'type', 'status'],
   manager: ['manager', 'managerid', 'vorgesetzter', 'vorgesetzte', 'vorgesetzterid', 'führungskraft', 'fuehrungskraft'],
+  personnelNumber: [
+    'personalnummer',
+    'personalnr',
+    'persnr',
+    'pnr',
+    'mitarbeiternummer',
+    'mitarbeiternr',
+    'mitarbeiterid',
+    'employeeid',
+    'employeenumber',
+    'employeeno',
+    'user',
+    'userid',
+    'benutzerkennung',
+  ],
 }
-
-const VACANT_NAME = /^(vakant|vacant|unbesetzt|offen|n\.?\s?n\.?|tbd|-|–)$/i
 
 function detectDelimiter(lines: string[]): string {
   if (lines.some((line) => line.includes(';'))) return ';'
@@ -89,10 +112,12 @@ function parseInternal(raw: string, location: string): boolean | undefined {
 /**
  * Liest die Schnelleingabe bzw. eine CSV-Datei: eine Stelle je Zeile, Spalten getrennt durch
  * Semikolon, Tabulator oder Komma. Ohne Kopfzeile gilt die Reihenfolge aus QUICK_INPUT_FORMAT;
- * mit Kopfzeile (enthält eine Spalte „ID“) ist die Reihenfolge frei.
+ * mit Kopfzeile (enthält eine Spalte „ID“ oder „Personalnummer“) ist die Reihenfolge frei. Fehlt in der
+ * Kopfzeile die Spalte „ID“, werden die Stellen-IDs P001, P002 … fortlaufend vergeben.
  *
- * Die Führungskraft ergibt sich aus der Spalte Manager-ID oder – wenn diese leer ist – aus der
- * Einrückung: Eine eingerückte Zeile ist der nächsten weniger eingerückten Zeile darüber unterstellt.
+ * Die Führungskraft ergibt sich aus der Spalte Manager-ID – dort steht eine Stellen-ID oder die
+ * Personalnummer der Führungskraft – oder, wenn diese leer ist, aus der Einrückung: Eine eingerückte Zeile
+ * ist der nächsten weniger eingerückten Zeile darüber unterstellt.
  */
 export function parseQuickInput(text: string): QuickInputResult {
   const lines = text.replace(/^\uFEFF/, '').split(/\r?\n/)
@@ -107,12 +132,16 @@ export function parseQuickInput(text: string): QuickInputResult {
 
   let columns: (Column | undefined)[] = DEFAULT_COLUMNS
   const headerCells = splitCells(content[0].raw.trim(), delimiter).map(headerColumn)
-  const hasHeader = headerCells.includes('id')
+  const hasHeader = headerCells.includes('id') || headerCells.includes('personnelNumber')
   if (hasHeader) columns = headerCells
+  const generateIds = hasHeader && !headerCells.includes('id')
 
   const issues: QuickInputIssue[] = []
   const records: NodeRecord[] = []
   const recordLines: number[] = []
+  /** Inhalt der Spalte Manager-ID je Datensatz; wird erst aufgelöst, wenn alle Stellen bekannt sind. */
+  const managerReferences: string[] = []
+  const indentManagers: string[] = []
   const indentStack: { indent: number; id: string }[] = []
 
   for (const { raw, line } of hasHeader ? content.slice(1) : content) {
@@ -124,7 +153,7 @@ export function parseQuickInput(text: string): QuickInputResult {
       return index >= 0 ? (cells[index] ?? '') : ''
     }
 
-    const id = cell('id')
+    const id = generateIds ? `P${String(records.length + 1).padStart(3, '0')}` : cell('id')
     const location = normalizeLocation(cell('location'))
     const grade = parseGrade(cell('grade'))
     const isInternal = parseInternal(cell('type'), location)
@@ -133,26 +162,47 @@ export function parseQuickInput(text: string): QuickInputResult {
     if (isInternal === undefined) issues.push({ line, message: `„${cell('type')}“ ist weder INT noch EXT.` })
 
     while (indentStack.length > 0 && indentStack[indentStack.length - 1].indent >= indent) indentStack.pop()
-    const indentManager = indentStack.length > 0 ? indentStack[indentStack.length - 1].id : ''
+    indentManagers.push(indentStack.length > 0 ? indentStack[indentStack.length - 1].id : '')
     indentStack.push({ indent, id })
 
-    const name = cell('name')
+    // Platzhalter wie „-“ in der Spalte Personalnummer (Excel-Export vakanter Stellen) bedeuten: keine Angabe.
+    const personnelNumber = isVacancyMarker(cell('personnelNumber')) ? '' : cell('personnelNumber')
+    managerReferences.push(cell('manager'))
     records.push({
       id,
-      name: VACANT_NAME.test(name) ? '' : name,
+      // Vakanz-Kennzeichnungen („vakant“, „N.N.“) erkennt buildTree und verwirft dann auch die Personalnummer.
+      name: cell('name'),
+      ...(personnelNumber === '' ? {} : { personnelNumber }),
       title: cell('title'),
       grade: grade ?? null,
       location,
       department: cell('department'),
       isInternal: isInternal ?? true,
-      managerId: cell('manager') || indentManager || null,
+      managerId: null,
     })
     recordLines.push(line)
   }
 
   if (records.length === 0) return { tree: [], issues: [{ line: 0, message: 'Die Eingabe enthält nur eine Kopfzeile.' }] }
 
-  // Fehlende/doppelte IDs und fehlerhafte Unterstellungen werden zusammen mit den Zellfehlern gemeldet.
+  // Eine Angabe in der Spalte Manager-ID gilt zuerst als Stellen-ID, sonst als eindeutige Personalnummer.
+  const ids = new Set(records.map((record) => record.id))
+  const idsByPersonnelNumber = new Map<string, string[]>()
+  for (const record of records) {
+    const key = isVacancyMarker(record.name) ? '' : normalizePersonnelNumber(record.personnelNumber)
+    if (key !== '') idsByPersonnelNumber.set(key, [...(idsByPersonnelNumber.get(key) ?? []), record.id])
+  }
+  const resolveManager = (reference: string): string => {
+    if (ids.has(reference)) return reference
+    const owners = idsByPersonnelNumber.get(normalizePersonnelNumber(reference))
+    return owners?.length === 1 ? owners[0] : reference
+  }
+  records.forEach((record, index) => {
+    const reference = managerReferences[index]
+    record.managerId = reference === '' ? indentManagers[index] || null : resolveManager(reference)
+  })
+
+  // Fehlende/doppelte IDs und Personalnummern sowie fehlerhafte Unterstellungen werden zusammen mit den Zellfehlern gemeldet.
   const built = buildTree(records)
   for (const issue of built.issues) issues.push({ line: recordLines[issue.index], message: issue.message })
   issues.sort((a, b) => a.line - b.line)

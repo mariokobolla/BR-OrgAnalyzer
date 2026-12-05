@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
-import { BR_LOCATIONS } from '../utils/betrvg.ts'
+import { BR_LOCATIONS, isVacancyMarker } from '../utils/betrvg.ts'
 import type { NodeAttributes } from '../utils/treeEdit.ts'
 import { BUTTON_PRIMARY, BUTTON_SECONDARY, INPUT, LABEL } from './ui.ts'
 
@@ -17,6 +17,8 @@ interface EditDialogProps {
   managerOptions: readonly ManagerOption[]
   gradeOptions: readonly number[]
   locationOptions: readonly string[]
+  /** ID der Stelle, die die Personalnummer bereits führt (ohne die bearbeitete Stelle); null = frei */
+  findPersonnelNumberOwner: (personnelNumber: string) => string | null
   onSave: (attributes: NodeAttributes, managerId: string | null) => void
   onClose: () => void
 }
@@ -30,6 +32,7 @@ export function EditDialog({
   managerOptions,
   gradeOptions,
   locationOptions,
+  findPersonnelNumberOwner,
   onSave,
   onClose,
 }: EditDialogProps) {
@@ -48,9 +51,15 @@ export function EditDialog({
 
   const inheritedDepartment = managerOptions.find((option) => option.id === managerId)?.department ?? ''
 
+  const personnelNumber = (form.personnelNumber ?? '').trim()
+  // Eine Vakanz-Kennzeichnung im Namen verwirft die Personalnummer; dann ist sie auch nicht zu prüfen.
+  const owner = personnelNumber === '' || isVacancyMarker(form.name) ? null : findPersonnelNumberOwner(personnelNumber)
+  const personnelNumberError = owner === null ? null : `Diese Personalnummer ist bereits an Stelle ${owner} vergeben.`
+
   const submit = (event: FormEvent) => {
     event.preventDefault()
-    onSave(form, managerId)
+    if (personnelNumberError !== null) return
+    onSave({ ...form, personnelNumber: personnelNumber === '' ? undefined : personnelNumber }, managerId)
   }
 
   return (
@@ -75,8 +84,34 @@ export function EditDialog({
               className={INPUT}
               value={form.name}
               onChange={(event) => set('name', event.target.value)}
-              placeholder="leer = vakante Stelle"
+              placeholder="leer, „vakant“ oder „N.N.“ = vakante Stelle"
             />
+          </div>
+
+          <div>
+            <label htmlFor={`${id}-personnel`} className={LABEL}>
+              Personalnummer
+            </label>
+            <input
+              id={`${id}-personnel`}
+              className={INPUT}
+              value={form.personnelNumber ?? ''}
+              onChange={(event) => set('personnelNumber', event.target.value)}
+              placeholder="optional, z. B. b10003"
+              autoComplete="off"
+              spellCheck={false}
+              maxLength={32}
+              aria-invalid={personnelNumberError !== null}
+              aria-describedby={`${id}-personnel-hint`}
+            />
+            <p
+              id={`${id}-personnel-hint`}
+              role={personnelNumberError === null ? undefined : 'alert'}
+              className={personnelNumberError === null ? HINT : 'mt-1 text-xs font-semibold text-red-700'}
+            >
+              {personnelNumberError ??
+                'Ordnet die Person im Vergleich eindeutig zu, auch bei einem Stellenwechsel. Name und Personalnummer leer = vakant.'}
+            </p>
           </div>
 
           <div>
@@ -186,7 +221,7 @@ export function EditDialog({
           <button type="button" className={BUTTON_SECONDARY} onClick={onClose}>
             Abbrechen
           </button>
-          <button type="submit" className={BUTTON_PRIMARY}>
+          <button type="submit" className={BUTTON_PRIMARY} disabled={personnelNumberError !== null}>
             Übernehmen
           </button>
         </div>

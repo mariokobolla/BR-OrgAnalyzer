@@ -1,5 +1,5 @@
 import type { DiffFinding, EmployeeNode } from '../types.ts'
-import { LOCATION_LABELS, MAX_DIRECT_REPORTS, isVacant } from './betrvg.ts'
+import { LOCATION_LABELS, MAX_DIRECT_REPORTS, displayName, isVacant } from './betrvg.ts'
 
 export type NodeIndex = ReadonlyMap<string, EmployeeNode>
 
@@ -22,7 +22,7 @@ export interface FindingText {
 export function nodeLabel(node: EmployeeNode): string {
   const title = node.title.trim()
   if (isVacant(node)) return `${node.id} ${title || 'Stelle'} (vakant)`
-  return title ? `${node.id} ${node.name.trim()} (${title})` : `${node.id} ${node.name.trim()}`
+  return title ? `${node.id} ${displayName(node)} (${title})` : `${node.id} ${displayName(node)}`
 }
 
 export function managerLabel(managerId: string | null, index: NodeIndex): string {
@@ -67,7 +67,14 @@ export function describeFinding(finding: DiffFinding, oldById: NodeIndex, newByI
       const oldDepartment = finding.oldDepartment || 'ohne Angabe'
       const newDepartment = finding.newDepartment || 'ohne Angabe'
       for (const transferReason of finding.reasons) {
-        if (transferReason === 'MANAGER_WECHSEL') {
+        if (transferReason === 'STELLEN_WECHSEL') {
+          const from = finding.fromNodeId ? oldById.get(finding.fromNodeId) : undefined
+          const to = newById.get(finding.nodeId)
+          badge.push(`Stellenwechsel von ${finding.fromNodeId ?? 'anderer Stelle'}`)
+          reason.push(`Wechsel auf eine andere Stelle (bisher ${finding.fromNodeId ?? 'unbekannt'})`)
+          before.push(`Stelle: ${from ? nodeLabel(from) : (finding.fromNodeId ?? 'unbekannt')}`)
+          after.push(`Stelle: ${to ? nodeLabel(to) : finding.nodeId}`)
+        } else if (transferReason === 'MANAGER_WECHSEL') {
           badge.push(
             finding.newManagerId ? `neue Führungskraft ${finding.newManagerId}` : 'künftig ohne Führungskraft',
           )
@@ -94,10 +101,13 @@ export function describeFinding(finding: DiffFinding, oldById: NodeIndex, newByI
         reason: reason.join(' + '),
         before: before.join('; '),
         after: after.join('; '),
-        assessment:
-          'Indiz für eine Versetzung i. S. d. § 95 Abs. 3 BetrVG: Zuweisung eines anderen Arbeitsbereichs für ' +
-          'voraussichtlich mehr als einen Monat oder mit erheblich geänderten Arbeitsumständen. ' +
-          'In diesem Fall zustimmungspflichtig nach § 99 BetrVG.',
+        assessment: finding.reasons.includes('STELLEN_WECHSEL')
+          ? 'Wechsel der Person auf eine andere Stelle: Indiz für eine Versetzung i. S. d. § 95 Abs. 3 BetrVG, ' +
+            'zustimmungspflichtig nach § 99 BetrVG. Bei einer neu geschaffenen oder bisher unbesetzten Stelle ' +
+            'zusätzlich prüfen, ob sie intern ausgeschrieben wurde (§ 93 BetrVG, § 99 Abs. 2 Nr. 5 BetrVG).'
+          : 'Indiz für eine Versetzung i. S. d. § 95 Abs. 3 BetrVG: Zuweisung eines anderen Arbeitsbereichs für ' +
+            'voraussichtlich mehr als einen Monat oder mit erheblich geänderten Arbeitsumständen. ' +
+            'In diesem Fall zustimmungspflichtig nach § 99 BetrVG.',
       }
     }
 
@@ -137,7 +147,9 @@ export function describeFinding(finding: DiffFinding, oldById: NodeIndex, newByI
         return {
           measure: 'Stelle wird frei',
           badge: 'Wird vakant – Ausschreibung § 93 prüfen',
-          reason: `Bisherige Besetzung (${finding.previousPersonName}) entfällt`,
+          reason: finding.movedToNodeId
+            ? `Bisherige Besetzung (${finding.previousPersonName}) wechselt auf ${finding.movedToNodeId}`
+            : `Bisherige Besetzung (${finding.previousPersonName}) entfällt`,
           before: `besetzt mit ${finding.previousPersonName}`,
           after: 'vakant',
           assessment: VACANCY_ASSESSMENT,
@@ -188,6 +200,18 @@ export function describeFinding(finding: DiffFinding, oldById: NodeIndex, newByI
       }
 
     case 'WEGFALL':
+      if (finding.movedToNodeId) {
+        return {
+          measure: 'Stelle entfällt',
+          badge: `Entfällt im SOLL – Person wechselt auf ${finding.movedToNodeId}`,
+          reason: `Stelle im SOLL nicht mehr vorhanden; bisherige Besetzung wechselt auf ${finding.movedToNodeId}`,
+          before: finding.personName ? `besetzt mit ${finding.personName}` : 'vakant',
+          after: `nicht mehr vorhanden (Person auf ${finding.movedToNodeId})`,
+          assessment:
+            'Die Stelle entfällt; die bisherige Besetzung wird im SOLL auf einer anderen Stelle geführt ' +
+            '(Versetzung siehe dort). Auswirkungen auf die Personalplanung prüfen (§ 92 BetrVG).',
+        }
+      }
       return {
         measure: finding.positionRemoved ? 'Stelle entfällt' : 'Besetzung entfällt',
         badge: finding.positionRemoved ? 'Entfällt im SOLL' : `Bisherige Besetzung entfällt: ${finding.personName}`,

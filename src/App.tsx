@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react'
-import { Check, CircleAlert, FolderOpen, Network, Plus, RotateCcw, Undo2, X } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Check, CircleAlert, FolderOpen, Network, Plus, Undo2, X } from 'lucide-react'
 import { DocumentViewerModal } from './components/DocumentViewerModal.tsx'
 import { EditDialog, type ManagerOption } from './components/EditDialog.tsx'
 import { ExportButtons } from './components/ExportButtons.tsx'
@@ -10,6 +10,16 @@ import { BUTTON_SECONDARY, BUTTON_SMALL, CARD, INPUT, LABEL } from './components
 import { SAMPLE_QUICK_INPUT } from './sampleData.ts'
 import type { DiffFinding, MeetingMeta, OrgTree } from './types.ts'
 import { LOCATION_LABELS, analyzeDiff } from './utils/betrvg.ts'
+import {
+  adoptSollAsIst,
+  copyIstToSoll,
+  createBoard,
+  editIst,
+  editSoll,
+  sameTree,
+  undoBoard,
+  type Board,
+} from './utils/board.ts'
 import { downloadBlob } from './utils/download.ts'
 import { describeFinding, nodeLabel } from './utils/findingText.ts'
 import { exportToMeetingMarkdown, importFromMeetingMarkdown } from './utils/markdownExport.ts'
@@ -20,6 +30,7 @@ import { effectiveDepartments, flattenTree, indexTree, isInSubtree } from './uti
 import {
   addNode,
   canMoveNode,
+  findPersonnelNumberOwner,
   moveNode,
   nextNodeId,
   removeNode,
@@ -27,14 +38,10 @@ import {
   type NodeAttributes,
 } from './utils/treeEdit.ts'
 
-interface Board {
-  ist: OrgTree
-  soll: OrgTree
-  /** Frühere SOLL-Stände für „Rückgängig“ */
-  past: OrgTree[]
-}
+/** Welcher Baum bearbeitet wird: die Ausgangslage (IST) oder der geplante Stand (SOLL). */
+type Side = 'ist' | 'soll'
 
-type Editor = { mode: 'edit'; nodeId: string } | { mode: 'create'; managerId: string | null }
+type Editor = { side: Side } & ({ mode: 'edit'; nodeId: string } | { mode: 'create'; managerId: string | null })
 
 interface Notice {
   kind: 'success' | 'error'
@@ -98,11 +105,14 @@ export default function App() {
 
     return {
       diff,
+      istById,
       sollById,
       istFindings,
       sollFindings,
       istDepartments: effectiveDepartments(board.ist),
       sollDepartments: effectiveDepartments(board.soll),
+      /** SOLL entspricht dem IST: nichts geplant, nichts zu übertragen */
+      baselineEqual: sameTree(board.ist, board.soll),
       gradeOptions: [...grades].sort((a, b) => a - b),
       locationOptions: [...locations],
       describe: (finding: DiffFinding) => describeFinding(finding, istById, sollById),
@@ -112,7 +122,7 @@ export default function App() {
   const confirmDiscard = () => !dirty || window.confirm('Nicht exportierte Änderungen gehen verloren. Fortfahren?')
 
   const openBoard = (ist: OrgTree, soll: OrgTree, nextMeta: MeetingMeta) => {
-    const next: Board = { ist, soll, past: [] }
+    const next = createBoard(ist, soll)
     setBoard(next)
     setMeta(nextMeta)
     setSaved({ board: next, meta: nextMeta })
@@ -128,6 +138,16 @@ export default function App() {
     setNotice({
       kind: 'success',
       text: `IST-Zustand mit ${flattenTree(result.tree).length} Stellen geladen. Der SOLL-Baum startet als Kopie.`,
+    })
+  }
+
+  const startEmpty = () => {
+    if (!confirmDiscard()) return
+    openBoard([], [], meta)
+    setInputIssues([])
+    setNotice({
+      kind: 'success',
+      text: 'Leere Organisation angelegt. Im IST mit „Neue Stelle“ beginnen; das SOLL folgt dem IST, bis dort geplant wird.',
     })
   }
 
@@ -149,18 +169,49 @@ export default function App() {
   }
 
   const changeSoll = (update: (soll: OrgTree) => OrgTree) =>
-    setBoard((current) => {
-      if (!current) return current
-      const soll = update(current.soll)
-      return soll === current.soll ? current : { ...current, soll, past: [...current.past, current.soll] }
-    })
+    setBoard((current) => (current ? editSoll(current, update) : current))
 
-  const undo = () =>
-    setBoard((current) =>
-      current && current.past.length > 0
-        ? { ...current, soll: current.past[current.past.length - 1], past: current.past.slice(0, -1) }
-        : current,
-    )
+  /** Ändert das IST und führt das SOLL nach; lässt sich das nicht widerspruchsfrei verbinden, bleibt das SOLL stehen. */
+  const changeIst = (update: (ist: OrgTree) => OrgTree) => {
+    if (!board) return
+    const result = editIst(board, update)
+    setBoard(result.board)
+    if (result.sync === 'conflict') {
+      setNotice({
+        kind: 'error',
+        text: `Das IST wurde geändert, im SOLL aber nicht nachgeführt: ${result.issues[0].message} Bitte das SOLL prüfen.`,
+      })
+    }
+  }
+
+  const changeTree = (side: Side, update: (tree: OrgTree) => OrgTree) =>
+    side === 'ist' ? changeIst(update) : changeSoll(update)
+
+  const undo = () => setBoard((current) => (current ? undoBoard(current) : current))
+
+  const transferIstToSoll = () => {
+    if (!board || sameTree(board.ist, board.soll)) return
+    const question =
+      'Die geplanten Änderungen im SOLL werden verworfen: Das SOLL entspricht danach wieder dem IST. ' +
+      '„Rückgängig“ stellt sie wieder her. Fortfahren?'
+    if (!window.confirm(question)) return
+    setBoard(copyIstToSoll(board))
+    setNotice({ kind: 'success', text: 'Das SOLL entspricht jetzt dem IST-Stand.' })
+  }
+
+  const adoptSollAsBaseline = () => {
+    if (!board || sameTree(board.ist, board.soll)) return
+    const unsaved = dirty ? 'Der aktuelle Stand ist noch nicht als Markdown (.md) gesichert. ' : ''
+    const question =
+      `${unsaved}Der SOLL-Stand wird zur neuen Ausgangslage: Der bisherige IST-Stand wird ersetzt, und die Befunde ` +
+      'beginnen von vorn. „Rückgängig“ stellt den vorherigen Stand wieder her. Fortfahren?'
+    if (!window.confirm(question)) return
+    setBoard(adoptSollAsIst(board))
+    setNotice({
+      kind: 'success',
+      text: 'Der SOLL-Stand ist jetzt das IST. Weitere Änderungen im SOLL werden gegen diesen Stand verglichen.',
+    })
+  }
 
   /** Beschlussvorlage zum aktuellen Stand; null, solange keine Organisation geladen ist. */
   const currentMarkdown = () =>
@@ -217,39 +268,58 @@ export default function App() {
 
   const renderEditor = () => {
     if (!board || !view || !editor) return null
-    const node = editor.mode === 'edit' ? view.sollById.get(editor.nodeId) : undefined
+    const { side } = editor
+    const tree = side === 'ist' ? board.ist : board.soll
+    const byId = side === 'ist' ? view.istById : view.sollById
+    const departments = side === 'ist' ? view.istDepartments : view.sollDepartments
+    const node = editor.mode === 'edit' ? byId.get(editor.nodeId) : undefined
     if (editor.mode === 'edit' && !node) return null
 
     const newId = nextNodeId(board.ist, board.soll)
-    const manager = editor.mode === 'create' && editor.managerId !== null ? view.sollById.get(editor.managerId) : undefined
+    const manager = editor.mode === 'create' && editor.managerId !== null ? byId.get(editor.managerId) : undefined
     const initialManagerId = node ? node.managerId : (manager?.id ?? null)
     const initial: NodeAttributes = node
       ? {
           name: node.name,
+          personnelNumber: node.personnelNumber,
           title: node.title,
           grade: node.grade,
           location: node.location,
           department: node.department,
           isInternal: node.isInternal,
         }
-      : { name: '', title: '', grade: null, location: manager?.location ?? '', department: '', isInternal: true }
-    const managerOptions: ManagerOption[] = flattenTree(board.soll)
+      : {
+          name: '',
+          personnelNumber: undefined,
+          title: '',
+          grade: null,
+          location: manager?.location ?? '',
+          department: '',
+          isInternal: true,
+        }
+    const managerOptions: ManagerOption[] = flattenTree(tree)
       .filter((candidate) => !node || !isInSubtree(node, candidate.id))
       .map((candidate) => ({
         id: candidate.id,
-        label: nodeLabel(candidate),
-        department: view.sollDepartments.get(candidate.id) ?? '',
+        label:
+          candidate.personnelNumber && candidate.name.trim() !== ''
+            ? `${nodeLabel(candidate)} [${candidate.personnelNumber}]`
+            : nodeLabel(candidate),
+        department: departments.get(candidate.id) ?? '',
       }))
 
     return (
       <EditDialog
-        key={node ? node.id : `neu-${newId}`}
-        heading={node ? `Stelle ${node.id} bearbeiten` : `Neue Stelle ${newId}`}
+        key={`${side}-${node ? node.id : `neu-${newId}`}`}
+        heading={`${node ? `Stelle ${node.id} bearbeiten` : `Neue Stelle ${newId}`} · ${side === 'ist' ? 'IST' : 'SOLL'}`}
         initial={initial}
         initialManagerId={initialManagerId}
         managerOptions={managerOptions}
         gradeOptions={view.gradeOptions}
         locationOptions={view.locationOptions}
+        findPersonnelNumberOwner={(personnelNumber) =>
+          findPersonnelNumberOwner(tree, personnelNumber, node?.id)?.id ?? null
+        }
         onClose={() => setEditor(null)}
         onSave={(attributes, managerId) => {
           const unchanged =
@@ -257,10 +327,10 @@ export default function App() {
             managerId === initialManagerId &&
             (Object.keys(initial) as (keyof NodeAttributes)[]).every((key) => attributes[key] === initial[key])
           if (!unchanged) {
-            changeSoll((soll) =>
+            changeTree(side, (current) =>
               node
-                ? moveNode(updateNode(soll, node.id, attributes), node.id, managerId)
-                : addNode(soll, managerId, newId, attributes),
+                ? moveNode(updateNode(current, node.id, attributes), node.id, managerId)
+                : addNode(current, managerId, newId, attributes),
             )
           }
           setEditor(null)
@@ -269,18 +339,19 @@ export default function App() {
     )
   }
 
-  const editing: TreeEditing | undefined =
-    board && view
-      ? {
-          gradeOptions: view.gradeOptions,
-          canMove: (nodeId, managerId) => canMoveNode(board.soll, nodeId, managerId),
-          onMove: (nodeId, managerId) => changeSoll((soll) => moveNode(soll, nodeId, managerId)),
-          onGradeChange: (nodeId, grade) => changeSoll((soll) => updateNode(soll, nodeId, { grade })),
-          onEdit: (nodeId) => setEditor({ mode: 'edit', nodeId }),
-          onAdd: (managerId) => setEditor({ mode: 'create', managerId }),
-          onRemove: (nodeId) => changeSoll((soll) => removeNode(soll, nodeId)),
-        }
-      : undefined
+  const treeEditing = (side: Side): TreeEditing | undefined => {
+    if (!board || !view) return undefined
+    const tree = side === 'ist' ? board.ist : board.soll
+    return {
+      gradeOptions: view.gradeOptions,
+      canMove: (nodeId, managerId) => canMoveNode(tree, nodeId, managerId),
+      onMove: (nodeId, managerId) => changeTree(side, (current) => moveNode(current, nodeId, managerId)),
+      onGradeChange: (nodeId, grade) => changeTree(side, (current) => updateNode(current, nodeId, { grade })),
+      onEdit: (nodeId) => setEditor({ side, mode: 'edit', nodeId }),
+      onAdd: (managerId) => setEditor({ side, mode: 'create', managerId }),
+      onRemove: (nodeId) => changeTree(side, (current) => removeNode(current, nodeId)),
+    }
+  }
 
   const setMetaField = (field: keyof MeetingMeta) => (event: ChangeEvent<HTMLInputElement>) =>
     setMeta((current) => ({ ...current, [field]: event.target.value }))
@@ -355,7 +426,8 @@ export default function App() {
             <h2 className="text-base font-bold">So entsteht die Sitzungsvorlage</h2>
             <ol className="mt-2 grid gap-x-6 gap-y-2 text-sm text-slate-700 md:grid-cols-3">
               <li>
-                <strong>1. IST laden:</strong> Stellen per Schnelleingabe oder CSV erfassen und als IST-Zustand laden.
+                <strong>1. IST erfassen:</strong> Stellen per Schnelleingabe, CSV oder aus Excel einfügen – oder die
+                Organisation leer beginnen und im IST-Baum Kacheln anlegen.
               </li>
               <li>
                 <strong>2. SOLL nachbauen:</strong> Kacheln im SOLL-Baum umhängen, Grades ändern, Stellen ergänzen.
@@ -364,7 +436,7 @@ export default function App() {
               <li>
                 <strong>3. Exportieren:</strong> Die Beschlussvorlage drucken oder als PDF speichern, als Word-Datei
                 herunterladen oder per Outlook weitergeben. Die Markdown-Datei enthält zusätzlich den vollständigen
-                Datenstand und lässt sich später wieder öffnen.
+                Datenstand; in der Folgesitzung wird sie geöffnet und der SOLL-Stand zum neuen IST übernommen.
               </li>
             </ol>
             <p className="mt-3 text-xs text-slate-500">
@@ -380,6 +452,7 @@ export default function App() {
           onTextChange={setInputText}
           issues={inputIssues}
           onLoad={loadIst}
+          onStartEmpty={startEmpty}
           onInsertSample={() => {
             setInputText(SAMPLE_QUICK_INPUT)
             setInputIssues([])
@@ -424,6 +497,45 @@ export default function App() {
 
             <SummaryBar diff={view.diff} />
 
+            <section
+              aria-label="Ausgangslage und Planung"
+              className={`${CARD} flex flex-wrap items-center gap-2 px-4 py-2.5`}
+            >
+              <button
+                type="button"
+                className={BUTTON_SECONDARY}
+                onClick={transferIstToSoll}
+                disabled={view.baselineEqual}
+                title="Verwirft die geplanten Änderungen: Das SOLL wird eine Kopie des IST"
+              >
+                <ArrowRight size={16} aria-hidden />
+                IST nach SOLL übertragen
+              </button>
+              <button
+                type="button"
+                className={BUTTON_SECONDARY}
+                onClick={adoptSollAsBaseline}
+                disabled={view.baselineEqual}
+                title="Macht den geplanten Stand zur neuen Ausgangslage, z. B. für die Folgesitzung"
+              >
+                <ArrowLeft size={16} aria-hidden />
+                SOLL als neues IST übernehmen
+              </button>
+              <button
+                type="button"
+                className={BUTTON_SECONDARY}
+                onClick={undo}
+                disabled={board.past.length === 0}
+                title="Letzte Änderung an IST oder SOLL rückgängig machen"
+              >
+                <Undo2 size={16} aria-hidden />
+                Rückgängig
+              </button>
+              <p className="basis-full text-xs text-slate-500 lg:ml-auto lg:basis-auto">
+                IST-Korrekturen werden im SOLL nachgeführt, soweit dort nicht anders geplant.
+              </p>
+            </section>
+
             <div className="grid items-start gap-4 md:grid-cols-2">
               <section className={CARD} aria-labelledby="ist-heading">
                 <header className="flex min-h-12 items-center gap-2 border-b border-slate-200 px-4 py-2">
@@ -431,6 +543,17 @@ export default function App() {
                     IST-Organisation
                   </h2>
                   <span className="truncate text-xs text-slate-500">{view.diff.summary.positionsOld} Stellen</span>
+                  <div className="ml-auto flex shrink-0 gap-1.5">
+                    <button
+                      type="button"
+                      className={BUTTON_SMALL}
+                      onClick={() => setEditor({ side: 'ist', mode: 'create', managerId: null })}
+                      title="Neue Stelle im IST"
+                    >
+                      <Plus size={14} aria-hidden />
+                      <span className="max-xl:sr-only">Neue Stelle</span>
+                    </button>
+                  </div>
                 </header>
                 <div className="p-3">
                   <OrgTreeView
@@ -438,6 +561,8 @@ export default function App() {
                     departments={view.istDepartments}
                     findingsByNode={view.istFindings}
                     describe={view.describe}
+                    editing={treeEditing('ist')}
+                    hint="Ausgangslage aufbauen oder korrigieren: Kacheln per Drag & Drop umhängen."
                   />
                 </div>
               </section>
@@ -452,31 +577,11 @@ export default function App() {
                     <button
                       type="button"
                       className={BUTTON_SMALL}
-                      onClick={() => setEditor({ mode: 'create', managerId: null })}
-                      title="Neue Stelle"
+                      onClick={() => setEditor({ side: 'soll', mode: 'create', managerId: null })}
+                      title="Neue Stelle im SOLL"
                     >
                       <Plus size={14} aria-hidden />
                       <span className="max-xl:sr-only">Neue Stelle</span>
-                    </button>
-                    <button
-                      type="button"
-                      className={BUTTON_SMALL}
-                      onClick={undo}
-                      disabled={board.past.length === 0}
-                      title="Letzte Änderung rückgängig machen"
-                    >
-                      <Undo2 size={14} aria-hidden />
-                      <span className="max-xl:sr-only">Rückgängig</span>
-                    </button>
-                    <button
-                      type="button"
-                      className={BUTTON_SMALL}
-                      onClick={() => changeSoll(() => board.ist)}
-                      disabled={board.soll === board.ist}
-                      title="SOLL auf den IST-Zustand zurücksetzen"
-                    >
-                      <RotateCcw size={14} aria-hidden />
-                      <span className="max-xl:sr-only">Zurücksetzen</span>
                     </button>
                   </div>
                 </header>
@@ -486,7 +591,7 @@ export default function App() {
                     departments={view.sollDepartments}
                     findingsByNode={view.sollFindings}
                     describe={view.describe}
-                    editing={editing}
+                    editing={treeEditing('soll')}
                   />
                 </div>
               </section>

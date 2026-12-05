@@ -3,10 +3,16 @@ export type LocationCode = string
 
 /** Eine Stelle im Organigramm (besetzt oder vakant). */
 export interface EmployeeNode {
-  /** Eindeutige Kennung der Stelle, z. B. 'P003' */
+  /** Eindeutige Kennung der Planstelle, z. B. 'P003' – unabhängig von der Person, die sie besetzt */
   id: string
-  /** Stelleninhaber/in; leer = vakante Stelle */
+  /** Stelleninhaber/in; leer oder eine Vakanz-Kennzeichnung („vakant“, „N.N.“) = vakante Stelle, siehe isVacant */
   name: string
+  /**
+   * Eindeutige Kennung der Person (Personalnummer oder Benutzerkennung, z. B. 'b10003'); optional.
+   * Ordnet eine Person im Vergleich von IST und SOLL auch dann zu, wenn sie die Stelle wechselt.
+   * Fehlt sie, gilt der Name.
+   */
+  personnelNumber?: string
   /** Stellenbezeichnung / Funktion */
   title: string
   /** Eingruppierung; null = keine Angabe (z. B. AT) */
@@ -25,7 +31,7 @@ export interface EmployeeNode {
 /** Organisation als Liste der Stellen der obersten Ebene. */
 export type OrgTree = EmployeeNode[]
 
-export type TransferReason = 'MANAGER_WECHSEL' | 'ABTEILUNGS_WECHSEL' | 'STANDORT_WECHSEL'
+export type TransferReason = 'MANAGER_WECHSEL' | 'ABTEILUNGS_WECHSEL' | 'STANDORT_WECHSEL' | 'STELLEN_WECHSEL'
 
 interface FindingBase {
   /** ID der betroffenen Stelle */
@@ -38,6 +44,8 @@ interface FindingBase {
 export interface TransferFinding extends FindingBase {
   kind: 'VERSETZUNG_99'
   reasons: TransferReason[]
+  /** Stelle der Person im IST, wenn sie auf eine andere Stelle wechselt (Grund STELLEN_WECHSEL); `nodeId` ist die neue Stelle */
+  fromNodeId?: string
   oldManagerId: string | null
   newManagerId: string | null
   oldDepartment: string
@@ -60,6 +68,8 @@ export interface VacancyFinding extends FindingBase {
   origin: 'NEU' | 'FREI_GEWORDEN' | 'GEAENDERT'
   /** Bisherige Besetzung bei FREI_GEWORDEN, sonst leer */
   previousPersonName: string
+  /** Stelle im SOLL, auf die die bisherige Besetzung wechselt (nur bei FREI_GEWORDEN) */
+  movedToNodeId?: string
 }
 
 /** Mehr direkte Mitarbeitende als MAX_DIRECT_REPORTS */
@@ -85,6 +95,8 @@ export interface DepartureFinding extends FindingBase {
   positionRemoved: boolean
   /** Bisherige Besetzung; leer = Stelle war vakant */
   personName: string
+  /** Stelle im SOLL, auf der die bisherige Besetzung künftig geführt wird (Stelle entfällt, Person wechselt) */
+  movedToNodeId?: string
 }
 
 /** Geänderte Stellenbezeichnung oder geänderter Status intern/extern bei gleicher Person */

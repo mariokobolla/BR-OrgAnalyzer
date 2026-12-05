@@ -1,5 +1,6 @@
 import { Document, isMap, isSeq, parse } from 'yaml'
 import type { DiffResult, EmployeeNode, MeetingMeta, OrgTree } from '../types.ts'
+import { displayName } from './betrvg.ts'
 import { managerLabel, type NodeIndex } from './findingText.ts'
 import {
   CASE_FIELDS,
@@ -42,6 +43,8 @@ function recordToYaml(record: NodeRecord) {
   return {
     id: record.id,
     name: record.name,
+    // Nur gesetzte Personalnummern aufnehmen: Dateien ohne sie bleiben unverändert und mit älteren Ständen vergleichbar.
+    ...(record.personnelNumber ? { personalnummer: record.personnelNumber } : {}),
     titel: record.title,
     grade: record.grade,
     standort: record.location,
@@ -67,7 +70,7 @@ function renderFrontmatter(document: MeetingDocument): string {
     br_relevant: document.diff.summary.brRelevantNew,
     stellen_diff: document.entries.map(({ finding, node, text }) => ({
       id: node.id,
-      name: node.name,
+      name: displayName(node),
       stelle: node.title,
       standort: node.location,
       alt_manager: manager(oldById.get(node.id), oldById),
@@ -273,9 +276,11 @@ function readTree(value: unknown, key: string): OrgTree {
       throw new Error(`Abschnitt „${key}“, Eintrag ${index + 1}: „grade“ muss eine Zahl oder leer sein.`)
     }
     const manager = readString(item.manager)
+    const personnelNumber = readString(item.personalnummer).trim()
     return {
       id: readString(item.id),
       name: readString(item.name),
+      ...(personnelNumber === '' ? {} : { personnelNumber }),
       title: readString(item.titel),
       grade,
       location: readString(item.standort),

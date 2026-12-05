@@ -35,16 +35,32 @@ Quelltext und Beispieldaten sind dann für alle einsehbar.
 
 ## Arbeitsablauf
 
-1. **IST laden:** Stellen per Schnelleingabe erfassen oder eine CSV-Datei einlesen und „Als IST-Zustand laden“
-   wählen. Der SOLL-Baum startet als Kopie.
-2. **SOLL nachbauen:** Kacheln im SOLL-Baum per Drag & Drop umhängen, Grade über das Auswahlfeld ändern,
-   Stellen ergänzen, bearbeiten oder entfernen. Jede Änderung wird sofort markiert.
-3. **Sichern:** „Markdown (.md)“ lädt die Beschlussvorlage samt Datenstand herunter (Download-Ordner des
+1. **IST erfassen:** Stellen per Schnelleingabe, CSV-Datei oder Excel-Zwischenablage einlesen und „Als IST-Zustand
+   laden“ wählen – oder mit „Leere Organisation beginnen“ die Kacheln im IST-Baum selbst anlegen, bearbeiten und per
+   Drag & Drop ordnen. Der SOLL-Baum startet als Kopie und folgt dem IST, solange dort nichts geplant ist.
+2. **IST korrigieren:** Eine spätere Korrektur im IST wird im SOLL nachgeführt, soweit die Angabe dort noch dem alten
+   IST entspricht. Geplante Änderungen bleiben erhalten; es entstehen keine Scheinbefunde. „IST nach SOLL übertragen“
+   verwirft die Planung und setzt das SOLL wieder auf das IST.
+3. **SOLL nachbauen:** Kacheln im SOLL-Baum per Drag & Drop umhängen, Grade über das Auswahlfeld ändern,
+   Stellen ergänzen, bearbeiten oder entfernen. Jede Änderung wird sofort markiert. „Rückgängig“ gilt für IST und SOLL.
+4. **Sichern:** „Markdown (.md)“ lädt die Beschlussvorlage samt Datenstand herunter (Download-Ordner des
    Browsers). Für die revisionssichere Ablage die Datei in ein eigenes, nicht öffentliches Git-Repository
    legen und committen – nicht in dieses.
-4. **Weitergeben:** die Vorlage drucken, als PDF oder Word-Datei ausgeben oder per Outlook verschicken,
+5. **Weitergeben:** die Vorlage drucken, als PDF oder Word-Datei ausgeben oder per Outlook verschicken,
    siehe [Exportformate](#exportformate).
-5. **Wieder öffnen:** „Vorlage öffnen (.md)“ stellt IST, SOLL und Sitzungsdaten aus der Markdown-Datei wieder her.
+6. **Wieder öffnen:** „Vorlage öffnen (.md)“ stellt IST, SOLL und Sitzungsdaten aus der Markdown-Datei wieder her.
+7. **Folgesitzung:** „SOLL als neues IST übernehmen“ macht den beschlossenen Stand zur Ausgangslage. Die Befunde
+   beginnen von vorn, und Fälle aus der vorigen Sitzung tauchen nicht erneut auf.
+
+### Reorganisation in zwei Sitzungen: Ausschreibung (§ 93), dann Besetzung (§ 99)
+
+1. **Sitzung 1:** Im SOLL eine neue Stelle ohne Namen anlegen (Name leer, „vakant“ oder „N.N.“). Sie erscheint in
+   Abschnitt 3 der Vorlage (interne Ausschreibung, § 93), nicht als Einstellung. Vorlage als Markdown sichern.
+2. **Sitzung 2:** Die Markdown-Datei öffnen und „SOLL als neues IST übernehmen“ wählen. Dann die Stelle besetzen,
+   indem Name (und Personalnummer) der Person eingetragen werden:
+   - **Externe Person** (im IST nicht vorhanden): Zugang bzw. Einstellung (§ 99), Abschnitt 2.
+   - **Person aus dem IST** (Stellenwechsel): Versetzung (§ 99) samt Höher- oder Rückgruppierung, wenn sich der Grade
+     ändert. Ihre bisherige Stelle wird, wenn sie im SOLL ohne Besetzung bleibt, zur Nachbesetzung nach § 93.
 
 ## Exportformate
 
@@ -72,33 +88,43 @@ Alle Formate zeigen dieselbe Beschlussvorlage und entstehen im Browser.
 Eine Stelle je Zeile, Spalten getrennt durch Semikolon, Tabulator oder Komma:
 
 ```text
-ID; Name; Titel; Standort; Grade; Abteilung; INT/EXT; Manager-ID
+ID; Name; Titel; Standort; Grade; Abteilung; INT/EXT; Manager-ID; Personalnummer
 ```
 
 ```text
-P001; Dr. Anna Beispiel; Bereichsleitung PWM; FRA; 14; COO PWM
+P001; Dr. Anna Beispiel; Bereichsleitung PWM; FRA; 14; COO PWM; ; ; b10001
   P002; Bernd Muster; Head of Ordering; FRA; 12; Ordering
     P003; vakant; Sachbearbeiter/in Ordering; FRA; 9
 ```
 
 - **Pflicht** sind ID und Standort; alle übrigen Spalten dürfen leer bleiben.
-- **Unterstellung:** Einrückung mit Leerzeichen oder die Spalte Manager-ID.
-- **Vakante Stelle:** Name leer oder `vakant` / `N.N.`.
+- **Stelle und Person:** Die ID kennzeichnet die Planstelle, die Personalnummer (z. B. `b10003`) die Person. Sie ist
+  optional, muss aber eindeutig sein, und ordnet die Person im Vergleich auch dann zu, wenn sie die Stelle wechselt.
+- **Unterstellung:** Einrückung mit Leerzeichen oder die Spalte Manager-ID. Dort steht die ID der Stelle der
+  Führungskraft oder – bei Excel-Exporten – ihre Personalnummer.
+- **Vakante Stelle:** Name und Personalnummer leer oder Name `vakant` / `N.N.` (gilt auch im Bearbeiten-Dialog).
+  Eine Personalnummer allein belegt die Stelle (z. B. bei anonymisierten Namen).
 - **Abteilung:** nur dort angeben, wo eine Einheit beginnt. Unterstellte Stellen erben sie.
 - **INT/EXT:** Standard ist intern; der Standort `EXT` gilt als extern.
-- **Kopfzeile:** Enthält die erste Zeile eine Spalte `ID`, ist die Spaltenreihenfolge frei
-  (z. B. `Name;ID;Standort;Vorgesetzter`).
+- **Kopfzeile:** Enthält die erste Zeile eine Spalte `ID` oder `Personalnummer`, ist die Spaltenreihenfolge frei
+  (z. B. `Name;ID;Standort;Vorgesetzter`). Als Personalnummer erkannt werden u. a. `Personalnummer`, `PersNr`,
+  `EmployeeID` und `User`. Fehlt die Spalte `ID`, vergibt die App die Stellen-IDs `P001`, `P002` … selbst.
+- **Excel:** Zeilen samt Kopfzeile kopieren (Strg+C) und im Eingabefeld einfügen (Strg+V); Tabulatoren trennen die
+  Spalten.
 
 ## Was erkannt wird
 
-Stellen werden über ihre ID zugeordnet. Die Zuständigkeit des Betriebsrats ergibt sich aus dem Standort
-(`FRA`, `DUS`, `SBR`); maßgeblich ist der alte oder der neue Standort.
+Stellen werden über ihre ID zugeordnet, Personen über die Personalnummer, ersatzweise über den Namen (ohne
+Beachtung von Groß-/Kleinschreibung und Leerzeichen), zuletzt über die Stelle. Gleicher Name mit anderer
+Personalnummer gilt als andere Person; ein Name, der mehrfach vorkommt, wird nur über die Stelle zugeordnet. Die
+Zuständigkeit des Betriebsrats ergibt sich aus dem Standort (`FRA`, `DUS`, `SBR`); maßgeblich ist der alte oder der
+neue Standort.
 
 | Prüfpunkt                       | Auslöser                                                           | Vorlage     |
 | ------------------------------- | ------------------------------------------------------------------ | ----------- |
-| Versetzung (§ 99 BetrVG)        | Wechsel von Führungskraft, Abteilung oder Standort                 | Abschnitt 2 |
-| Höher- / Rückgruppierung (§ 99) | Grade im SOLL höher bzw. niedriger als im IST                      | Abschnitt 2 |
-| Einstellung / Zugang (§ 99)     | Person ist im IST nicht auf der Stelle geführt                     | Abschnitt 2 |
+| Versetzung (§ 99 BetrVG)        | Wechsel von Führungskraft, Abteilung oder Standort; Wechsel der Person auf eine andere Stelle | Abschnitt 2 |
+| Höher- / Rückgruppierung (§ 99) | Grade im SOLL höher bzw. niedriger als im IST (bei Stellenwechsel: als auf der bisherigen Stelle) | Abschnitt 2 |
+| Einstellung / Zugang (§ 99)     | Person ist im IST nirgends geführt                                 | Abschnitt 2 |
 | Neue / unbesetzte Stelle (§ 93) | Vakante Stelle neu, frei geworden oder verändert                   | Abschnitt 3 |
 | Kritische Führungsspanne        | Mehr als 8 direkte Mitarbeitende                                   | Abschnitt 4 |
 | Wegfall, geänderte Stelle       | Stelle oder Besetzung entfällt; Stellenbezeichnung oder Status neu | Abschnitt 5 |
@@ -112,6 +138,8 @@ im Sinne des § 95 Abs. 3 BetrVG vorliegt, muss der Betriebsrat rechtlich würdi
 
 - **YAML-Frontmatter:** Sitzungsdaten, Kennzahlen, die Liste der Prüfpunkte (`stellen_diff`) sowie der
   vollständige IST- und SOLL-Stand mit einer Zeile je Stelle. Dadurch bleibt der Verlauf in Git gut lesbar.
+  Die Personalnummer steht als optionales Feld `personalnummer` in der Zeile der Stelle und fehlt, wenn keine
+  gepflegt ist; ältere Dateien ohne dieses Feld lassen sich unverändert öffnen.
 - **Beschlussvorlage:** Management Summary, Tabelle der zustimmungspflichtigen Maßnahmen mit Feldern für die
   Beschlussfassung, Prüfung der internen Ausschreibung, Führungsspannen, weitere Hinweise, der SOLL-Baum als
   Textgrafik und ein Abschnitt für Sitzungsnotizen.
@@ -123,6 +151,9 @@ im Sinne des § 95 Abs. 3 BetrVG vorliegt, muss der Betriebsrat rechtlich würdi
 | Standorte mit BR-Zuständigkeit, Klarnamen  | `BR_LOCATIONS`, `LOCATION_LABELS` in [betrvg.ts](./src/utils/betrvg.ts) |
 | Schwelle der Führungsspanne                | `MAX_DIRECT_REPORTS` in [betrvg.ts](./src/utils/betrvg.ts)              |
 | Erkennungsregeln                           | `analyzeDiff` in [betrvg.ts](./src/utils/betrvg.ts)                     |
+| Zuordnung von Personen zwischen IST und SOLL | `matchPersons` in [betrvg.ts](./src/utils/betrvg.ts)                  |
+| Kennzeichnungen für vakante Stellen        | `VACANCY_MARKER` in [betrvg.ts](./src/utils/betrvg.ts)                  |
+| Zustandswechsel von IST und SOLL (Rückgängig, Abgleich von IST-Korrekturen) | [board.ts](./src/utils/board.ts) |
 | Formulierungen der Prüfhinweise            | [findingText.ts](./src/utils/findingText.ts)                            |
 | Inhalt und Texte der Beschlussvorlage      | [meetingDocument.ts](./src/utils/meetingDocument.ts), gilt für alle Formate |
 | Gestaltung der Word-Datei                  | [wordExport.ts](./src/utils/wordExport.ts)                              |
@@ -142,6 +173,9 @@ Exportierte Vorlagen und HR-Exporte enthalten Personaldaten, in jedem Format:
 - **Nicht in dieses Repository:** Sobald es auf GitHub liegt, wären die Dateien dort einsehbar. `.gitignore`
   schließt deshalb `BR-Vorlage_*` (Markdown, Word, Outlook-Entwurf, PDF) und `*.csv` aus. Umbenannte Dateien
   erfasst diese Regel nicht.
+- **Personalnummern:** Sie sind personenbezogene Kennungen. Die Markdown-Datei enthält sie im Datenstand
+  (Frontmatter); die App zeigt sie an den Kacheln und in Tooltips an. Auf Wunsch lassen sich Namen weglassen und
+  nur Personalnummern verwenden.
 - **Ablage:** nur dort speichern, wo Personaldaten liegen dürfen. Liegt der Zielordner in einem Cloud-Sync
   (z. B. OneDrive), werden die Dateien dorthin übertragen.
 - **E-Mail:** Outlook-Entwurf und kopierte Mail enthalten die vollständige Vorlage mit Namen. Nur an

@@ -1,0 +1,211 @@
+import { describe, expect, it } from 'vitest'
+import type { OrgTree } from '../types.ts'
+import { analyzeDiff } from './betrvg.ts'
+import {
+  adoptSollAsIst,
+  copyIstToSoll,
+  createBoard,
+  editIst,
+  editSoll,
+  mergeBaseline,
+  sameTree,
+  undoBoard,
+  type Board,
+} from './board.ts'
+import { exportToMeetingMarkdown, importFromMeetingMarkdown } from './markdownExport.ts'
+import { parseQuickInput } from './quickInput.ts'
+import { flattenTree } from './tree.ts'
+import { addNode, moveNode, removeNode, updateNode, type NodeAttributes } from './treeEdit.ts'
+
+function tree(text: string): OrgTree {
+  const result = parseQuickInput(text)
+  expect(result.issues).toEqual([])
+  return result.tree
+}
+
+const IST = tree(`
+P001; Anna; Bereichsleitung; FRA; 14; PWM
+  P002; Bernd; Head of Ordering; FRA; 12; Ordering
+    P003; Carla; Sachbearbeiterin; FRA; 9
+    P004; David; Sachbearbeiter; FRA; 9
+  P005; Emil Probe; Referent; FRA; 10
+`)
+
+const NEW_POSITION: NodeAttributes = {
+  name: '',
+  title: 'Senior Analyst PWM',
+  grade: 11,
+  location: 'FRA',
+  department: '',
+  isInternal: true,
+}
+
+const node = (from: OrgTree, id: string) => flattenTree(from).find((candidate) => candidate.id === id)!
+const findings = (board: Board) =>
+  analyzeDiff(board.ist, board.soll).findings.map((finding) => `${finding.nodeId}:${finding.kind}`)
+
+describe('editSoll und undoBoard', () => {
+  it('merkt sich Stände von IST und SOLL und ändert nichts, wenn das SOLL gleich bleibt', () => {
+    const board = createBoard(IST)
+    const edited = editSoll(board, (soll) => updateNode(soll, 'P003', { grade: 10 }))
+    expect(edited.past).toHaveLength(1)
+    expect(edited.ist).toBe(IST)
+    expect(editSoll(edited, (soll) => soll)).toBe(edited)
+  })
+
+  it('macht Änderungen an IST und SOLL in umgekehrter Reihenfolge rückgängig', () => {
+    const board = createBoard(IST)
+    const corrected = editIst(board, (ist) => updateNode(ist, 'P003', { grade: 8 })).board
+    const planned = editSoll(corrected, (soll) => moveNode(soll, 'P004', 'P005'))
+
+    const once = undoBoard(planned)
+    expect(once.soll).toBe(corrected.soll)
+    expect(once.ist).toBe(corrected.ist)
+
+    const twice = undoBoard(once)
+    expect(twice.ist).toBe(IST)
+    expect(twice.soll).toBe(IST)
+    expect(twice.past).toEqual([])
+    expect(undoBoard(twice)).toBe(twice)
+  })
+})
+
+describe('editIst', () => {
+  it('führt das SOLL mit, solange es dem IST entspricht', () => {
+    const board = createBoard(IST)
+    const result = editIst(board, (ist) => addNode(ist, 'P002', 'P006', NEW_POSITION))
+    expect(result.sync).toBe('followed')
+    expect(result.board.soll).toBe(result.board.ist)
+    expect(editIst(board, (ist) => ist)).toMatchObject({ sync: 'unchanged', board })
+  })
+
+  it('überträgt eine Korrektur ins SOLL, ohne dort geplante Änderungen zu überschreiben', () => {
+    const planned = editSoll(createBoard(IST), (soll) => updateNode(soll, 'P003', { grade: 11 }))
+    const result = editIst(planned, (ist) => updateNode(updateNode(ist, 'P003', { grade: 10 }), 'P004', { grade: 8 }))
+
+    expect(result.sync).toBe('merged')
+    expect(node(result.board.soll, 'P003').grade).toBe(11)
+    expect(node(result.board.soll, 'P004').grade).toBe(8)
+    // P004 wurde nur im IST berichtigt: kein Scheinbefund. P003 bleibt eine Höhergruppierung, jetzt ab Grade 10.
+    expect(findings(result.board)).toEqual(['P003:HOEHERGRUPPIERUNG'])
+    expect(analyzeDiff(result.board.ist, result.board.soll).findings[0]).toMatchObject({ oldGrade: 10, newGrade: 11 })
+  })
+
+  it('übernimmt eine korrigierte Unterstellung nur dort, wo das SOLL nicht selbst umhängt', () => {
+    const planned = editSoll(createBoard(IST), (soll) => moveNode(soll, 'P003', 'P005'))
+    const result = editIst(planned, (ist) => moveNode(moveNode(ist, 'P003', 'P001'), 'P004', 'P005'))
+
+    expect(result.sync).toBe('merged')
+    expect(node(result.board.soll, 'P003').managerId).toBe('P005')
+    expect(node(result.board.soll, 'P004').managerId).toBe('P005')
+    expect(findings(result.board)).toEqual(['P003:VERSETZUNG_99'])
+  })
+
+  it('ergänzt eine neue IST-Stelle im SOLL, notfalls unter der nächsthöheren vorhandenen Führungskraft', () => {
+    const planned = editSoll(createBoard(IST), (soll) => removeNode(soll, 'P002'))
+    const result = editIst(planned, (ist) => addNode(ist, 'P002', 'P006', NEW_POSITION))
+
+    expect(result.sync).toBe('merged')
+    expect(node(result.board.soll, 'P006').managerId).toBe('P001')
+    expect(node(result.board.soll, 'P002')).toBeUndefined()
+  })
+
+  it('entfernt eine im IST gestrichene Stelle aus dem SOLL und lässt ihr Team aufrücken', () => {
+    const planned = editSoll(createBoard(IST), (soll) => updateNode(soll, 'P003', { grade: 11 }))
+    const result = editIst(planned, (ist) => removeNode(ist, 'P002'))
+
+    expect(result.sync).toBe('merged')
+    expect(flattenTree(result.board.soll).map((candidate) => candidate.id)).toEqual(['P001', 'P003', 'P004', 'P005'])
+    expect(node(result.board.soll, 'P003')).toMatchObject({ managerId: 'P001', grade: 11 })
+    expect(findings(result.board)).toEqual(['P003:HOEHERGRUPPIERUNG'])
+  })
+
+  it('behält eine im IST gestrichene Stelle, wenn das SOLL sie selbst verändert hat', () => {
+    const planned = editSoll(createBoard(IST), (soll) => updateNode(soll, 'P002', { grade: 13 }))
+    const result = editIst(planned, (ist) => removeNode(ist, 'P002'))
+    expect(node(result.board.soll, 'P002').grade).toBe(13)
+  })
+
+  it('meldet einen Widerspruch und lässt das SOLL dann unverändert', () => {
+    const planned = editSoll(createBoard(IST), (soll) => updateNode(soll, 'P004', { personnelNumber: 'b9' }))
+    const result = editIst(planned, (ist) => updateNode(ist, 'P005', { personnelNumber: 'B9' }))
+
+    expect(result.sync).toBe('conflict')
+    expect(result.issues[0].message).toContain('doppelt vergeben')
+    expect(node(result.board.ist, 'P005').personnelNumber).toBe('B9')
+    expect(result.board.soll).toBe(planned.soll)
+  })
+})
+
+describe('mergeBaseline', () => {
+  it('ergibt bei unverändertem SOLL genau den korrigierten IST-Stand', () => {
+    const edits: ((ist: OrgTree) => OrgTree)[] = [
+      (ist) => updateNode(ist, 'P003', { grade: 10, title: 'Referentin', personnelNumber: 'b3' }),
+      (ist) => addNode(ist, 'P002', 'P006', { ...NEW_POSITION, name: 'Fiona', personnelNumber: 'b6' }),
+      (ist) => removeNode(ist, 'P002'),
+      (ist) => moveNode(ist, 'P003', 'P005'),
+      (ist) => addNode(moveNode(ist, 'P004', 'P005'), 'P004', 'P007', NEW_POSITION),
+    ]
+    for (const edit of edits) {
+      const next = edit(IST)
+      const merged = mergeBaseline(IST, next, IST)
+      expect(merged.issues).toEqual([])
+      expect(sameTree(merged.tree, next)).toBe(true)
+    }
+  })
+})
+
+describe('copyIstToSoll und adoptSollAsIst', () => {
+  it('verwirft die Planung bzw. macht sie zur neuen Ausgangslage – jeweils rückgängig machbar', () => {
+    const planned = editSoll(createBoard(IST), (soll) => updateNode(soll, 'P003', { grade: 11 }))
+
+    const copied = copyIstToSoll(planned)
+    expect(copied.soll).toBe(IST)
+    expect(undoBoard(copied).soll).toBe(planned.soll)
+
+    const adopted = adoptSollAsIst(planned)
+    expect(adopted.ist).toBe(planned.soll)
+    expect(findings(adopted)).toEqual([])
+    expect(undoBoard(adopted).ist).toBe(IST)
+
+    const unchanged = createBoard(IST)
+    expect(copyIstToSoll(unchanged)).toBe(unchanged)
+    expect(adoptSollAsIst(unchanged)).toBe(unchanged)
+  })
+})
+
+describe('sameTree', () => {
+  it('vergleicht Stellen, Angaben und Unterstellung, nicht die Reihenfolge innerhalb einer Ebene', () => {
+    const reordered = moveNode(moveNode(IST, 'P003', 'P001'), 'P003', 'P002')
+    expect(flattenTree(reordered).map((candidate) => candidate.id)).not.toEqual(flattenTree(IST).map((c) => c.id))
+    expect(sameTree(IST, reordered)).toBe(true)
+    expect(sameTree(IST, updateNode(IST, 'P003', { grade: 10 }))).toBe(false)
+    expect(sameTree(IST, removeNode(IST, 'P005'))).toBe(false)
+  })
+})
+
+describe('Zwei-Sitzungen-Ablauf', () => {
+  it('trennt Ausschreibung (§ 93) in Sitzung 1 von der Besetzung (§ 99) in Sitzung 2', () => {
+    // Sitzung 1: neue Planstelle ohne Besetzung
+    const session1 = editSoll(createBoard(IST), (soll) => addNode(soll, 'P002', 'P012', NEW_POSITION))
+    expect(findings(session1)).toEqual(['P012:NEUE_STELLE_93'])
+    const markdown = exportToMeetingMarkdown(session1.ist, session1.soll, analyzeDiff(session1.ist, session1.soll), {
+      createdAt: '2026-01-10',
+    })
+
+    // Sitzung 2: Die Datei wird geöffnet, der damalige SOLL-Stand wird zur Ausgangslage.
+    const imported = importFromMeetingMarkdown(markdown)
+    const baseline = adoptSollAsIst(createBoard(imported.ist, imported.soll))
+    expect(findings(baseline)).toEqual([])
+
+    // Fall A: externe Besetzung – nur die Besetzung ist zu beschließen, nichts aus Sitzung 1 wiederholt sich.
+    const external = editSoll(baseline, (soll) => updateNode(soll, 'P012', { name: 'Sabine Neuzugang' }))
+    expect(findings(external)).toEqual(['P012:ZUGANG_99'])
+
+    // Fall B: interne Besetzung durch Emil Probe (Grade 10 → 11) mit Nachbesetzung seiner alten Stelle
+    const internal = editSoll(baseline, (soll) =>
+      updateNode(updateNode(soll, 'P005', { name: '' }), 'P012', { name: 'Emil Probe' }),
+    )
+    expect(findings(internal)).toEqual(['P012:VERSETZUNG_99', 'P012:HOEHERGRUPPIERUNG', 'P005:NEUE_STELLE_93'])
+  })
+})

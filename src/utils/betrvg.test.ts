@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { DiffFinding, OrgTree } from '../types.ts'
-import { analyzeDiff } from './betrvg.ts'
+import { analyzeDiff, displayName, isVacant, isVacantName, normalizePersonnelNumber } from './betrvg.ts'
 import { parseQuickInput } from './quickInput.ts'
 import { addNode, moveNode, removeNode, updateNode, type NodeAttributes } from './treeEdit.ts'
 
@@ -31,6 +31,36 @@ const VACANT: NodeAttributes = {
 function findingsFor(soll: OrgTree, nodeId: string): DiffFinding[] {
   return analyzeDiff(IST, soll).findings.filter((finding) => finding.nodeId === nodeId)
 }
+
+describe('isVacant', () => {
+  const vacant = (name: string, personnelNumber?: string) => isVacant({ name, personnelNumber })
+
+  it('erkennt leere Namen und Vakanz-Kennzeichnungen', () => {
+    for (const name of ['', '  ', 'vakant', 'N.N.', 'n n', 'TBD', 'unbesetzt', '-']) {
+      expect(vacant(name)).toBe(true)
+      expect(isVacantName(name)).toBe(true)
+    }
+    expect(isVacantName('Emil Probe')).toBe(false)
+  })
+
+  it('lässt Name oder Personalnummer die Stelle belegen; die Kennzeichnung hat Vorrang', () => {
+    expect(vacant('Emil Probe')).toBe(false) // Personalnummern sind optional
+    expect(vacant('', 'b10003')).toBe(false) // Personalnummer allein belegt die Stelle
+    expect(vacant('', '  ')).toBe(true)
+    expect(vacant('N.N.', 'b10003')).toBe(true)
+  })
+
+  it('zeigt den Namen, ersatzweise die Personalnummer, und bei Vakanz nichts', () => {
+    expect(displayName({ name: ' Emil Probe ', personnelNumber: 'b10003' })).toBe('Emil Probe')
+    expect(displayName({ name: '', personnelNumber: ' b10003 ' })).toBe('b10003')
+    expect(displayName({ name: 'N.N.', personnelNumber: 'b10003' })).toBe('')
+  })
+
+  it('vergleicht Personalnummern ohne Leerraum und Groß-/Kleinschreibung', () => {
+    expect(normalizePersonnelNumber(' b10003 ')).toBe('B10003')
+    expect(normalizePersonnelNumber(undefined)).toBe('')
+  })
+})
 
 describe('analyzeDiff', () => {
   it('meldet nichts, wenn SOLL dem IST entspricht', () => {
@@ -126,5 +156,149 @@ describe('analyzeDiff', () => {
 
     const replaced = updateNode(moveNode(IST, 'P004', 'P002'), 'P004', { name: 'Emil' })
     expect(findingsFor(replaced, 'P004').map((finding) => finding.kind)).toEqual(['WEGFALL', 'ZUGANG_99'])
+  })
+})
+
+describe('analyzeDiff: Personen über Stellen hinweg', () => {
+  /** Stand nach der Ausschreibung: P012 ist als Planstelle vakant, Emil (G9) sitzt noch auf P005. */
+  const STAFFING = `
+P001; Anna; Bereichsleitung; FRA; 14; PWM
+  P002; Bernd; Head of Ordering; FRA; 12; Ordering
+    P003; Carla; Sachbearbeiterin; FRA; 9
+    P012; N.N.; Senior Analyst; FRA; 11
+  P004; David; Referent; FRA; 10
+  P005; Emil Probe; Sachbearbeiter; FRA; 9
+`
+  const withNumbers = (base: OrgTree) =>
+    ['P003:b3', 'P004:b4', 'P005:b10003'].reduce((current, entry) => {
+      const [id, personnelNumber] = entry.split(':')
+      return updateNode(current, id, { personnelNumber })
+    }, base)
+  const vacate = (base: OrgTree, id: string) => updateNode(base, id, { name: '', personnelNumber: undefined })
+  const fill = (base: OrgTree, id: string, name: string, personnelNumber?: string) =>
+    updateNode(base, id, { name, personnelNumber })
+  const kindsFor = (ist: OrgTree, soll: OrgTree, nodeId: string) =>
+    analyzeDiff(ist, soll)
+      .findings.filter((finding) => finding.nodeId === nodeId)
+      .map((finding) => finding.kind)
+  const findingsIn = (ist: OrgTree, soll: OrgTree, nodeId: string) =>
+    analyzeDiff(ist, soll).findings.filter((finding) => finding.nodeId === nodeId)
+
+  it('wertet den Wechsel einer Personalnummer auf eine andere Stelle als Versetzung mit Höhergruppierung', () => {
+    const ist = withNumbers(tree(STAFFING))
+    const soll = fill(vacate(ist, 'P005'), 'P012', 'Emil Probe', 'b10003')
+
+    expect(findingsIn(ist, soll, 'P012')).toMatchObject([
+      {
+        kind: 'VERSETZUNG_99',
+        brRelevant: true,
+        reasons: ['STELLEN_WECHSEL', 'MANAGER_WECHSEL', 'ABTEILUNGS_WECHSEL'],
+        fromNodeId: 'P005',
+        oldManagerId: 'P001',
+        newManagerId: 'P002',
+        oldDepartment: 'PWM',
+        newDepartment: 'Ordering',
+      },
+      { kind: 'HOEHERGRUPPIERUNG', oldGrade: 9, newGrade: 11 },
+    ])
+    // Die frei gewordene Stelle ist eine Nachbesetzung (§ 93); die Person fällt weder weg noch kommt sie hinzu.
+    expect(findingsIn(ist, soll, 'P005')).toMatchObject([
+      { kind: 'NEUE_STELLE_93', origin: 'FREI_GEWORDEN', previousPersonName: 'Emil Probe', movedToNodeId: 'P012' },
+    ])
+    expect(analyzeDiff(ist, soll).findings.map((finding) => finding.kind)).not.toContain('ZUGANG_99')
+    expect(analyzeDiff(ist, soll).findings.map((finding) => finding.kind)).not.toContain('WEGFALL')
+  })
+
+  it('ordnet ohne Personalnummern über den normalisierten Namen zu', () => {
+    const ist = tree(STAFFING)
+    const soll = fill(vacate(ist, 'P005'), 'P012', '  emil   PROBE ')
+
+    expect(kindsFor(ist, soll, 'P012')).toEqual(['VERSETZUNG_99', 'HOEHERGRUPPIERUNG'])
+    expect(kindsFor(ist, soll, 'P005')).toEqual(['NEUE_STELLE_93'])
+  })
+
+  it('wertet einen Wechsel auf eine Stelle mit unbekannter Person weiterhin als Wegfall und Zugang', () => {
+    const ist = withNumbers(tree(STAFFING))
+    const soll = fill(vacate(ist, 'P005'), 'P012', 'Sabine Neuzugang', 's99')
+
+    expect(findingsIn(ist, soll, 'P012')).toMatchObject([
+      { kind: 'ZUGANG_99', isNewPosition: false, personName: 'Sabine Neuzugang', previousPersonName: '' },
+    ])
+    expect(kindsFor(ist, soll, 'P005')).toEqual(['WEGFALL', 'NEUE_STELLE_93'])
+  })
+
+  it('hält gleichnamige Personen mit verschiedener Personalnummer auseinander', () => {
+    const ist = updateNode(tree(STAFFING), 'P004', { name: 'Thomas Müller', personnelNumber: 'b1' })
+    const soll = updateNode(ist, 'P004', { personnelNumber: 'b2' })
+    expect(kindsFor(ist, soll, 'P004')).toEqual(['WEGFALL', 'ZUGANG_99'])
+  })
+
+  it('erkennt dieselbe Person an der Personalnummer, auch wenn sich Name oder Personalnummer-Pflege ändern', () => {
+    const ist = withNumbers(tree(STAFFING))
+    expect(kindsFor(ist, updateNode(ist, 'P004', { name: 'David Müller-Lüdenscheid' }), 'P004')).toEqual([])
+    // Personalnummer erst im SOLL gepflegt oder dort wieder entfernt: dieselbe Person über den Namen
+    expect(kindsFor(tree(STAFFING), updateNode(tree(STAFFING), 'P004', { personnelNumber: 'b4' }), 'P004')).toEqual([])
+    expect(kindsFor(ist, updateNode(ist, 'P004', { personnelNumber: undefined }), 'P004')).toEqual([])
+  })
+
+  it('lässt eine Personalnummer ohne Namen die Stelle belegen', () => {
+    const ist = updateNode(tree(STAFFING), 'P004', { name: '', personnelNumber: 'b4' })
+    expect(kindsFor(ist, structuredClone(ist), 'P004')).toEqual([])
+    expect(kindsFor(ist, moveNode(ist, 'P004', 'P002'), 'P004')).toEqual(['VERSETZUNG_99'])
+  })
+
+  it('erkennt einen Ringtausch zweier Personen als zwei Versetzungen mit Grade-Vergleich', () => {
+    const ist = withNumbers(tree(STAFFING))
+    let soll = vacate(vacate(ist, 'P003'), 'P004')
+    soll = fill(fill(soll, 'P003', 'David', 'b4'), 'P004', 'Carla', 'b3')
+
+    expect(findingsIn(ist, soll, 'P003')).toMatchObject([
+      { kind: 'VERSETZUNG_99', fromNodeId: 'P004' },
+      { kind: 'RUECKGRUPPIERUNG', oldGrade: 10, newGrade: 9 },
+    ])
+    expect(findingsIn(ist, soll, 'P004')).toMatchObject([
+      { kind: 'VERSETZUNG_99', fromNodeId: 'P003' },
+      { kind: 'HOEHERGRUPPIERUNG', oldGrade: 9, newGrade: 10 },
+    ])
+    expect(analyzeDiff(ist, soll).findings).toHaveLength(4)
+  })
+
+  it('führt eine entfallende Stelle mit wechselnder Person als Stellenwegfall mit Verweis', () => {
+    const ist = withNumbers(tree(STAFFING))
+    const soll = fill(removeNode(vacate(ist, 'P005'), 'P005'), 'P012', 'Emil Probe', 'b10003')
+
+    expect(findingsIn(ist, soll, 'P005')).toMatchObject([
+      { kind: 'WEGFALL', positionRemoved: true, personName: 'Emil Probe', movedToNodeId: 'P012' },
+    ])
+    expect(kindsFor(ist, soll, 'P012')).toEqual(['VERSETZUNG_99', 'HOEHERGRUPPIERUNG'])
+  })
+
+  it('erkennt den Wechsel auf eine neu geschaffene Stelle', () => {
+    const ist = withNumbers(tree(STAFFING))
+    const soll = addNode(vacate(ist, 'P005'), 'P002', 'P013', {
+      name: 'Emil Probe',
+      personnelNumber: 'b10003',
+      title: 'Referent',
+      grade: 10,
+      location: 'FRA',
+      department: '',
+      isInternal: true,
+    })
+    expect(findingsIn(ist, soll, 'P013')).toMatchObject([
+      { kind: 'VERSETZUNG_99', fromNodeId: 'P005' },
+      { kind: 'HOEHERGRUPPIERUNG', oldGrade: 9, newGrade: 10 },
+    ])
+  })
+
+  it('fällt bei mehrdeutigen Namen auf die Stellen-ID zurück', () => {
+    const ist = tree(`
+P001; Anna; Bereichsleitung; FRA; 14; PWM
+  P002; Bernd; Head of Ordering; FRA; 12; Ordering
+    P003; Max Muster; Sachbearbeiter; FRA; 9
+  P004; Max Muster; Referent; FRA; 10
+`)
+    expect(analyzeDiff(ist, moveNode(ist, 'P004', 'P002')).findings).toMatchObject([
+      { kind: 'VERSETZUNG_99', nodeId: 'P004', reasons: ['MANAGER_WECHSEL', 'ABTEILUNGS_WECHSEL'] },
+    ])
   })
 })

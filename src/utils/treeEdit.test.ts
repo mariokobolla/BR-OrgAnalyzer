@@ -1,6 +1,19 @@
 import { describe, expect, it } from 'vitest'
 import { parseQuickInput } from './quickInput.ts'
-import { canMoveNode, moveNode, nextNodeId, removeNode } from './treeEdit.ts'
+import { flattenTree } from './tree.ts'
+import {
+  addNode,
+  buildTree,
+  canMoveNode,
+  findPersonnelNumberOwner,
+  moveNode,
+  nextNodeId,
+  removeNode,
+  toRecords,
+  updateNode,
+  type NodeAttributes,
+  type NodeRecord,
+} from './treeEdit.ts'
 
 const TREE = parseQuickInput(`
 P001; Anna; Bereichsleitung; FRA
@@ -9,6 +22,19 @@ P001; Anna; Bereichsleitung; FRA
     P004; David; Sachbearbeiter; FRA
   P005; Emil; Referent; FRA
 `).tree
+
+const ATTRIBUTES: NodeAttributes = {
+  name: 'Fiona',
+  title: 'Referentin',
+  grade: null,
+  location: 'FRA',
+  department: '',
+  isInternal: true,
+}
+
+function nodeOf(tree: typeof TREE, id: string) {
+  return flattenTree(tree).find((node) => node.id === id)!
+}
 
 describe('moveNode', () => {
   it('hängt eine Stelle nicht unter sich selbst oder eine ihr unterstellte Stelle', () => {
@@ -41,5 +67,70 @@ describe('nextNodeId', () => {
   it('vergibt keine ID erneut, die nur noch im IST vorkommt', () => {
     const soll = removeNode(TREE, 'P005')
     expect(nextNodeId(TREE, soll)).toBe('P006')
+  })
+})
+
+describe('Vakanz-Kennzeichnung im Namen', () => {
+  it('gilt bei Bearbeiten und Anlegen als leerer Name und verwirft die Personalnummer', () => {
+    const numbered = updateNode(TREE, 'P004', { personnelNumber: 'b0004' })
+    expect(nodeOf(numbered, 'P004').personnelNumber).toBe('b0004')
+
+    const vacated = updateNode(numbered, 'P004', { name: ' N.N. ' })
+    expect(nodeOf(vacated, 'P004')).toMatchObject({ name: '' })
+    expect(nodeOf(vacated, 'P004')).not.toHaveProperty('personnelNumber')
+
+    const added = addNode(TREE, 'P001', 'P006', { ...ATTRIBUTES, name: 'vakant', personnelNumber: 'b0006' })
+    expect(nodeOf(added, 'P006')).toMatchObject({ name: '' })
+    expect(nodeOf(added, 'P006')).not.toHaveProperty('personnelNumber')
+  })
+})
+
+describe('Personalnummer', () => {
+  it('wird bereinigt und nur gespeichert, wenn sie gesetzt ist', () => {
+    const numbered = updateNode(TREE, 'P003', { personnelNumber: ' b10003 ' })
+    expect(nodeOf(numbered, 'P003').personnelNumber).toBe('b10003')
+    expect(nodeOf(updateNode(numbered, 'P003', { personnelNumber: '  ' }), 'P003')).not.toHaveProperty('personnelNumber')
+    expect(nodeOf(updateNode(numbered, 'P003', { personnelNumber: undefined }), 'P003')).not.toHaveProperty(
+      'personnelNumber',
+    )
+  })
+
+  it('gehört höchstens einer Stelle, unabhängig von der Schreibweise', () => {
+    const numbered = updateNode(TREE, 'P003', { personnelNumber: 'b10003' })
+    expect(updateNode(numbered, 'P004', { personnelNumber: 'B10003' })).toBe(numbered)
+    expect(addNode(numbered, 'P001', 'P006', { ...ATTRIBUTES, personnelNumber: ' B10003' })).toBe(numbered)
+    expect(updateNode(numbered, 'P003', { personnelNumber: 'B10003', grade: 11 })).not.toBe(numbered)
+
+    expect(findPersonnelNumberOwner(numbered, 'B10003')?.id).toBe('P003')
+    expect(findPersonnelNumberOwner(numbered, 'B10003', 'P003')).toBeUndefined()
+    expect(findPersonnelNumberOwner(numbered, '')).toBeUndefined()
+  })
+
+  it('wird beim Aufbau aus Datensätzen auf Doppelte geprüft; eine Vakanz-Kennzeichnung zählt nicht', () => {
+    const record = (id: string, name: string, personnelNumber: string, managerId: string | null): NodeRecord => ({
+      id,
+      name,
+      personnelNumber,
+      title: '',
+      grade: null,
+      location: 'FRA',
+      department: '',
+      isInternal: true,
+      managerId,
+    })
+    expect(buildTree([record('P001', 'Anna', 'b1', null), record('P002', 'Bernd', ' B1 ', 'P001')]).issues).toEqual([
+      { index: 1, message: 'Personalnummer „B1“ ist doppelt vergeben (auch bei „P001“).' },
+    ])
+    expect(buildTree([record('P001', 'Anna', 'b1', null), record('P002', 'N.N.', 'b1', 'P001')]).issues).toEqual([])
+  })
+
+  it('bleibt beim Umwandeln in Datensätze und zurück erhalten', () => {
+    const numbered = updateNode(updateNode(TREE, 'P002', { personnelNumber: 'x123456' }), 'P003', {
+      personnelNumber: 'p0001234',
+    })
+    const records = toRecords(numbered)
+    expect(records.find((record) => record.id === 'P002')?.personnelNumber).toBe('x123456')
+    expect(records.find((record) => record.id === 'P001')).not.toHaveProperty('personnelNumber')
+    expect(buildTree(records).tree).toEqual(numbered)
   })
 })

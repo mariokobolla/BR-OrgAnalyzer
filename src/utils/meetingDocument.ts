@@ -1,5 +1,12 @@
 import type { DiffFinding, DiffResult, EmployeeNode, MeetingMeta, OrgTree } from '../types.ts'
-import { BR_LOCATIONS, CONSENT_KINDS, MAX_DIRECT_REPORTS, groupFindingsByNode, isVacant } from './betrvg.ts'
+import {
+  BR_LOCATIONS,
+  CONSENT_KINDS,
+  MAX_DIRECT_REPORTS,
+  displayName,
+  groupFindingsByNode,
+  isVacant,
+} from './betrvg.ts'
 import {
   describeFinding,
   formatLocation,
@@ -238,7 +245,7 @@ function count(amount: number, singular: string, plural: string): string {
 
 function positionRef(node: EmployeeNode): PositionRef {
   const title = node.title || 'ohne Bezeichnung'
-  return { id: node.id, description: isVacant(node) ? `${title} (vakant)` : `${node.name}, ${title}` }
+  return { id: node.id, description: isVacant(node) ? `${title} (vakant)` : `${displayName(node)}, ${title}` }
 }
 
 function locationCell({ finding, node }: DocumentEntry): string {
@@ -317,6 +324,7 @@ function treeHints(findings: readonly DiffFinding[]): string[] {
   for (const finding of findings) {
     switch (finding.kind) {
       case 'VERSETZUNG_99':
+        if (finding.reasons.includes('STELLEN_WECHSEL')) hints.push(`STELLENWECHSEL VON ${finding.fromNodeId ?? '?'}`)
         if (finding.reasons.includes('MANAGER_WECHSEL')) hints.push('NEUE FÜHRUNGSKRAFT')
         if (finding.reasons.includes('ABTEILUNGS_WECHSEL')) hints.push('NEUE ABTEILUNG')
         if (finding.reasons.includes('STANDORT_WECHSEL')) hints.push('NEUER STANDORT')
@@ -352,7 +360,7 @@ function treeHints(findings: readonly DiffFinding[]): string[] {
 
 function treeLine(node: EmployeeNode, marker: string, hints: string[]): string {
   const tags = `[${node.location}][${node.isInternal ? 'INT' : 'EXT'}]${node.grade === null ? '' : `[G${node.grade}]`}`
-  const text = `${marker}${node.id} ${tags} ${node.title || 'ohne Bezeichnung'} – ${isVacant(node) ? 'VAKANT' : node.name}`
+  const text = `${marker}${node.id} ${tags} ${node.title || 'ohne Bezeichnung'} – ${isVacant(node) ? 'VAKANT' : displayName(node)}`
   const line = hints.length > 0 ? `${text} (${hints.join(', ')})` : text
   return line.replace(/\s*\r?\n\s*/g, ' ').replace(/`/g, "'")
 }

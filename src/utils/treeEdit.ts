@@ -1,5 +1,5 @@
 import type { EmployeeNode, OrgTree } from '../types.ts'
-import { isBrLocation, normalizeLocation } from './betrvg.ts'
+import { isBrLocation, isVacancyMarker, normalizeLocation, normalizePersonnelNumber } from './betrvg.ts'
 import { flattenTree, isInSubtree } from './tree.ts'
 
 /** Flacher Datensatz einer Stelle (Verweis auf die Führungskraft per ID). */
@@ -8,7 +8,7 @@ export type NodeRecord = Omit<EmployeeNode, 'children' | 'isBrRelevant'>
 /** Bearbeitbare fachliche Attribute einer Stelle. */
 export type NodeAttributes = Pick<
   EmployeeNode,
-  'name' | 'title' | 'grade' | 'location' | 'department' | 'isInternal'
+  'name' | 'personnelNumber' | 'title' | 'grade' | 'location' | 'department' | 'isInternal'
 >
 
 export interface BuildIssue {
@@ -29,6 +29,13 @@ function normalizeTree(tree: OrgTree): OrgTree {
     for (const node of nodes) {
       node.managerId = managerId
       node.name = node.name.trim()
+      const personnelNumber = (node.personnelNumber ?? '').trim()
+      if (isVacancyMarker(node.name)) {
+        // „vakant“ oder „N.N.“ im Namensfeld gilt überall als unbesetzte Stelle – auch ohne Personalnummer.
+        node.name = ''
+        delete node.personnelNumber
+      } else if (personnelNumber === '') delete node.personnelNumber
+      else node.personnelNumber = personnelNumber
       node.title = node.title.trim()
       node.location = normalizeLocation(node.location)
       node.isBrRelevant = isBrLocation(node.location)
@@ -69,11 +76,24 @@ function locate(tree: OrgTree, id: string): Located | null {
 export function buildTree(records: readonly NodeRecord[]): BuildResult {
   const issues: BuildIssue[] = []
   const indexById = new Map<string, number>()
+  const indexByPersonnelNumber = new Map<string, number>()
 
   records.forEach((record, index) => {
     if (record.id === '') issues.push({ index, message: 'ID fehlt.' })
     else if (indexById.has(record.id)) issues.push({ index, message: `ID „${record.id}“ ist doppelt vergeben.` })
     else indexById.set(record.id, index)
+
+    // Eine Vakanz-Kennzeichnung im Namen verwirft die Personalnummer, sie zählt hier nicht.
+    const personnelNumber = isVacancyMarker(record.name) ? '' : normalizePersonnelNumber(record.personnelNumber)
+    if (personnelNumber === '') return
+    const first = indexByPersonnelNumber.get(personnelNumber)
+    if (first === undefined) indexByPersonnelNumber.set(personnelNumber, index)
+    else {
+      issues.push({
+        index,
+        message: `Personalnummer „${record.personnelNumber?.trim()}“ ist doppelt vergeben (auch bei „${records[first].id}“).`,
+      })
+    }
   })
 
   records.forEach((record, index) => {
@@ -123,6 +143,8 @@ export function toRecords(tree: OrgTree): NodeRecord[] {
   return flattenTree(tree).map((node) => ({
     id: node.id,
     name: node.name,
+    // Nur gesetzte Personalnummern aufnehmen, damit Datensätze ohne sie unverändert bleiben.
+    ...(node.personnelNumber ? { personnelNumber: node.personnelNumber } : {}),
     title: node.title,
     grade: node.grade,
     location: node.location,
@@ -130,6 +152,20 @@ export function toRecords(tree: OrgTree): NodeRecord[] {
     isInternal: node.isInternal,
     managerId: node.managerId,
   }))
+}
+
+/** Stelle, auf der die Personalnummer geführt wird (ohne `exceptId`); `undefined`, wenn sie frei ist. */
+export function findPersonnelNumberOwner(
+  tree: OrgTree,
+  personnelNumber: string | undefined,
+  exceptId?: string,
+): EmployeeNode | undefined {
+  const wanted = normalizePersonnelNumber(personnelNumber)
+  if (wanted === '') return undefined
+  return flattenTree(tree).find(
+    (node) =>
+      node.id !== exceptId && !isVacancyMarker(node.name) && normalizePersonnelNumber(node.personnelNumber) === wanted,
+  )
 }
 
 /** Eine Stelle kann weder sich selbst noch einer ihr unterstellten Stelle zugeordnet werden. */
@@ -151,10 +187,11 @@ export function moveNode(tree: OrgTree, nodeId: string, newManagerId: string | n
   return normalizeTree(next)
 }
 
+/** Legt eine Stelle an; eine bereits vergebene ID oder Personalnummer lässt den Baum unverändert. */
 export function addNode(tree: OrgTree, managerId: string | null, id: string, attributes: NodeAttributes): OrgTree {
   const next = structuredClone(tree)
   const target = managerId === null ? next : locate(next, managerId)?.node.children
-  if (!target || locate(next, id)) return tree
+  if (!target || locate(next, id) || findPersonnelNumberOwner(next, attributes.personnelNumber)) return tree
   target.push({ ...attributes, id, managerId, isBrRelevant: false, children: [] })
   return normalizeTree(next)
 }
@@ -168,10 +205,12 @@ export function removeNode(tree: OrgTree, nodeId: string): OrgTree {
   return normalizeTree(next)
 }
 
+/** Ändert Attribute einer Stelle; eine bereits an anderer Stelle geführte Personalnummer lässt den Baum unverändert. */
 export function updateNode(tree: OrgTree, nodeId: string, patch: Partial<NodeAttributes>): OrgTree {
   const next = structuredClone(tree)
   const found = locate(next, nodeId)
   if (!found) return tree
+  if (findPersonnelNumberOwner(next, patch.personnelNumber, nodeId)) return tree
   Object.assign(found.node, patch)
   return normalizeTree(next)
 }

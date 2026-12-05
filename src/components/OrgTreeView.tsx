@@ -1,7 +1,7 @@
 import { useState, type DragEvent } from 'react'
 import { ChevronDown, ChevronRight, MapPin, Pencil, Plus, Trash2 } from 'lucide-react'
 import type { DiffFinding, EmployeeNode, OrgTree } from '../types.ts'
-import { LOCATION_LABELS, isVacant } from '../utils/betrvg.ts'
+import { LOCATION_LABELS, displayName, isVacant } from '../utils/betrvg.ts'
 import type { FindingText } from '../utils/findingText.ts'
 import { flattenTree } from '../utils/tree.ts'
 import { FINDING_STYLES, OUTSIDE_BADGE, tileStyle } from './findingStyles.ts'
@@ -23,15 +23,17 @@ interface OrgTreeViewProps {
   departments: ReadonlyMap<string, string>
   findingsByNode: ReadonlyMap<string, readonly DiffFinding[]>
   describe: (finding: DiffFinding) => FindingText
-  /** Nur im SOLL-Baum gesetzt: aktiviert Drag & Drop und Bearbeitung */
+  /** Aktiviert Drag & Drop und Bearbeitung; ohne diese Angabe ist der Baum nur zur Ansicht */
   editing?: TreeEditing
+  /** Hinweis in der Zeile über dem Baum, solange nichts gezogen wird */
+  hint?: string
 }
 
 const NO_FINDINGS: readonly DiffFinding[] = []
 
 const TAG = 'inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[11px] font-semibold ring-1 ring-inset'
 
-export function OrgTreeView({ tree, departments, findingsByNode, describe, editing }: OrgTreeViewProps) {
+export function OrgTreeView({ tree, departments, findingsByNode, describe, editing, hint }: OrgTreeViewProps) {
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set())
   const [dragId, setDragId] = useState<string | null>(null)
   const [dropTarget, setDropTarget] = useState<{ managerId: string | null } | null>(null)
@@ -83,6 +85,9 @@ export function OrgTreeView({ tree, departments, findingsByNode, describe, editi
     const removed = findings.some((finding) => finding.kind === 'WEGFALL' && finding.positionRemoved)
     const department = departments.get(node.id) ?? ''
     const locationName = LOCATION_LABELS[node.location] ?? node.location
+    // Personalnummer in den Tooltips der Prüfpunkte: „Emil Probe [b10003] – …“
+    const personTag =
+      !vacant && node.personnelNumber ? `${node.name.trim() ? `${node.name.trim()} ` : ''}[${node.personnelNumber}] – ` : ''
 
     return (
       <li key={node.id}>
@@ -125,14 +130,23 @@ export function OrgTreeView({ tree, departments, findingsByNode, describe, editi
             <div className="flex min-h-6 flex-wrap items-center gap-x-1.5 gap-y-1">
               <span className="font-mono text-xs font-semibold text-slate-500">{node.id}</span>
               <span
+                title={node.personnelNumber ? `Personalnummer ${node.personnelNumber}` : undefined}
                 className={[
                   'text-sm font-semibold',
                   vacant ? 'italic text-slate-500' : 'text-slate-900',
                   removed ? 'line-through' : '',
                 ].join(' ')}
               >
-                {vacant ? 'Vakant' : node.name}
+                {vacant ? 'Vakant' : displayName(node)}
               </span>
+              {!vacant && node.personnelNumber && node.name.trim() !== '' && (
+                <span
+                  className="font-mono text-[11px] text-slate-400"
+                  title={`Personalnummer ${node.personnelNumber}`}
+                >
+                  [{node.personnelNumber}]
+                </span>
+              )}
               <span
                 className={`${TAG} ${node.isBrRelevant ? 'bg-blue-100 text-blue-900 ring-blue-300' : 'bg-slate-100 text-slate-500 ring-slate-300'}`}
                 title={`${locationName} – ${node.isBrRelevant ? 'BR-Zuständigkeit gegeben' : 'außerhalb der BR-Zuständigkeit'}`}
@@ -184,7 +198,7 @@ export function OrgTreeView({ tree, departments, findingsByNode, describe, editi
                   return (
                     <li
                       key={`${finding.kind}-${index}`}
-                      title={finding.brRelevant ? text.assessment : `${text.before} → ${text.after}`}
+                      title={`${personTag}${finding.brRelevant ? text.assessment : `${text.before} → ${text.after}`}`}
                       className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-semibold ring-1 ring-inset ${finding.brRelevant ? FINDING_STYLES[finding.kind].badge : OUTSIDE_BADGE}`}
                     >
                       <Icon size={12} className="shrink-0" aria-hidden />
@@ -255,10 +269,17 @@ export function OrgTreeView({ tree, departments, findingsByNode, describe, editi
                 : 'border-transparent text-slate-500',
           ].join(' ')}
         >
-          {dragId !== null ? 'Hier ablegen: oberste Ebene (ohne Führungskraft)' : 'Kacheln per Drag & Drop umhängen.'}
+          {dragId !== null
+            ? 'Hier ablegen: oberste Ebene (ohne Führungskraft)'
+            : (hint ?? 'Kacheln per Drag & Drop umhängen.')}
         </div>
       ) : (
-        <div className="flex h-8 items-center px-2.5 text-xs text-slate-500">Ausgangszustand, nicht bearbeitbar.</div>
+        <div className="flex h-8 items-center px-2.5 text-xs text-slate-500">{hint ?? 'Nur zur Ansicht.'}</div>
+      )}
+      {tree.length === 0 && (
+        <p className="rounded-md border border-dashed border-slate-300 px-3 py-4 text-center text-xs text-slate-500">
+          Noch keine Stellen. Mit „Neue Stelle“ beginnen.
+        </p>
       )}
       <ul className="space-y-1.5">{tree.map(renderNode)}</ul>
     </div>

@@ -1,5 +1,5 @@
 import { useRef, type ChangeEvent } from 'react'
-import { ChevronDown, ChevronRight, ClipboardPaste, FileUp, ListTree } from 'lucide-react'
+import { ChevronDown, ChevronRight, ClipboardPaste, FileUp, ListTree, Plus } from 'lucide-react'
 import { QUICK_INPUT_FORMAT, decodeTextFile, type QuickInputIssue } from '../utils/quickInput.ts'
 import { BUTTON_PRIMARY, BUTTON_SECONDARY, CARD } from './ui.ts'
 
@@ -10,6 +10,7 @@ interface QuickInputPanelProps {
   onTextChange: (text: string) => void
   issues: readonly QuickInputIssue[]
   onLoad: () => void
+  onStartEmpty: () => void
   onInsertSample: () => void
 }
 
@@ -20,6 +21,7 @@ export function QuickInputPanel({
   onTextChange,
   issues,
   onLoad,
+  onStartEmpty,
   onInsertSample,
 }: QuickInputPanelProps) {
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -50,8 +52,10 @@ export function QuickInputPanel({
             Eine Stelle je Zeile:{' '}
             <code className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-slate-800">{QUICK_INPUT_FORMAT}</code>
             <br />
-            Einrückung mit Leerzeichen bedeutet Unterstellung (alternativ die Spalte Manager-ID). Ein leerer Name oder
-            „vakant“ kennzeichnet eine unbesetzte Stelle. Mit Kopfzeile ist die Spaltenreihenfolge frei.
+            Einrückung mit Leerzeichen bedeutet Unterstellung (alternativ die Spalte Manager-ID mit Stellen-ID oder
+            Personalnummer). Ein leerer Name oder „vakant“ kennzeichnet eine unbesetzte Stelle. Mit Kopfzeile (Spalte
+            „ID“ oder „Personalnummer“) ist die Spaltenreihenfolge frei; Zeilen aus Excel lassen sich samt Kopfzeile
+            mit Strg+V einfügen. Ohne Spalte „ID“ werden die Stellen-IDs automatisch vergeben.
           </p>
 
           <textarea
@@ -79,6 +83,10 @@ export function QuickInputPanel({
             <button type="button" className={BUTTON_PRIMARY} onClick={onLoad}>
               <ListTree size={16} aria-hidden />
               Als IST-Zustand laden
+            </button>
+            <button type="button" className={BUTTON_SECONDARY} onClick={onStartEmpty}>
+              <Plus size={16} aria-hidden />
+              Leere Organisation beginnen
             </button>
             <button type="button" className={BUTTON_SECONDARY} onClick={() => fileInputRef.current?.click()}>
               <FileUp size={16} aria-hidden />

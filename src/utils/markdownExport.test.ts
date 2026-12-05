@@ -4,7 +4,8 @@ import { analyzeDiff } from './betrvg.ts'
 import { exportToMeetingMarkdown, importFromMeetingMarkdown } from './markdownExport.ts'
 import { meetingFileName } from './meetingDocument.ts'
 import { IST, META, buildSoll } from './testScenario.ts'
-import { updateNode } from './treeEdit.ts'
+import { flattenTree } from './tree.ts'
+import { addNode, updateNode } from './treeEdit.ts'
 
 function exportMarkdown(ist: OrgTree, soll: OrgTree, meta: MeetingMeta = META): string {
   return exportToMeetingMarkdown(ist, soll, analyzeDiff(ist, soll), { meta, createdAt: '2026-12-05' })
@@ -18,6 +19,35 @@ describe('exportToMeetingMarkdown', () => {
     expect(imported.ist).toEqual(IST)
     expect(imported.soll).toEqual(soll)
     expect(imported.meta).toEqual(META)
+  })
+
+  it('übernimmt Personalnummern ins Frontmatter, auch mit führenden Nullen, und schreibt sonst kein Feld', () => {
+    let ist = updateNode(IST, 'P001', { personnelNumber: 'b10003' })
+    ist = updateNode(ist, 'P002', { personnelNumber: '0001234' })
+    ist = updateNode(ist, 'P003', { personnelNumber: 'p0001234' })
+    const soll = updateNode(ist, 'P003', { grade: 10 })
+
+    const markdown = exportMarkdown(ist, soll)
+    expect(markdown).toContain('personalnummer: b10003')
+    const imported = importFromMeetingMarkdown(markdown)
+    expect(imported.ist).toEqual(ist)
+    expect(imported.soll).toEqual(soll)
+    expect(flattenTree(imported.ist).map((node) => node.personnelNumber)).toEqual([
+      'b10003',
+      '0001234',
+      'p0001234',
+      undefined,
+      undefined,
+      undefined,
+    ])
+
+    expect(exportMarkdown(IST, buildSoll())).not.toContain('personalnummer')
+  })
+
+  it('stellt eine leere Organisation wieder her', () => {
+    const imported = importFromMeetingMarkdown(exportMarkdown([], []))
+    expect(imported.ist).toEqual([])
+    expect(imported.soll).toEqual([])
   })
 
   it('übersteht Sonderzeichen in YAML und maskiert sie in der Tabelle', () => {
@@ -54,6 +84,30 @@ describe('exportToMeetingMarkdown', () => {
       '| 1 | **P007** Sachbearbeiter/in Reporting (vakant) | FRA | Ordering | P002 Bernd (Head of Ordering) | 9 | ' +
         'Neu geschaffene Stelle ohne Besetzung | [ ] ja  [ ] nein | [ ] |',
     )
+  })
+
+  it('weist einen Stellenwechsel als Versetzung mit Höhergruppierung und die frei gewordene Stelle nach § 93 aus', () => {
+    const ist = addNode(IST, 'P002', 'P012', {
+      name: '',
+      title: 'Senior Analyst',
+      grade: 11,
+      location: 'FRA',
+      department: '',
+      isInternal: true,
+    })
+    const soll = updateNode(updateNode(ist, 'P004', { name: '' }), 'P012', { name: 'David' })
+    const markdown = exportMarkdown(ist, soll)
+
+    expect(markdown).toContain(
+      '| 1 | **P012** David, Senior Analyst | FRA | Versetzung | ' +
+        'Stelle: P004 David (Referent); Führungskraft: P001 Anna (Bereichsleitung); Abteilung: PWM | ' +
+        'Stelle: P012 David (Senior Analyst); Führungskraft: P002 Bernd (Head of Ordering); Abteilung: Ordering | ' +
+        '[ ] | [ ] | [ ] |',
+    )
+    expect(markdown).toContain('| 2 | **P012** David, Senior Analyst | FRA | Höhergruppierung | Grade 10 | Grade 11 |')
+    expect(markdown).toContain('Bisherige Besetzung (David) wechselt auf P012')
+    expect(markdown).toContain('P012 [FRA][INT][G11] Senior Analyst – David (STELLENWECHSEL VON P004')
+    expect(markdown).not.toContain('Einstellung')
   })
 
   it('zeichnet den SOLL-Baum mit Markierungen für neue und geänderte Stellen', () => {
