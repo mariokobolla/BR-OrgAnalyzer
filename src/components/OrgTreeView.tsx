@@ -1,0 +1,266 @@
+import { useState, type DragEvent } from 'react'
+import { ChevronDown, ChevronRight, MapPin, Pencil, Plus, Trash2 } from 'lucide-react'
+import type { DiffFinding, EmployeeNode, OrgTree } from '../types.ts'
+import { LOCATION_LABELS, isVacant } from '../utils/betrvg.ts'
+import type { FindingText } from '../utils/findingText.ts'
+import { flattenTree } from '../utils/tree.ts'
+import { FINDING_STYLES, OUTSIDE_BADGE, tileStyle } from './findingStyles.ts'
+import { ICON_BUTTON } from './ui.ts'
+
+export interface TreeEditing {
+  gradeOptions: readonly number[]
+  canMove: (nodeId: string, managerId: string | null) => boolean
+  onMove: (nodeId: string, managerId: string | null) => void
+  onGradeChange: (nodeId: string, grade: number | null) => void
+  onEdit: (nodeId: string) => void
+  onAdd: (managerId: string) => void
+  onRemove: (nodeId: string) => void
+}
+
+interface OrgTreeViewProps {
+  tree: OrgTree
+  /** Wirksame Abteilung je Stelle */
+  departments: ReadonlyMap<string, string>
+  findingsByNode: ReadonlyMap<string, readonly DiffFinding[]>
+  describe: (finding: DiffFinding) => FindingText
+  /** Nur im SOLL-Baum gesetzt: aktiviert Drag & Drop und Bearbeitung */
+  editing?: TreeEditing
+}
+
+const NO_FINDINGS: readonly DiffFinding[] = []
+
+const TAG = 'inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[11px] font-semibold ring-1 ring-inset'
+
+export function OrgTreeView({ tree, departments, findingsByNode, describe, editing }: OrgTreeViewProps) {
+  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set())
+  const [dragId, setDragId] = useState<string | null>(null)
+  const [dropTarget, setDropTarget] = useState<{ managerId: string | null } | null>(null)
+
+  const setExpanded = (id: string, expanded: boolean) =>
+    setCollapsed((current) => {
+      const next = new Set(current)
+      if (expanded) next.delete(id)
+      else next.add(id)
+      return next
+    })
+
+  const endDrag = () => {
+    setDragId(null)
+    setDropTarget(null)
+  }
+
+  /** Ablagefläche für eine Stelle (managerId) bzw. die oberste Ebene (null). */
+  const dropHandlers = (managerId: string | null) => {
+    if (!editing) return undefined
+    return {
+      onDragOver: (event: DragEvent<HTMLElement>) => {
+        if (dragId === null || !editing.canMove(dragId, managerId)) return
+        event.preventDefault()
+        event.dataTransfer.dropEffect = 'move'
+        if (dropTarget?.managerId !== managerId) setDropTarget({ managerId })
+      },
+      onDragLeave: (event: DragEvent<HTMLElement>) => {
+        if (event.currentTarget.contains(event.relatedTarget as Node | null)) return
+        setDropTarget((current) => (current?.managerId === managerId ? null : current))
+      },
+      onDrop: (event: DragEvent<HTMLElement>) => {
+        event.preventDefault()
+        if (dragId !== null && editing.canMove(dragId, managerId)) {
+          editing.onMove(dragId, managerId)
+          if (managerId !== null) setExpanded(managerId, true)
+        }
+        // Die gezogene Kachel wird beim Umhängen neu aufgebaut; ihr dragend-Ereignis bleibt dann aus.
+        endDrag()
+      },
+    }
+  }
+
+  const renderNode = (node: EmployeeNode) => {
+    const findings = findingsByNode.get(node.id) ?? NO_FINDINGS
+    const hasChildren = node.children.length > 0
+    const isCollapsed = collapsed.has(node.id)
+    const vacant = isVacant(node)
+    const removed = findings.some((finding) => finding.kind === 'WEGFALL' && finding.positionRemoved)
+    const department = departments.get(node.id) ?? ''
+    const locationName = LOCATION_LABELS[node.location] ?? node.location
+
+    return (
+      <li key={node.id}>
+        <div
+          data-node-id={node.id}
+          draggable={editing !== undefined}
+          onDragStart={
+            editing &&
+            ((event) => {
+              event.dataTransfer.setData('text/plain', node.id)
+              event.dataTransfer.effectAllowed = 'move'
+              setDragId(node.id)
+            })
+          }
+          onDragEnd={editing && endDrag}
+          {...dropHandlers(node.id)}
+          className={[
+            'flex items-start gap-1.5 rounded-lg border px-2 py-1.5 shadow-sm',
+            tileStyle(findings, node.isBrRelevant),
+            editing ? 'cursor-grab active:cursor-grabbing' : '',
+            dragId === node.id ? 'opacity-50' : '',
+            dropTarget?.managerId === node.id ? 'ring-2 ring-blue-600 ring-offset-1' : '',
+          ].join(' ')}
+        >
+          {hasChildren ? (
+            <button
+              type="button"
+              className={`${ICON_BUTTON} shrink-0`}
+              onClick={() => setExpanded(node.id, isCollapsed)}
+              aria-expanded={!isCollapsed}
+              aria-label={`Unterstellte Stellen von ${node.id} ${isCollapsed ? 'einblenden' : 'ausblenden'}`}
+            >
+              {isCollapsed ? <ChevronRight size={16} /> : <ChevronDown size={16} />}
+            </button>
+          ) : (
+            <span className="size-6 shrink-0" aria-hidden />
+          )}
+
+          <div className="min-w-0 flex-1">
+            <div className="flex min-h-6 flex-wrap items-center gap-x-1.5 gap-y-1">
+              <span className="font-mono text-xs font-semibold text-slate-500">{node.id}</span>
+              <span
+                className={[
+                  'text-sm font-semibold',
+                  vacant ? 'italic text-slate-500' : 'text-slate-900',
+                  removed ? 'line-through' : '',
+                ].join(' ')}
+              >
+                {vacant ? 'Vakant' : node.name}
+              </span>
+              <span
+                className={`${TAG} ${node.isBrRelevant ? 'bg-blue-100 text-blue-900 ring-blue-300' : 'bg-slate-100 text-slate-500 ring-slate-300'}`}
+                title={`${locationName} – ${node.isBrRelevant ? 'BR-Zuständigkeit gegeben' : 'außerhalb der BR-Zuständigkeit'}`}
+              >
+                <MapPin size={11} aria-hidden />
+                {node.location}
+              </span>
+              <span
+                className={`${TAG} ${node.isInternal ? 'bg-white text-slate-600 ring-slate-300' : 'bg-slate-700 text-white ring-slate-700'}`}
+                title={node.isInternal ? 'Intern' : 'Extern'}
+              >
+                {node.isInternal ? 'INT' : 'EXT'}
+              </span>
+              {editing ? (
+                <select
+                  aria-label={`Grade von ${node.id}`}
+                  title="Grade"
+                  className="h-[22px] cursor-pointer rounded border border-slate-300 bg-white px-1 text-[11px] font-semibold text-slate-700 focus:outline-2 focus:outline-blue-600/40"
+                  value={node.grade ?? ''}
+                  onChange={(event) =>
+                    editing.onGradeChange(node.id, event.target.value === '' ? null : Number(event.target.value))
+                  }
+                >
+                  <option value="">G –</option>
+                  {editing.gradeOptions.map((grade) => (
+                    <option key={grade} value={grade}>
+                      G{grade}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                node.grade !== null && <span className={`${TAG} bg-white text-slate-700 ring-slate-300`}>G{node.grade}</span>
+              )}
+            </div>
+
+            <p className="mt-0.5 text-xs text-slate-600">
+              {node.title || 'ohne Bezeichnung'}
+              {department && <span className="text-slate-500"> · {department}</span>}
+              {isCollapsed && (
+                <span className="text-slate-500"> · {flattenTree(node.children).length} unterstellte Stellen ausgeblendet</span>
+              )}
+            </p>
+
+            {findings.length > 0 && (
+              <ul className="mt-1 flex flex-wrap gap-1">
+                {findings.map((finding, index) => {
+                  const text = describe(finding)
+                  const Icon = FINDING_STYLES[finding.kind].icon
+                  return (
+                    <li
+                      key={`${finding.kind}-${index}`}
+                      title={finding.brRelevant ? text.assessment : `${text.before} → ${text.after}`}
+                      className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-semibold ring-1 ring-inset ${finding.brRelevant ? FINDING_STYLES[finding.kind].badge : OUTSIDE_BADGE}`}
+                    >
+                      <Icon size={12} className="shrink-0" aria-hidden />
+                      {finding.brRelevant ? text.badge : `${text.measure} (außerhalb BR-Zuständigkeit)`}
+                    </li>
+                  )
+                })}
+              </ul>
+            )}
+          </div>
+
+          {editing && (
+            <div className="flex shrink-0 items-center">
+              <button
+                type="button"
+                className={ICON_BUTTON}
+                onClick={() => {
+                  setExpanded(node.id, true)
+                  editing.onAdd(node.id)
+                }}
+                aria-label={`Neue Stelle unter ${node.id}`}
+                title="Neue unterstellte Stelle"
+              >
+                <Plus size={15} />
+              </button>
+              <button
+                type="button"
+                className={ICON_BUTTON}
+                onClick={() => editing.onEdit(node.id)}
+                aria-label={`${node.id} bearbeiten`}
+                title="Bearbeiten"
+              >
+                <Pencil size={14} />
+              </button>
+              <button
+                type="button"
+                className={ICON_BUTTON}
+                onClick={() => editing.onRemove(node.id)}
+                aria-label={`${node.id} entfernen`}
+                title="Stelle entfernen"
+              >
+                <Trash2 size={14} />
+              </button>
+            </div>
+          )}
+        </div>
+
+        {hasChildren && !isCollapsed && (
+          <ul className="mt-1.5 ml-3 space-y-1.5 border-l-2 border-slate-200 pl-3">{node.children.map(renderNode)}</ul>
+        )}
+      </li>
+    )
+  }
+
+  const isRootTarget = dropTarget !== null && dropTarget.managerId === null
+
+  return (
+    <div className="space-y-2">
+      {editing ? (
+        <div
+          {...dropHandlers(null)}
+          className={[
+            'flex h-8 items-center rounded-md border border-dashed px-2.5 text-xs',
+            isRootTarget
+              ? 'border-blue-600 bg-blue-50 font-semibold text-blue-900'
+              : dragId !== null
+                ? 'border-slate-400 text-slate-600'
+                : 'border-transparent text-slate-500',
+          ].join(' ')}
+        >
+          {dragId !== null ? 'Hier ablegen: oberste Ebene (ohne Führungskraft)' : 'Kacheln per Drag & Drop umhängen.'}
+        </div>
+      ) : (
+        <div className="flex h-8 items-center px-2.5 text-xs text-slate-500">Ausgangszustand, nicht bearbeitbar.</div>
+      )}
+      <ul className="space-y-1.5">{tree.map(renderNode)}</ul>
+    </div>
+  )
+}

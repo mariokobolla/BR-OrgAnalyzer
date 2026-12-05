@@ -1,0 +1,237 @@
+import type { DiffFinding, EmployeeNode } from '../types.ts'
+import { LOCATION_LABELS, MAX_DIRECT_REPORTS, isVacant } from './betrvg.ts'
+
+export type NodeIndex = ReadonlyMap<string, EmployeeNode>
+
+/** Deutsche Texte zu einem Prüfpunkt, gemeinsam genutzt von Oberfläche und Beschlussvorlage. */
+export interface FindingText {
+  /** Bezeichnung der Maßnahme, z. B. 'Versetzung' */
+  measure: string
+  /** Kurztext für das Badge an der Kachel */
+  badge: string
+  /** Auslöser in einem Satzteil */
+  reason: string
+  /** Bisheriger Zustand */
+  before: string
+  /** Geplanter Zustand */
+  after: string
+  /** Rechtliche Einordnung und Prüfhinweis */
+  assessment: string
+}
+
+export function nodeLabel(node: EmployeeNode): string {
+  const title = node.title.trim()
+  if (isVacant(node)) return `${node.id} ${title || 'Stelle'} (vakant)`
+  return title ? `${node.id} ${node.name.trim()} (${title})` : `${node.id} ${node.name.trim()}`
+}
+
+export function managerLabel(managerId: string | null, index: NodeIndex): string {
+  if (managerId === null) return 'keine (oberste Ebene)'
+  const manager = index.get(managerId)
+  return manager ? nodeLabel(manager) : managerId
+}
+
+export function formatLocation(code: string): string {
+  if (!code) return 'ohne Angabe'
+  const label = LOCATION_LABELS[code]
+  return label ? `${label} (${code})` : code
+}
+
+export function formatGrade(grade: number | null): string {
+  return grade === null ? 'ohne Eingruppierung' : `Grade ${grade}`
+}
+
+function shortGrade(grade: number | null): string {
+  return grade === null ? 'ohne' : `G${grade}`
+}
+
+function formatStatus(isInternal: boolean): string {
+  return isInternal ? 'intern' : 'extern'
+}
+
+const VACANCY_ASSESSMENT =
+  'Zu besetzender Arbeitsplatz: Der Betriebsrat kann die interne Ausschreibung verlangen (§ 93 BetrVG). ' +
+  'Unterbleibt eine erforderliche Ausschreibung, kann er die Zustimmung zur Besetzung verweigern (§ 99 Abs. 2 Nr. 5 BetrVG).'
+
+/**
+ * @param oldById Stellen des IST-Zustands
+ * @param newById Stellen des SOLL-Zustands
+ */
+export function describeFinding(finding: DiffFinding, oldById: NodeIndex, newById: NodeIndex): FindingText {
+  switch (finding.kind) {
+    case 'VERSETZUNG_99': {
+      const badge: string[] = []
+      const reason: string[] = []
+      const before: string[] = []
+      const after: string[] = []
+      const oldDepartment = finding.oldDepartment || 'ohne Angabe'
+      const newDepartment = finding.newDepartment || 'ohne Angabe'
+      for (const transferReason of finding.reasons) {
+        if (transferReason === 'MANAGER_WECHSEL') {
+          badge.push(
+            finding.newManagerId ? `neue Führungskraft ${finding.newManagerId}` : 'künftig ohne Führungskraft',
+          )
+          reason.push('Disziplinarischer Führungswechsel')
+          before.push(`Führungskraft: ${managerLabel(finding.oldManagerId, oldById)}`)
+          after.push(`Führungskraft: ${managerLabel(finding.newManagerId, newById)}`)
+        } else if (transferReason === 'ABTEILUNGS_WECHSEL') {
+          badge.push(`Abteilung ${newDepartment}`)
+          reason.push(`Wechsel der Abteilung/Einheit (${oldDepartment} → ${newDepartment})`)
+          before.push(`Abteilung: ${oldDepartment}`)
+          after.push(`Abteilung: ${newDepartment}`)
+        } else {
+          badge.push(`Standort ${finding.newLocation || 'ohne Angabe'}`)
+          reason.push(
+            `Standortwechsel (${finding.oldLocation || 'ohne Angabe'} → ${finding.newLocation || 'ohne Angabe'})`,
+          )
+          before.push(`Standort: ${formatLocation(finding.oldLocation)}`)
+          after.push(`Standort: ${formatLocation(finding.newLocation)}`)
+        }
+      }
+      return {
+        measure: 'Versetzung',
+        badge: `§ 99 Versetzung: ${badge.join(' · ')}`,
+        reason: reason.join(' + '),
+        before: before.join('; '),
+        after: after.join('; '),
+        assessment:
+          'Indiz für eine Versetzung i. S. d. § 95 Abs. 3 BetrVG: Zuweisung eines anderen Arbeitsbereichs für ' +
+          'voraussichtlich mehr als einen Monat oder mit erheblich geänderten Arbeitsumständen. ' +
+          'In diesem Fall zustimmungspflichtig nach § 99 BetrVG.',
+      }
+    }
+
+    case 'HOEHERGRUPPIERUNG':
+    case 'RUECKGRUPPIERUNG':
+    case 'EINGRUPPIERUNG': {
+      const undirected = finding.kind === 'EINGRUPPIERUNG'
+      const measure = undirected
+        ? 'Ein-/Umgruppierung'
+        : finding.kind === 'HOEHERGRUPPIERUNG'
+          ? 'Höhergruppierung'
+          : 'Rückgruppierung'
+      return {
+        measure,
+        badge: `${undirected ? 'Eingruppierung geändert' : measure}: ${shortGrade(finding.oldGrade)} → ${shortGrade(finding.newGrade)}`,
+        reason: `${formatGrade(finding.oldGrade)} → ${formatGrade(finding.newGrade)}`,
+        before: formatGrade(finding.oldGrade),
+        after: formatGrade(finding.newGrade),
+        assessment:
+          `${undirected ? 'Ein- bzw. Umgruppierung' : 'Umgruppierung'} i. S. d. § 99 Abs. 1 BetrVG. ` +
+          'Zu prüfen ist die zutreffende Einreihung in die geltende Vergütungsordnung (Mitbeurteilungsrecht des Betriebsrats).',
+      }
+    }
+
+    case 'NEUE_STELLE_93':
+      if (finding.origin === 'NEU') {
+        return {
+          measure: 'Neue Stelle (unbesetzt)',
+          badge: 'Neue Stelle – Ausschreibung § 93 prüfen',
+          reason: 'Neu geschaffene Stelle ohne Besetzung',
+          before: 'nicht vorhanden',
+          after: 'vakant',
+          assessment: VACANCY_ASSESSMENT,
+        }
+      }
+      if (finding.origin === 'FREI_GEWORDEN') {
+        return {
+          measure: 'Stelle wird frei',
+          badge: 'Wird vakant – Ausschreibung § 93 prüfen',
+          reason: `Bisherige Besetzung (${finding.previousPersonName}) entfällt`,
+          before: `besetzt mit ${finding.previousPersonName}`,
+          after: 'vakant',
+          assessment: VACANCY_ASSESSMENT,
+        }
+      }
+      return {
+        measure: 'Vakante Stelle geändert',
+        badge: 'Vakanz geändert – Ausschreibung § 93 prüfen',
+        reason: 'Unbesetzte Stelle mit geänderter Zuordnung oder Ausstattung',
+        before: 'vakant',
+        after: 'vakant (geändert)',
+        assessment: VACANCY_ASSESSMENT,
+      }
+
+    case 'FUEHRUNGSSPANNE':
+      return {
+        measure: 'Kritische Führungsspanne',
+        badge: `Führungsspanne: ${finding.directReports} direkte Mitarbeitende`,
+        reason: `Mehr als ${MAX_DIRECT_REPORTS} direkte Mitarbeitende`,
+        before:
+          finding.previousDirectReports === null
+            ? 'Stelle nicht vorhanden'
+            : `${finding.previousDirectReports} direkte Mitarbeitende`,
+        after: `${finding.directReports} direkte Mitarbeitende`,
+        assessment:
+          `Die Führungsspanne überschreitet ${MAX_DIRECT_REPORTS} direkte Mitarbeitende. Auswirkungen auf Führung und ` +
+          'Arbeitsbelastung mit dem Arbeitgeber erörtern (Unterrichtungs- und Beratungsrechte, §§ 90, 92 BetrVG).',
+      }
+
+    case 'ZUGANG_99':
+      return {
+        measure: 'Einstellung / Zugang',
+        badge: finding.isNewPosition ? 'Neue Stelle (besetzt) – § 99 prüfen' : 'Neu besetzt – § 99 prüfen',
+        reason: finding.isNewPosition
+          ? 'Neue Stelle mit Besetzung'
+          : finding.previousPersonName
+            ? `Stelle neu besetzt (bisher ${finding.previousPersonName})`
+            : 'Bisher vakante Stelle wird besetzt',
+        before: finding.isNewPosition
+          ? 'nicht vorhanden'
+          : finding.previousPersonName
+            ? `besetzt mit ${finding.previousPersonName}`
+            : 'vakant',
+        after: `besetzt mit ${finding.personName}`,
+        assessment:
+          'Die Person ist im IST nicht auf dieser Stelle geführt: Einstellung oder Versetzung aus einem anderen Bereich, ' +
+          'jeweils zustimmungspflichtig nach § 99 BetrVG. Zusätzlich prüfen, ob die Stelle intern ausgeschrieben wurde (§ 93 BetrVG).',
+      }
+
+    case 'WEGFALL':
+      return {
+        measure: finding.positionRemoved ? 'Stelle entfällt' : 'Besetzung entfällt',
+        badge: finding.positionRemoved ? 'Entfällt im SOLL' : `Bisherige Besetzung entfällt: ${finding.personName}`,
+        reason: finding.positionRemoved
+          ? 'Stelle im SOLL nicht mehr vorhanden'
+          : 'Bisherige Besetzung im SOLL nicht mehr auf der Stelle',
+        before: finding.personName ? `besetzt mit ${finding.personName}` : 'vakant',
+        after: finding.positionRemoved ? 'nicht mehr vorhanden' : 'nicht mehr auf dieser Stelle',
+        assessment: finding.personName
+          ? 'Verbleib der Person klären: Versetzung (§ 99 BetrVG), Kündigung (§ 102 BetrVG) oder sonstige Beendigung. ' +
+            'Bei erheblichem Personalabbau eine Betriebsänderung prüfen (§§ 111 ff. BetrVG).'
+          : 'Unbesetzte Stelle entfällt. Auswirkungen auf die Personalplanung prüfen (§ 92 BetrVG).',
+      }
+
+    case 'STELLENAENDERUNG': {
+      const titleChanged = finding.oldTitle !== finding.newTitle
+      const statusChanged = finding.oldIsInternal !== finding.newIsInternal
+      const join = (title: string, status: string, separator: string) =>
+        [titleChanged ? title : '', statusChanged ? status : ''].filter(Boolean).join(separator)
+      return {
+        measure: 'Geänderte Stelle',
+        badge: join(
+          'Funktion geändert',
+          `Status: ${formatStatus(finding.oldIsInternal)} → ${formatStatus(finding.newIsInternal)}`,
+          ' · ',
+        ),
+        reason: join('Stellenbezeichnung geändert', 'Status intern/extern geändert', ' + '),
+        before: join(
+          `Funktion: ${finding.oldTitle || 'ohne Bezeichnung'}`,
+          `Status: ${formatStatus(finding.oldIsInternal)}`,
+          '; ',
+        ),
+        after: join(
+          `Funktion: ${finding.newTitle || 'ohne Bezeichnung'}`,
+          `Status: ${formatStatus(finding.newIsInternal)}`,
+          '; ',
+        ),
+        assessment: join(
+          'Prüfen, ob mit der geänderten Funktion ein anderer Arbeitsbereich zugewiesen wird. Dann liegt eine ' +
+            'Versetzung i. S. d. § 95 Abs. 3 BetrVG vor (zustimmungspflichtig nach § 99 BetrVG).',
+          'Beim Wechsel zwischen externer und interner Beschäftigung eine Einstellung i. S. d. § 99 BetrVG prüfen.',
+          ' ',
+        ),
+      }
+    }
+  }
+}

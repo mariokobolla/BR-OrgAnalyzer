@@ -1,0 +1,131 @@
+/** Standort-Kürzel, z. B. 'FRA'. Unbekannte Kürzel sind zulässig, begründen aber keine BR-Zuständigkeit. */
+export type LocationCode = string
+
+/** Eine Stelle im Organigramm (besetzt oder vakant). */
+export interface EmployeeNode {
+  /** Eindeutige Kennung der Stelle, z. B. 'P003' */
+  id: string
+  /** Stelleninhaber/in; leer = vakante Stelle */
+  name: string
+  /** Stellenbezeichnung / Funktion */
+  title: string
+  /** Eingruppierung; null = keine Angabe (z. B. AT) */
+  grade: number | null
+  location: LocationCode
+  /** Eigene Abteilung/Einheit; leer = wird von der Führungskraft geerbt */
+  department: string
+  isInternal: boolean
+  /** Aus dem Standort abgeleitet, siehe BR_LOCATIONS in utils/betrvg.ts */
+  isBrRelevant: boolean
+  /** ID der direkten Führungskraft; null = oberste Ebene */
+  managerId: string | null
+  children: EmployeeNode[]
+}
+
+/** Organisation als Liste der Stellen der obersten Ebene. */
+export type OrgTree = EmployeeNode[]
+
+export type TransferReason = 'MANAGER_WECHSEL' | 'ABTEILUNGS_WECHSEL' | 'STANDORT_WECHSEL'
+
+interface FindingBase {
+  /** ID der betroffenen Stelle */
+  nodeId: string
+  /** Alter oder neuer Standort liegt in der Zuständigkeit des Betriebsrats */
+  brRelevant: boolean
+}
+
+/** Indiz für eine Versetzung (§ 95 Abs. 3, § 99 BetrVG) */
+export interface TransferFinding extends FindingBase {
+  kind: 'VERSETZUNG_99'
+  reasons: TransferReason[]
+  oldManagerId: string | null
+  newManagerId: string | null
+  oldDepartment: string
+  newDepartment: string
+  oldLocation: string
+  newLocation: string
+}
+
+/** Ein-/Umgruppierung (§ 99 BetrVG); EINGRUPPIERUNG = Richtung nicht bestimmbar */
+export interface RegradeFinding extends FindingBase {
+  kind: 'HOEHERGRUPPIERUNG' | 'RUECKGRUPPIERUNG' | 'EINGRUPPIERUNG'
+  oldGrade: number | null
+  newGrade: number | null
+}
+
+/** Unbesetzte Stelle – interne Ausschreibung prüfen (§ 93 BetrVG) */
+export interface VacancyFinding extends FindingBase {
+  kind: 'NEUE_STELLE_93'
+  /** NEU = neu geschaffen; FREI_GEWORDEN = bisher besetzt; GEAENDERT = schon im IST vakant, aber verändert */
+  origin: 'NEU' | 'FREI_GEWORDEN' | 'GEAENDERT'
+  /** Bisherige Besetzung bei FREI_GEWORDEN, sonst leer */
+  previousPersonName: string
+}
+
+/** Mehr direkte Mitarbeitende als MAX_DIRECT_REPORTS */
+export interface SpanFinding extends FindingBase {
+  kind: 'FUEHRUNGSSPANNE'
+  directReports: number
+  /** Direkte Mitarbeitende im IST; null = Stelle im IST nicht vorhanden */
+  previousDirectReports: number | null
+}
+
+/** Person ist im IST nicht auf dieser Stelle geführt – Einstellung/Versetzung (§ 99 BetrVG) */
+export interface ArrivalFinding extends FindingBase {
+  kind: 'ZUGANG_99'
+  isNewPosition: boolean
+  personName: string
+  /** Bisherige Besetzung der Stelle; leer = vakant bzw. Stelle neu */
+  previousPersonName: string
+}
+
+export interface DepartureFinding extends FindingBase {
+  kind: 'WEGFALL'
+  /** true = Stelle entfällt; false = Stelle bleibt, bisherige Besetzung entfällt */
+  positionRemoved: boolean
+  /** Bisherige Besetzung; leer = Stelle war vakant */
+  personName: string
+}
+
+/** Geänderte Stellenbezeichnung oder geänderter Status intern/extern bei gleicher Person */
+export interface PositionChangeFinding extends FindingBase {
+  kind: 'STELLENAENDERUNG'
+  oldTitle: string
+  newTitle: string
+  oldIsInternal: boolean
+  newIsInternal: boolean
+}
+
+export type DiffFinding =
+  | TransferFinding
+  | RegradeFinding
+  | VacancyFinding
+  | SpanFinding
+  | ArrivalFinding
+  | DepartureFinding
+  | PositionChangeFinding
+
+export type FindingKind = DiffFinding['kind']
+
+export interface DiffResult {
+  /** In SOLL-Baumreihenfolge, entfallene Stellen am Ende */
+  findings: DiffFinding[]
+  summary: {
+    positionsOld: number
+    positionsNew: number
+    brRelevantOld: number
+    brRelevantNew: number
+  }
+}
+
+/** Kopfdaten der Beschlussvorlage */
+export interface MeetingMeta {
+  /** Bezeichnung der Reorganisation, z. B. 'Reorganisation PWM' */
+  title: string
+  /** Betroffener Fachbereich */
+  division: string
+  /** ISO-Datum (JJJJ-MM-TT) oder leer */
+  meetingDate: string
+  /** Tagesordnungspunkt, z. B. '4.1 Reorganisation Business Services' */
+  agendaItem: string
+}

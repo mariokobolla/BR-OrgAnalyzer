@@ -1,0 +1,196 @@
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
+import { BR_LOCATIONS } from '../utils/betrvg.ts'
+import type { NodeAttributes } from '../utils/treeEdit.ts'
+import { BUTTON_PRIMARY, BUTTON_SECONDARY, INPUT, LABEL } from './ui.ts'
+
+export interface ManagerOption {
+  id: string
+  label: string
+  /** Wirksame Abteilung der Führungskraft; wird vererbt, wenn die Stelle keine eigene hat */
+  department: string
+}
+
+interface EditDialogProps {
+  heading: string
+  initial: NodeAttributes
+  initialManagerId: string | null
+  managerOptions: readonly ManagerOption[]
+  gradeOptions: readonly number[]
+  locationOptions: readonly string[]
+  onSave: (attributes: NodeAttributes, managerId: string | null) => void
+  onClose: () => void
+}
+
+const HINT = 'mt-1 text-xs text-slate-500'
+
+export function EditDialog({
+  heading,
+  initial,
+  initialManagerId,
+  managerOptions,
+  gradeOptions,
+  locationOptions,
+  onSave,
+  onClose,
+}: EditDialogProps) {
+  const dialogRef = useRef<HTMLDialogElement>(null)
+  const id = useId()
+  const [form, setForm] = useState<NodeAttributes>(initial)
+  const [managerId, setManagerId] = useState(initialManagerId)
+
+  useEffect(() => {
+    const dialog = dialogRef.current
+    if (dialog && !dialog.open) dialog.showModal()
+  }, [])
+
+  const set = <Key extends keyof NodeAttributes>(key: Key, value: NodeAttributes[Key]) =>
+    setForm((current) => ({ ...current, [key]: value }))
+
+  const inheritedDepartment = managerOptions.find((option) => option.id === managerId)?.department ?? ''
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault()
+    onSave(form, managerId)
+  }
+
+  return (
+    <dialog
+      ref={dialogRef}
+      onClose={onClose}
+      aria-labelledby={`${id}-heading`}
+      className="m-auto w-[min(42rem,calc(100vw-2rem))] rounded-xl border border-slate-200 bg-white p-0 text-slate-900 shadow-2xl backdrop:bg-slate-900/50"
+    >
+      <form onSubmit={submit}>
+        <h2 id={`${id}-heading`} className="border-b border-slate-200 px-5 py-3 text-base font-bold">
+          {heading}
+        </h2>
+
+        <div className="grid gap-4 px-5 py-4 sm:grid-cols-2">
+          <div>
+            <label htmlFor={`${id}-name`} className={LABEL}>
+              Name
+            </label>
+            <input
+              id={`${id}-name`}
+              className={INPUT}
+              value={form.name}
+              onChange={(event) => set('name', event.target.value)}
+              placeholder="leer = vakante Stelle"
+            />
+          </div>
+
+          <div>
+            <label htmlFor={`${id}-title`} className={LABEL}>
+              Titel / Funktion
+            </label>
+            <input
+              id={`${id}-title`}
+              className={INPUT}
+              value={form.title}
+              onChange={(event) => set('title', event.target.value)}
+            />
+          </div>
+
+          <div>
+            <label htmlFor={`${id}-manager`} className={LABEL}>
+              Führungskraft
+            </label>
+            <select
+              id={`${id}-manager`}
+              className={INPUT}
+              value={managerId ?? ''}
+              onChange={(event) => setManagerId(event.target.value === '' ? null : event.target.value)}
+            >
+              <option value="">– keine (oberste Ebene) –</option>
+              {managerOptions.map((option) => (
+                <option key={option.id} value={option.id}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label htmlFor={`${id}-department`} className={LABEL}>
+              Abteilung / Einheit
+            </label>
+            <input
+              id={`${id}-department`}
+              className={INPUT}
+              value={form.department}
+              onChange={(event) => set('department', event.target.value)}
+              placeholder={inheritedDepartment ? `geerbt: ${inheritedDepartment}` : 'keine Angabe'}
+            />
+            <p className={HINT}>Leer lassen, um die Abteilung der Führungskraft zu übernehmen.</p>
+          </div>
+
+          <div>
+            <label htmlFor={`${id}-location`} className={LABEL}>
+              Standort
+            </label>
+            <input
+              id={`${id}-location`}
+              className={INPUT}
+              value={form.location}
+              onChange={(event) => set('location', event.target.value.toUpperCase())}
+              list={`${id}-locations`}
+              maxLength={12}
+              required
+            />
+            <datalist id={`${id}-locations`}>
+              {locationOptions.map((location) => (
+                <option key={location} value={location} />
+              ))}
+            </datalist>
+            <p className={HINT}>BR-Zuständigkeit: {BR_LOCATIONS.join(', ')}</p>
+          </div>
+
+          <div className="grid grid-cols-2 gap-4">
+            <div>
+              <label htmlFor={`${id}-grade`} className={LABEL}>
+                Grade
+              </label>
+              <select
+                id={`${id}-grade`}
+                className={INPUT}
+                value={form.grade ?? ''}
+                onChange={(event) => set('grade', event.target.value === '' ? null : Number(event.target.value))}
+              >
+                <option value="">– ohne –</option>
+                {gradeOptions.map((grade) => (
+                  <option key={grade} value={grade}>
+                    {grade}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label htmlFor={`${id}-status`} className={LABEL}>
+                Beschäftigung
+              </label>
+              <select
+                id={`${id}-status`}
+                className={INPUT}
+                value={form.isInternal ? 'INT' : 'EXT'}
+                onChange={(event) => set('isInternal', event.target.value === 'INT')}
+              >
+                <option value="INT">intern</option>
+                <option value="EXT">extern</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <div className="flex justify-end gap-2 rounded-b-xl border-t border-slate-200 bg-slate-50 px-5 py-3">
+          <button type="button" className={BUTTON_SECONDARY} onClick={onClose}>
+            Abbrechen
+          </button>
+          <button type="submit" className={BUTTON_PRIMARY}>
+            Übernehmen
+          </button>
+        </div>
+      </form>
+    </dialog>
+  )
+}

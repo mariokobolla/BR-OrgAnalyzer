@@ -1,0 +1,212 @@
+import type { EmployeeNode, OrgTree } from '../types.ts'
+import { isBrLocation, normalizeLocation } from './betrvg.ts'
+import { flattenTree, isInSubtree } from './tree.ts'
+
+/** Flacher Datensatz einer Stelle (Verweis auf die Führungskraft per ID). */
+export type NodeRecord = Omit<EmployeeNode, 'children' | 'isBrRelevant'>
+
+/** Bearbeitbare fachliche Attribute einer Stelle. */
+export type NodeAttributes = Pick<
+  EmployeeNode,
+  'name' | 'title' | 'grade' | 'location' | 'department' | 'isInternal'
+>
+
+export interface BuildIssue {
+  /** Index des fehlerhaften Datensatzes */
+  index: number
+  message: string
+}
+
+export interface BuildResult {
+  /** Leer, wenn `issues` Einträge enthält */
+  tree: OrgTree
+  issues: BuildIssue[]
+}
+
+/** Stellt alle abgeleiteten Felder her (verändert den übergebenen Baum). */
+function normalizeTree(tree: OrgTree): OrgTree {
+  const walk = (nodes: EmployeeNode[], managerId: string | null, inheritedDepartment: string) => {
+    for (const node of nodes) {
+      node.managerId = managerId
+      node.name = node.name.trim()
+      node.title = node.title.trim()
+      node.location = normalizeLocation(node.location)
+      node.isBrRelevant = isBrLocation(node.location)
+      const department = node.department.trim()
+      // Entspricht die Abteilung der geerbten, wird sie nicht eigens gespeichert:
+      // So folgt die Stelle beim Umhängen der Abteilung der neuen Führungskraft.
+      node.department = department === inheritedDepartment ? '' : department
+      walk(node.children, node.id, department || inheritedDepartment)
+    }
+  }
+  walk(tree, null, '')
+  return tree
+}
+
+interface Located {
+  siblings: EmployeeNode[]
+  index: number
+  node: EmployeeNode
+}
+
+function locate(tree: OrgTree, id: string): Located | null {
+  const search = (siblings: EmployeeNode[]): Located | null => {
+    for (let index = 0; index < siblings.length; index++) {
+      const node = siblings[index]
+      if (node.id === id) return { siblings, index, node }
+      const found = search(node.children)
+      if (found) return found
+    }
+    return null
+  }
+  return search(tree)
+}
+
+/**
+ * Baut aus flachen Datensätzen den Organisationsbaum. Die Reihenfolge der Datensätze
+ * bestimmt die Reihenfolge der Stellen innerhalb einer Ebene.
+ */
+export function buildTree(records: readonly NodeRecord[]): BuildResult {
+  const issues: BuildIssue[] = []
+  const indexById = new Map<string, number>()
+
+  records.forEach((record, index) => {
+    if (record.id === '') issues.push({ index, message: 'ID fehlt.' })
+    else if (indexById.has(record.id)) issues.push({ index, message: `ID „${record.id}“ ist doppelt vergeben.` })
+    else indexById.set(record.id, index)
+  })
+
+  records.forEach((record, index) => {
+    if (record.managerId === null || record.id === '') return
+    if (record.managerId === record.id) {
+      issues.push({ index, message: `„${record.id}“ kann nicht die eigene Führungskraft sein.` })
+    } else if (!indexById.has(record.managerId)) {
+      issues.push({ index, message: `Führungskraft „${record.managerId}“ ist nicht vorhanden.` })
+    }
+  })
+
+  if (issues.length === 0) {
+    const state = new Map<string, 'open' | 'done'>()
+    records.forEach((start, index) => {
+      const path: string[] = []
+      let current: NodeRecord | undefined = start
+      while (current && !state.has(current.id)) {
+        state.set(current.id, 'open')
+        path.push(current.id)
+        current = current.managerId === null ? undefined : records[indexById.get(current.managerId)!]
+      }
+      if (current && state.get(current.id) === 'open') {
+        const cycle = [...path.slice(path.indexOf(current.id)), current.id].join(' → ')
+        issues.push({ index, message: `Zirkuläre Unterstellung: ${cycle}.` })
+      }
+      for (const id of path) state.set(id, 'done')
+    })
+  }
+
+  if (issues.length > 0) return { tree: [], issues }
+
+  const nodes = new Map<string, EmployeeNode>()
+  for (const record of records) {
+    nodes.set(record.id, { ...record, isBrRelevant: false, children: [] })
+  }
+  const tree: OrgTree = []
+  for (const record of records) {
+    const node = nodes.get(record.id)!
+    if (record.managerId === null) tree.push(node)
+    else nodes.get(record.managerId)!.children.push(node)
+  }
+  return { tree: normalizeTree(tree), issues: [] }
+}
+
+/** Flache Datensätze in Baumreihenfolge – Umkehrung von `buildTree`. */
+export function toRecords(tree: OrgTree): NodeRecord[] {
+  return flattenTree(tree).map((node) => ({
+    id: node.id,
+    name: node.name,
+    title: node.title,
+    grade: node.grade,
+    location: node.location,
+    department: node.department,
+    isInternal: node.isInternal,
+    managerId: node.managerId,
+  }))
+}
+
+/** Eine Stelle kann weder sich selbst noch einer ihr unterstellten Stelle zugeordnet werden. */
+export function canMoveNode(tree: OrgTree, nodeId: string, newManagerId: string | null): boolean {
+  const source = locate(tree, nodeId)
+  if (!source || source.node.managerId === newManagerId) return false
+  if (newManagerId === null) return true
+  return !isInSubtree(source.node, newManagerId) && locate(tree, newManagerId) !== null
+}
+
+/** Hängt eine Stelle samt Unterbau unter eine andere Führungskraft (null = oberste Ebene). */
+export function moveNode(tree: OrgTree, nodeId: string, newManagerId: string | null): OrgTree {
+  if (!canMoveNode(tree, nodeId, newManagerId)) return tree
+  const next = structuredClone(tree)
+  const source = locate(next, nodeId)!
+  source.siblings.splice(source.index, 1)
+  const target = newManagerId === null ? next : locate(next, newManagerId)!.node.children
+  target.push(source.node)
+  return normalizeTree(next)
+}
+
+export function addNode(tree: OrgTree, managerId: string | null, id: string, attributes: NodeAttributes): OrgTree {
+  const next = structuredClone(tree)
+  const target = managerId === null ? next : locate(next, managerId)?.node.children
+  if (!target || locate(next, id)) return tree
+  target.push({ ...attributes, id, managerId, isBrRelevant: false, children: [] })
+  return normalizeTree(next)
+}
+
+/** Entfernt eine Stelle; ihr unterstellte Stellen rücken zur nächsthöheren Führungskraft auf. */
+export function removeNode(tree: OrgTree, nodeId: string): OrgTree {
+  const next = structuredClone(tree)
+  const found = locate(next, nodeId)
+  if (!found) return tree
+  found.siblings.splice(found.index, 1, ...found.node.children)
+  return normalizeTree(next)
+}
+
+export function updateNode(tree: OrgTree, nodeId: string, patch: Partial<NodeAttributes>): OrgTree {
+  const next = structuredClone(tree)
+  const found = locate(next, nodeId)
+  if (!found) return tree
+  Object.assign(found.node, patch)
+  return normalizeTree(next)
+}
+
+/**
+ * Nächste freie ID im Schema der vorhandenen IDs (z. B. P007 → P008). Alle Bäume werden
+ * berücksichtigt, damit eine im SOLL entfallene ID nicht für eine neue Stelle wiederverwendet wird.
+ */
+export function nextNodeId(...trees: OrgTree[]): string {
+  const ids = new Set(trees.flatMap((tree) => flattenTree(tree).map((node) => node.id)))
+  const schemes = new Map<string, { count: number; max: number; width: number }>()
+  for (const id of ids) {
+    const match = /^(\D*)(\d+)$/.exec(id)
+    if (!match) continue
+    const scheme = schemes.get(match[1]) ?? { count: 0, max: 0, width: 0 }
+    scheme.count++
+    scheme.max = Math.max(scheme.max, Number(match[2]))
+    scheme.width = Math.max(scheme.width, match[2].length)
+    schemes.set(match[1], scheme)
+  }
+
+  let prefix = 'P'
+  let best = { count: 0, max: 0, width: 3 }
+  for (const [candidate, scheme] of schemes) {
+    if (scheme.count > best.count) {
+      prefix = candidate
+      best = scheme
+    }
+  }
+
+  let number = best.max
+  let id: string
+  do {
+    number++
+    id = prefix + String(number).padStart(best.width, '0')
+  } while (ids.has(id))
+  return id
+}
