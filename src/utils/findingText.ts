@@ -1,5 +1,5 @@
 import type { DiffFinding, EmployeeNode } from '../types.ts'
-import { LOCATION_LABELS, MAX_DIRECT_REPORTS, displayName, isVacant } from './betrvg.ts'
+import { LOCATION_LABELS, MAX_DIRECT_REPORTS, displayName, isStaffReduction, isVacant } from './betrvg.ts'
 
 export type NodeIndex = ReadonlyMap<string, EmployeeNode>
 
@@ -65,6 +65,21 @@ function formatStatus(isInternal: boolean): string {
 const VACANCY_ASSESSMENT =
   'Zu besetzender Arbeitsplatz: Der Betriebsrat kann die interne Ausschreibung verlangen (§ 93 BetrVG). ' +
   'Unterbleibt eine erforderliche Ausschreibung, kann er die Zustimmung zur Besetzung verweigern (§ 99 Abs. 2 Nr. 5 BetrVG).'
+
+const EXTERNAL_STAFF_ASSESSMENT =
+  'Beschäftigung einer Person ohne Arbeitsverhältnis zum Arbeitgeber: Der Betriebsrat ist darüber zu unterrichten ' +
+  'und kann sich die zugrunde liegenden Verträge vorlegen lassen (§ 80 Abs. 2 BetrVG). Auswirkungen auf Personalbedarf ' +
+  'und Personalplanung beraten (§ 92 BetrVG). Vertragsgrundlage klären: Bei Arbeitnehmerüberlassung ist der Betriebsrat ' +
+  'vor der Übernahme nach § 99 BetrVG zu beteiligen (§ 14 Abs. 3 AÜG); bei Werk- oder Dienstverträgen auf verdeckte ' +
+  'Arbeitnehmerüberlassung und Scheinselbstständigkeit achten.'
+
+const EXTERNAL_REPLACEMENT_NOTE =
+  ' Wird Eigenpersonal ersetzt, Alternativen zur Vergabe von Arbeit an Dritte vorschlagen (Beschäftigungssicherung, § 92a BetrVG).'
+
+const INQUIRY_ASSESSMENT =
+  'Verbleibsanfrage: Beim Arbeitgeber erfragen, wo die Person künftig beschäftigt wird – Versetzung auf eine freie Stelle ' +
+  '(Zustimmung nach § 99 BetrVG), Kündigung (Anhörung nach § 102 BetrVG) oder sonstige Beendigung. Die Person zählt beim ' +
+  'Personalabbau mit; wird der Schwellenwert erreicht, eine Betriebsänderung prüfen (§§ 111 ff. BetrVG).'
 
 /**
  * @param oldById Stellen des IST-Zustands
@@ -212,7 +227,34 @@ export function describeFinding(finding: DiffFinding, oldById: NodeIndex, newByI
           'jeweils zustimmungspflichtig nach § 99 BetrVG. Zusätzlich prüfen, ob die Stelle intern ausgeschrieben wurde (§ 93 BetrVG).',
       }
 
-    case 'WEGFALL':
+    case 'FREMDPERSONAL_92': {
+      const { personName, previousPersonName } = finding
+      const statusChange = finding.origin === 'STATUSWECHSEL'
+      const [reason, before] = {
+        NEU: ['Neue Stelle mit externer Besetzung', 'nicht vorhanden'],
+        VAKANZ_BESETZT: ['Bisher vakante Stelle wird extern besetzt', 'vakant'],
+        EIGENPERSONAL_ERSETZT: [
+          `Eigenpersonal (${previousPersonName}) wird durch externe Besetzung ersetzt`,
+          `intern besetzt mit ${previousPersonName}`,
+        ],
+        EXTERNE_ERSETZT: [
+          `Wechsel der externen Besetzung (bisher ${previousPersonName})`,
+          `extern besetzt mit ${previousPersonName}`,
+        ],
+        STATUSWECHSEL: ['Bisher interne Person wird im SOLL extern geführt', 'intern geführt'],
+      }[finding.origin]
+      const replacesEmployee = finding.origin === 'EIGENPERSONAL_ERSETZT' || statusChange
+      return {
+        measure: 'Fremdpersonal',
+        badge: `${statusChange ? 'Wird extern geführt' : 'Fremdpersonal'} – § 92 / § 80 Abs. 2 prüfen`,
+        reason,
+        before,
+        after: statusChange ? 'extern geführt' : `extern besetzt mit ${personName}`,
+        assessment: replacesEmployee ? EXTERNAL_STAFF_ASSESSMENT + EXTERNAL_REPLACEMENT_NOTE : EXTERNAL_STAFF_ASSESSMENT,
+      }
+    }
+
+    case 'WEGFALL': {
       if (finding.movedToNodeId) {
         return {
           measure: 'Stelle entfällt',
@@ -225,19 +267,24 @@ export function describeFinding(finding: DiffFinding, oldById: NodeIndex, newByI
             '(Versetzung siehe dort). Auswirkungen auf die Personalplanung prüfen (§ 92 BetrVG).',
         }
       }
+      const inquiry = isStaffReduction(finding, oldById)
+      const badge = finding.positionRemoved ? 'Entfällt im SOLL' : `Bisherige Besetzung entfällt: ${finding.personName}`
       return {
         measure: finding.positionRemoved ? 'Stelle entfällt' : 'Besetzung entfällt',
-        badge: finding.positionRemoved ? 'Entfällt im SOLL' : `Bisherige Besetzung entfällt: ${finding.personName}`,
+        badge: inquiry ? `${badge} – Verbleibsanfrage` : badge,
         reason: finding.positionRemoved
           ? 'Stelle im SOLL nicht mehr vorhanden'
           : 'Bisherige Besetzung im SOLL nicht mehr auf der Stelle',
         before: finding.personName ? `besetzt mit ${finding.personName}` : 'vakant',
         after: finding.positionRemoved ? 'nicht mehr vorhanden' : 'nicht mehr auf dieser Stelle',
-        assessment: finding.personName
-          ? 'Verbleib der Person klären: Versetzung (§ 99 BetrVG), Kündigung (§ 102 BetrVG) oder sonstige Beendigung. ' +
-            'Bei erheblichem Personalabbau eine Betriebsänderung prüfen (§§ 111 ff. BetrVG).'
-          : 'Unbesetzte Stelle entfällt. Auswirkungen auf die Personalplanung prüfen (§ 92 BetrVG).',
+        assessment: inquiry
+          ? INQUIRY_ASSESSMENT
+          : finding.personName
+            ? 'Der Einsatz der externen Person endet. Auswirkungen auf die Personalplanung prüfen (§ 92 BetrVG) und sich über ' +
+              'den Fremdpersonaleinsatz unterrichten lassen (§ 80 Abs. 2 BetrVG).'
+            : 'Unbesetzte Stelle entfällt. Auswirkungen auf die Personalplanung prüfen (§ 92 BetrVG).',
       }
+    }
 
     case 'STELLENAENDERUNG': {
       const titleChanged = finding.oldTitle !== finding.newTitle

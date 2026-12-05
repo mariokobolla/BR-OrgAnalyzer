@@ -201,6 +201,16 @@ function renderHints(document: MeetingDocument): string[] {
     lines.push(
       `- **${esc(hint.label)}** – ${hint.measure} (${esc(hint.before)} → ${esc(hint.after)}). ${hint.assessment}`,
     )
+    if (hint.inquiry) lines.push(`  - [ ] ${DOCUMENT_TEXT.inquiryCheck}`)
+  }
+
+  if (document.governance.length > 0) {
+    lines.push('', `### ${DOCUMENT_TEXT.governanceTitle}`, '', `*${DOCUMENT_TEXT.governanceIntro}*`, '')
+    for (const hint of document.governance) {
+      lines.push(
+        `- **${esc(hint.title)}** – ${esc(hint.text)} *${DOCUMENT_TEXT.governanceSource} ${esc(hint.source)}*`,
+      )
+    }
   }
 
   if (document.outside.length > 0) {

@@ -2,6 +2,7 @@ import type {
   DiffFinding,
   DiffResult,
   EmployeeNode,
+  ExternalStaffFinding,
   FindingKind,
   OrgTree,
   RegradeFinding,
@@ -28,6 +29,15 @@ export const LOCATION_LABELS: Readonly<Record<string, string>> = {
 /** Eine Führungsspanne ist kritisch, wenn sie diese Zahl direkter Mitarbeitender überschreitet. */
 export const MAX_DIRECT_REPORTS = 8
 
+/**
+ * Orientierungswert für Personalabbau als Betriebsänderung (§ 111 Satz 3 Nr. 1 BetrVG): Die Rechtsprechung
+ * legt dafür die Zahlen aus § 17 Abs. 1 KSchG zugrunde – in Betrieben mit 21 bis 59 Arbeitnehmern mehr als 5,
+ * mit 60 bis 499 Arbeitnehmern 10 % oder mehr als 25, ab 500 Arbeitnehmern mindestens 30 (bei mehr als 600
+ * Arbeitnehmern zusätzlich 5 % der Belegschaft). Der Standardwert gilt für einen Betrieb ab 500 Beschäftigten und
+ * ist an die tatsächliche Betriebsgröße anzupassen.
+ */
+export const STAFF_REDUCTION_THRESHOLD = 30
+
 /** Maßnahmen, die der Zustimmung des Betriebsrats nach § 99 BetrVG bedürfen. */
 export const CONSENT_KINDS: readonly FindingKind[] = [
   'VERSETZUNG_99',
@@ -37,8 +47,43 @@ export const CONSENT_KINDS: readonly FindingKind[] = [
   'ZUGANG_99',
 ]
 
+/** Vergleichsform eines Standortnamens: klein, Umlaute umschrieben, Satzzeichen als Leerzeichen („Frankfurt a. M.“ → „frankfurt a m“). */
+function locationKey(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/ä/g, 'ae')
+    .replace(/ö/g, 'oe')
+    .replace(/ü/g, 'ue')
+    .replace(/ß/g, 'ss')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim()
+}
+
+/** Weitere gebräuchliche Schreibweisen je Kürzel; die Klarnamen aus LOCATION_LABELS gelten ohnehin. */
+const LOCATION_SPELLINGS: Readonly<Record<string, readonly string[]>> = {
+  FRA: ['Frankfurt a. M.', 'Frankfurt Main', 'FFM'],
+  DUS: ['Dusseldorf'],
+  SBR: ['Saarbrucken'],
+  EXT: ['External'],
+}
+
+/** Klarname bzw. Schreibweise (in Vergleichsform) → Kürzel; der erste Wortteil eines Klarnamens genügt („Frankfurt“). */
+const LOCATION_BY_NAME: ReadonlyMap<string, string> = new Map(
+  Object.entries(LOCATION_LABELS).flatMap(([code, label]): [string, string][] => [
+    [locationKey(label), code],
+    [locationKey(label.split(/\s+/)[0]), code],
+    ...(LOCATION_SPELLINGS[code] ?? []).map((spelling): [string, string] => [locationKey(spelling), code]),
+  ]),
+)
+
+/** Standort in der Form des Kürzels: Klarnamen wie „Frankfurt“ oder „Düsseldorf“ werden zu „FRA“ bzw. „DUS“. */
 export function normalizeLocation(location: string): string {
-  return location.trim().toUpperCase()
+  return LOCATION_BY_NAME.get(locationKey(location)) ?? location.trim().toUpperCase()
+}
+
+/** Das Kürzel steht in LOCATION_LABELS. Andere Standorte sind zulässig, begründen aber keine BR-Zuständigkeit. */
+export function isKnownLocation(location: string): boolean {
+  return Object.hasOwn(LOCATION_LABELS, normalizeLocation(location))
 }
 
 export function isBrLocation(location: string): boolean {
@@ -153,6 +198,19 @@ function classifyGradeChange(oldGrade: number | null, newGrade: number | null): 
   return newGrade > oldGrade ? 'HOEHERGRUPPIERUNG' : 'RUECKGRUPPIERUNG'
 }
 
+/** Anlass der Fremdpersonal-Meldung für eine extern besetzte Stelle im SOLL; null, wenn nichts zu melden ist. */
+function externalStaffOrigin(
+  person: EmployeeNode | undefined,
+  position: EmployeeNode | undefined,
+  previousOccupant: EmployeeNode | undefined,
+): ExternalStaffFinding['origin'] | null {
+  // Dieselbe Person: nur der Wechsel von intern zu extern ist neu, bleibende Externe bleiben ohne Meldung.
+  if (person) return person.isInternal ? 'STATUSWECHSEL' : null
+  if (!position) return 'NEU'
+  if (!previousOccupant) return 'VAKANZ_BESETZT'
+  return previousOccupant.isInternal ? 'EIGENPERSONAL_ERSETZT' : 'EXTERNE_ERSETZT'
+}
+
 /**
  * Vergleicht IST (`oldTree`) und SOLL (`newTree`) und liefert alle Prüfpunkte für den Betriebsrat.
  * Stellen werden über ihre ID zugeordnet, Personen über Personalnummer, ersatzweise Name, zuletzt Stellen-ID
@@ -166,6 +224,8 @@ function classifyGradeChange(oldGrade: number | null, newGrade: number | null): 
  * - Unbesetzte Stellen (§ 93 BetrVG): neu geschaffen, frei geworden oder als Vakanz verändert
  * - Kritische Führungsspannen: mehr als MAX_DIRECT_REPORTS direkte Mitarbeitende
  * - Zugänge (§ 99 BetrVG), Wegfall von Stellen/Besetzungen und geänderte Stellenbezeichnungen
+ * - Fremdpersonal (§ 92, § 80 Abs. 2 BetrVG): extern besetzte Stellen, die neu hinzukommen, Eigenpersonal ersetzen
+ *   oder deren Person bisher intern geführt wurde
  *
  * Die Ergebnisse sind Prüfhinweise. Ob im Einzelfall tatsächlich eine Versetzung
  * i. S. d. § 95 Abs. 3 BetrVG vorliegt, muss der Betriebsrat rechtlich würdigen.
@@ -299,6 +359,20 @@ export function analyzeDiff(oldTree: OrgTree, newTree: OrgTree): DiffResult {
       }
     }
 
+    // Fremdpersonal: externe Besetzung, die neu hinzukommt, Eigenpersonal ersetzt oder bisher intern geführt wurde.
+    // Vakante externe Stellen und bleibende Externe sind kein Anlass.
+    const origin = !isVacant(node) && !node.isInternal ? externalStaffOrigin(person, position, previousOccupant) : null
+    if (origin) {
+      findings.push({
+        nodeId: node.id,
+        brRelevant: base.brRelevant || (person?.isBrRelevant ?? false),
+        kind: 'FREMDPERSONAL_92',
+        origin,
+        personName: displayName(node),
+        previousPersonName: !person && previousOccupant ? displayName(previousOccupant) : '',
+      })
+    }
+
     if (node.children.length > MAX_DIRECT_REPORTS) {
       findings.push({
         nodeId: node.id,
@@ -342,4 +416,28 @@ export function groupFindingsByNode(findings: readonly DiffFinding[]): Map<strin
     else result.set(finding.nodeId, [finding])
   }
   return result
+}
+
+/**
+ * Verbleibsanfrage: Eigenpersonal, dessen Stelle oder Besetzung im SOLL entfällt, ohne dass es auf einer anderen
+ * Stelle weitergeführt wird. Bekannte Externe zählen nicht, weil sie nicht in einem Arbeitsverhältnis zum
+ * Arbeitgeber stehen.
+ * @param oldById Stellen des IST-Zustands; bei „Besetzung entfällt“ steht dort die bisherige Besetzung der Stelle
+ */
+export function isStaffReduction(finding: DiffFinding, oldById: ReadonlyMap<string, EmployeeNode>): boolean {
+  return (
+    finding.kind === 'WEGFALL' &&
+    finding.personName !== '' &&
+    finding.movedToNodeId === undefined &&
+    oldById.get(finding.nodeId)?.isInternal !== false
+  )
+}
+
+/**
+ * Zähler der Verbleibsanfragen im Zuständigkeitsbereich des Betriebsrats, zu vergleichen mit dem Orientierungswert
+ * `STAFF_REDUCTION_THRESHOLD` für Personalabbau als Betriebsänderung (§ 111 BetrVG).
+ */
+export function countStaffReduction(findings: readonly DiffFinding[], oldTree: OrgTree): number {
+  const oldById = new Map(flattenTree(oldTree).map((node) => [node.id, node]))
+  return findings.filter((finding) => finding.brRelevant && isStaffReduction(finding, oldById)).length
 }

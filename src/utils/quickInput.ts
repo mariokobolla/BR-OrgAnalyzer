@@ -1,5 +1,5 @@
 import type { OrgTree } from '../types.ts'
-import { isVacancyMarker, normalizeLocation, normalizePersonnelNumber } from './betrvg.ts'
+import { isKnownLocation, isVacancyMarker, normalizeLocation, normalizePersonnelNumber } from './betrvg.ts'
 import { buildTree, type NodeRecord } from './treeEdit.ts'
 
 export interface QuickInputIssue {
@@ -11,7 +11,10 @@ export interface QuickInputIssue {
 export interface QuickInputResult {
   /** Leer, wenn `issues` Einträge enthält */
   tree: OrgTree
+  /** Fehler: Die Eingabe wird nicht geladen */
   issues: QuickInputIssue[]
+  /** Hinweise, die das Laden nicht verhindern (z. B. unbekannter Standort) */
+  warnings: QuickInputIssue[]
 }
 
 type Column = 'id' | 'name' | 'title' | 'location' | 'grade' | 'department' | 'type' | 'manager' | 'personnelNumber'
@@ -37,10 +40,28 @@ const HEADER_ALIASES: Record<Column, string[]> = {
   name: ['name', 'person', 'stelleninhaber', 'stelleninhaberin', 'mitarbeiter', 'mitarbeiterin'],
   title: ['titel', 'title', 'funktion', 'stelle', 'position', 'stellenbezeichnung'],
   location: ['standort', 'location', 'ort'],
-  grade: ['grade', 'stufe', 'tarifgruppe', 'eingruppierung'],
+  grade: ['grade', 'stufe', 'tarifgruppe', 'entgeltgruppe', 'gehaltsgruppe', 'eg', 'paygrade', 'jobgrade', 'eingruppierung'],
   department: ['abteilung', 'department', 'einheit', 'bereich', 'oe', 'orgeinheit', 'organisationseinheit'],
   type: ['intext', 'internextern', 'intern', 'typ', 'type', 'status'],
-  manager: ['manager', 'managerid', 'vorgesetzter', 'vorgesetzte', 'vorgesetzterid', 'führungskraft', 'fuehrungskraft'],
+  manager: [
+    'manager',
+    'managerid',
+    'vorgesetzter',
+    'vorgesetzte',
+    'vorgesetzterid',
+    'vorgesetztenid',
+    'vorgesetztenpersonalnummer',
+    'disziplinarischervorgesetzter',
+    'disziplinarischevorgesetzte',
+    'disziplinarischeführungskraft',
+    'disziplinarischefuehrungskraft',
+    'führungskraft',
+    'fuehrungskraft',
+    'reportsto',
+    'reportstoid',
+    'linemanager',
+    'supervisor',
+  ],
   personnelNumber: [
     'personalnummer',
     'personalnr',
@@ -58,9 +79,10 @@ const HEADER_ALIASES: Record<Column, string[]> = {
   ],
 }
 
+/** Tabulatoren (Excel-Kopie per Strg+C) haben Vorrang vor Semikolon und Komma, weil Zellen diese enthalten können. */
 function detectDelimiter(lines: string[]): string {
-  if (lines.some((line) => line.includes(';'))) return ';'
   if (lines.some((line) => line.trim().includes('\t'))) return '\t'
+  if (lines.some((line) => line.includes(';'))) return ';'
   if (lines.some((line) => line.includes(','))) return ','
   return ';'
 }
@@ -94,10 +116,42 @@ function headerColumn(cell: string): Column | undefined {
   return (Object.keys(HEADER_ALIASES) as Column[]).find((column) => HEADER_ALIASES[column].includes(normalized))
 }
 
+/** Akademische Titel, die beim Vergleich von Namen unberücksichtigt bleiben. */
+const NAME_TITLES = new Set(['dr', 'prof', 'dipl', 'ing', 'mag'])
+
+/**
+ * Schlüssel zum Vergleich von Namen: ohne Titel, Groß-/Kleinschreibung und Umlaut-Schreibweise und unabhängig von
+ * der Reihenfolge der Namensbestandteile. „Muster, Bernd“ und „Dr. Bernd Muster“ ergeben denselben Schlüssel.
+ */
+function nameKey(name: string): string {
+  return name
+    .toLowerCase()
+    .replace(/ä/g, 'ae')
+    .replace(/ö/g, 'oe')
+    .replace(/ü/g, 'ue')
+    .replace(/ß/g, 'ss')
+    .replace(/\./g, ' ')
+    .split(/[\s,]+/)
+    .map((token) => token.replace(/^-+|-+$/g, ''))
+    .filter((token) => token !== '' && !NAME_TITLES.has(token))
+    .sort()
+    .join(' ')
+}
+
+/** Ordnet die IDs der Datensätze einem Schlüssel zu; Datensätze ohne Schlüssel bleiben außen vor. */
+function idsByKey(records: readonly NodeRecord[], key: (record: NodeRecord) => string): Map<string, string[]> {
+  const result = new Map<string, string[]>()
+  for (const record of records) {
+    const value = key(record)
+    if (value !== '') result.set(value, [...(result.get(value) ?? []), record.id])
+  }
+  return result
+}
+
 /** @returns undefined bei ungültiger Angabe */
 function parseGrade(raw: string): number | null | undefined {
   if (raw === '' || /^(at|ohne|-|–)$/i.test(raw)) return null
-  const match = /^(?:grade|tg|g)?\s*(\d{1,3})$/i.exec(raw)
+  const match = /^(?:grade|tg|eg|g)?\s*(\d{1,3})$/i.exec(raw)
   return match ? Number(match[1]) : undefined
 }
 
@@ -110,41 +164,47 @@ function parseInternal(raw: string, location: string): boolean | undefined {
 }
 
 /**
- * Liest die Schnelleingabe bzw. eine CSV-Datei: eine Stelle je Zeile, Spalten getrennt durch
- * Semikolon, Tabulator oder Komma. Ohne Kopfzeile gilt die Reihenfolge aus QUICK_INPUT_FORMAT;
- * mit Kopfzeile (enthält eine Spalte „ID“ oder „Personalnummer“) ist die Reihenfolge frei. Fehlt in der
- * Kopfzeile die Spalte „ID“, werden die Stellen-IDs P001, P002 … fortlaufend vergeben.
+ * Liest die Schnelleingabe bzw. eine CSV-Datei oder Excel-Kopie: eine Stelle je Zeile, Spalten getrennt durch
+ * Tabulator (hat Vorrang, weil Zellen Semikolon und Komma enthalten können), Semikolon oder Komma. Ohne
+ * Kopfzeile gilt die Reihenfolge aus QUICK_INPUT_FORMAT; mit Kopfzeile ist die Reihenfolge frei. Als Kopfzeile
+ * gilt die erste Zeile, wenn sie eine Spalte „ID“ oder „Personalnummer“ enthält oder mindestens zwei bekannte
+ * Spalten samt „Name“.
  *
- * Die Führungskraft ergibt sich aus der Spalte Manager-ID – dort steht eine Stellen-ID oder die
- * Personalnummer der Führungskraft – oder, wenn diese leer ist, aus der Einrückung: Eine eingerückte Zeile
- * ist der nächsten weniger eingerückten Zeile darüber unterstellt.
+ * Zeilen ohne ID erhalten fortlaufende IDs (P001, P002 …), die vorhandene IDs auslassen.
+ *
+ * Die Führungskraft ergibt sich aus der Spalte Manager-ID oder – wenn diese leer ist – aus der Einrückung: Eine
+ * eingerückte Zeile ist der nächsten weniger eingerückten Zeile darüber unterstellt. In der Spalte steht eine
+ * Stellen-ID, eine Personalnummer oder der Name der Führungskraft („Nachname, Vorname“ oder „Vorname Nachname“,
+ * Titel unerheblich); in dieser Reihenfolge wird sie aufgelöst.
  */
 export function parseQuickInput(text: string): QuickInputResult {
   const lines = text.replace(/^\uFEFF/, '').split(/\r?\n/)
   const content = lines
     .map((raw, index) => ({ raw, line: index + 1 }))
     .filter(({ raw }) => raw.trim() !== '' && !raw.trim().startsWith('#'))
-  if (content.length === 0) return { tree: [], issues: [{ line: 0, message: 'Keine Daten eingegeben.' }] }
+  if (content.length === 0) {
+    return { tree: [], issues: [{ line: 0, message: 'Keine Daten eingegeben.' }], warnings: [] }
+  }
 
   const delimiter = detectDelimiter(content.map(({ raw }) => raw))
   // Bei Tabulator-Trennung sind führende Tabulatoren leere Zellen und keine Einrückung.
   const leadingWhitespace = delimiter === '\t' ? /^ */ : /^[ \t]*/
 
   let columns: (Column | undefined)[] = DEFAULT_COLUMNS
-  const headerCells = splitCells(content[0].raw.trim(), delimiter).map(headerColumn)
-  const hasHeader = headerCells.includes('id') || headerCells.includes('personnelNumber')
+  // Bei Tabulator-Trennung gehören führende und nachgestellte Tabulatoren zu leeren Spalten der Kopfzeile.
+  const headerLine = delimiter === '\t' ? content[0].raw.replace(/^ +| +$/g, '') : content[0].raw.trim()
+  const headerCells = splitCells(headerLine, delimiter).map(headerColumn)
+  const recognized = headerCells.filter((column) => column !== undefined).length
+  const hasHeader =
+    headerCells.includes('id') ||
+    headerCells.includes('personnelNumber') ||
+    (headerCells.includes('name') && recognized >= 2)
   if (hasHeader) columns = headerCells
-  const generateIds = hasHeader && !headerCells.includes('id')
 
   const issues: QuickInputIssue[] = []
-  const records: NodeRecord[] = []
-  const recordLines: number[] = []
-  /** Inhalt der Spalte Manager-ID je Datensatz; wird erst aufgelöst, wenn alle Stellen bekannt sind. */
-  const managerReferences: string[] = []
-  const indentManagers: string[] = []
-  const indentStack: { indent: number; id: string }[] = []
+  const warnings: QuickInputIssue[] = []
 
-  for (const { raw, line } of hasHeader ? content.slice(1) : content) {
+  const rows = (hasHeader ? content.slice(1) : content).map(({ raw, line }) => {
     const indentText = leadingWhitespace.exec(raw)![0]
     const indent = [...indentText].reduce((width, char) => width + (char === '\t' ? 4 : 1), 0)
     const cells = splitCells(raw.slice(indentText.length), delimiter)
@@ -152,12 +212,40 @@ export function parseQuickInput(text: string): QuickInputResult {
       const index = columns.indexOf(column)
       return index >= 0 ? (cells[index] ?? '') : ''
     }
+    return { line, indent, cell }
+  })
 
-    const id = generateIds ? `P${String(records.length + 1).padStart(3, '0')}` : cell('id')
-    const location = normalizeLocation(cell('location'))
+  // Fortlaufende IDs für Zeilen ohne ID; vorhandene IDs bleiben unberührt, auch wenn sie später in der Eingabe stehen.
+  const explicitIds = new Set(rows.map((row) => row.cell('id')).filter((id) => id !== ''))
+  let autoNumber = 0
+  const nextAutoId = () => {
+    let id: string
+    do id = `P${String(++autoNumber).padStart(3, '0')}`
+    while (explicitIds.has(id))
+    return id
+  }
+
+  const records: NodeRecord[] = []
+  const recordLines: number[] = []
+  /** Unbekannte Standorte mit den Zeilen, in denen sie vorkommen; eine Warnung je Standort statt je Zeile. */
+  const unknownLocations = new Map<string, { label: string; lines: number[] }>()
+  /** Inhalt der Spalte Manager-ID je Datensatz; wird erst aufgelöst, wenn alle Stellen bekannt sind. */
+  const managerReferences: string[] = []
+  const indentManagers: string[] = []
+  const indentStack: { indent: number; id: string }[] = []
+
+  for (const { line, indent, cell } of rows) {
+    const id = cell('id') || nextAutoId()
+    const rawLocation = cell('location')
+    const location = normalizeLocation(rawLocation)
     const grade = parseGrade(cell('grade'))
     const isInternal = parseInternal(cell('type'), location)
     if (location === '') issues.push({ line, message: 'Standort fehlt.' })
+    else if (!isKnownLocation(location)) {
+      const entry = unknownLocations.get(location) ?? { label: rawLocation, lines: [] }
+      entry.lines.push(line)
+      unknownLocations.set(location, entry)
+    }
     if (grade === undefined) issues.push({ line, message: `Grade „${cell('grade')}“ ist keine Zahl.` })
     if (isInternal === undefined) issues.push({ line, message: `„${cell('type')}“ ist weder INT noch EXT.` })
 
@@ -183,30 +271,56 @@ export function parseQuickInput(text: string): QuickInputResult {
     recordLines.push(line)
   }
 
-  if (records.length === 0) return { tree: [], issues: [{ line: 0, message: 'Die Eingabe enthält nur eine Kopfzeile.' }] }
+  for (const { label, lines } of unknownLocations.values()) {
+    const where =
+      lines.length === 1 ? `Zeile ${lines[0]}` : `den Zeilen ${lines.slice(0, 5).join(', ')}${lines.length > 5 ? ' u. a.' : ''}`
+    warnings.push({
+      line: lines[0],
+      message: `Standort „${label}“ in ${where} ist unbekannt und begründet keine BR-Zuständigkeit.`,
+    })
+  }
 
-  // Eine Angabe in der Spalte Manager-ID gilt zuerst als Stellen-ID, sonst als eindeutige Personalnummer.
+  if (records.length === 0) {
+    return { tree: [], issues: [{ line: 0, message: 'Die Eingabe enthält nur eine Kopfzeile.' }], warnings }
+  }
+
+  // Eine Angabe in der Spalte Manager-ID gilt zuerst als Stellen-ID, dann als Personalnummer, zuletzt als Name.
   const ids = new Set(records.map((record) => record.id))
-  const idsByPersonnelNumber = new Map<string, string[]>()
-  for (const record of records) {
-    const key = isVacancyMarker(record.name) ? '' : normalizePersonnelNumber(record.personnelNumber)
-    if (key !== '') idsByPersonnelNumber.set(key, [...(idsByPersonnelNumber.get(key) ?? []), record.id])
-  }
-  const resolveManager = (reference: string): string => {
-    if (ids.has(reference)) return reference
-    const owners = idsByPersonnelNumber.get(normalizePersonnelNumber(reference))
-    return owners?.length === 1 ? owners[0] : reference
-  }
+  const byPersonnelNumber = idsByKey(records, (record) =>
+    isVacancyMarker(record.name) ? '' : normalizePersonnelNumber(record.personnelNumber),
+  )
+  const byName = idsByKey(records, (record) => (isVacancyMarker(record.name) ? '' : nameKey(record.name)))
   records.forEach((record, index) => {
     const reference = managerReferences[index]
-    record.managerId = reference === '' ? indentManagers[index] || null : resolveManager(reference)
+    if (reference === '') {
+      record.managerId = indentManagers[index] || null
+    } else if (ids.has(reference)) {
+      record.managerId = reference
+    } else {
+      const matches = byPersonnelNumber.get(normalizePersonnelNumber(reference)) ?? byName.get(nameKey(reference)) ?? []
+      if (matches.length > 1) {
+        issues.push({
+          line: recordLines[index],
+          message: `Führungskraft „${reference}“ ist nicht eindeutig (${matches.join(', ')}). Bitte Stellen-ID oder Personalnummer angeben.`,
+        })
+      }
+      // Ohne Treffer meldet buildTree, dass die Führungskraft nicht vorhanden ist.
+      record.managerId = matches.length === 1 ? matches[0] : matches.length === 0 ? reference : null
+    }
   })
 
-  // Fehlende/doppelte IDs und Personalnummern sowie fehlerhafte Unterstellungen werden zusammen mit den Zellfehlern gemeldet.
+  // Doppelte IDs und Personalnummern sowie fehlerhafte Unterstellungen werden zusammen mit den Zellfehlern gemeldet.
   const built = buildTree(records)
   for (const issue of built.issues) issues.push({ line: recordLines[issue.index], message: issue.message })
   issues.sort((a, b) => a.line - b.line)
-  return { tree: issues.length > 0 ? [] : built.tree, issues }
+  return { tree: issues.length > 0 ? [] : built.tree, issues, warnings }
+}
+
+/** Fasst Import-Warnungen für eine Meldung zusammen: die ersten drei im Wortlaut, der Rest als Anzahl. */
+export function summarizeWarnings(warnings: readonly QuickInputIssue[]): string {
+  const shown = warnings.slice(0, 3).map(({ message }) => message)
+  const rest = warnings.length - shown.length
+  return [...shown, ...(rest > 0 ? [`… und ${rest} weitere Hinweise.`] : [])].join(' ')
 }
 
 /** Dekodiert eine hochgeladene Textdatei: UTF-8, ersatzweise Windows-1252 (Excel-CSV-Export). */

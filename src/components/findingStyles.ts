@@ -1,5 +1,6 @@
 import {
   Briefcase,
+  Building,
   CirclePlus,
   Scale,
   TrendingDown,
@@ -20,7 +21,7 @@ interface FindingStyle {
   icon: LucideIcon
 }
 
-/** Gelb = Versetzung (§ 99), Grün = neue Stelle, Lila = Höhergruppierung. */
+/** Gelb = Versetzung (§ 99), Grün = neue Stelle, Lila = Höhergruppierung, Petrol = Fremdpersonal. */
 export const FINDING_STYLES: Record<FindingKind, FindingStyle> = {
   VERSETZUNG_99: {
     badge: 'bg-yellow-100 text-yellow-900 ring-yellow-500/70',
@@ -62,6 +63,11 @@ export const FINDING_STYLES: Record<FindingKind, FindingStyle> = {
     tile: 'border-red-400 bg-red-50',
     icon: UserMinus,
   },
+  FREMDPERSONAL_92: {
+    badge: 'bg-teal-100 text-teal-900 ring-teal-600/60',
+    tile: 'border-teal-500 bg-teal-50',
+    icon: Building,
+  },
   STELLENAENDERUNG: {
     badge: 'bg-sky-100 text-sky-900 ring-sky-500/60',
     tile: 'border-sky-400 bg-sky-50',
@@ -80,6 +86,7 @@ const TILE_PRIORITY: readonly FindingKind[] = [
   'HOEHERGRUPPIERUNG',
   'RUECKGRUPPIERUNG',
   'EINGRUPPIERUNG',
+  'FREMDPERSONAL_92',
   'WEGFALL',
   'STELLENAENDERUNG',
   'FUEHRUNGSSPANNE',

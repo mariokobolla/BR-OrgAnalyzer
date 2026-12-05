@@ -103,7 +103,8 @@ Alle Formate zeigen dieselbe Beschlussvorlage und entstehen im Browser.
 
 ## Format der Schnelleingabe
 
-Eine Stelle je Zeile, Spalten getrennt durch Semikolon, Tabulator oder Komma:
+Eine Stelle je Zeile, Spalten getrennt durch Tabulator, Semikolon oder Komma. Tabulatoren (Excel-Kopie per Strg+C)
+haben Vorrang, weil Zellen Semikolon und Komma enthalten können:
 
 ```text
 ID; Name; Titel; Standort; Grade; Abteilung; INT/EXT; Manager-ID; Personalnummer
@@ -115,20 +116,30 @@ P001; Dr. Anna Beispiel; Bereichsleitung PWM; FRA; 14; COO PWM; ; ; b10001
     P003; vakant; Sachbearbeiter/in Ordering; FRA; 9
 ```
 
-- **Pflicht** sind ID und Standort; alle übrigen Spalten dürfen leer bleiben.
+- **Pflicht** ist der Standort; alle übrigen Spalten dürfen leer bleiben. Zeilen ohne ID erhalten fortlaufende IDs
+  (`P001`, `P002` …), die vorhandene IDs auslassen.
 - **Stelle und Person:** Die ID kennzeichnet die Planstelle, die Personalnummer (z. B. `b10003`) die Person. Sie ist
   optional, muss aber eindeutig sein, und ordnet die Person im Vergleich auch dann zu, wenn sie die Stelle wechselt.
 - **Unterstellung:** Einrückung mit Leerzeichen oder die Spalte Manager-ID. Dort steht die ID der Stelle der
-  Führungskraft oder – bei Excel-Exporten – ihre Personalnummer.
+  Führungskraft, ihre Personalnummer oder ihr Name („Nachname, Vorname“ oder „Vorname Nachname“, Titel und
+  Umlaut-Schreibweise unerheblich). Aufgelöst wird in dieser Reihenfolge; ein Name, der auf mehrere Stellen passt,
+  wird mit den Kandidaten gemeldet.
 - **Vakante Stelle:** Name und Personalnummer leer oder Name `vakant` / `N.N.` (gilt auch im Bearbeiten-Dialog).
   Eine Personalnummer allein belegt die Stelle (z. B. bei anonymisierten Namen).
 - **Abteilung:** nur dort angeben, wo eine Einheit beginnt. Unterstellte Stellen erben sie.
-- **INT/EXT:** Standard ist intern; der Standort `EXT` gilt als extern.
-- **Kopfzeile:** Enthält die erste Zeile eine Spalte `ID` oder `Personalnummer`, ist die Spaltenreihenfolge frei
-  (z. B. `Name;ID;Standort;Vorgesetzter`). Als Personalnummer erkannt werden u. a. `Personalnummer`, `PersNr`,
-  `EmployeeID` und `User`. Fehlt die Spalte `ID`, vergibt die App die Stellen-IDs `P001`, `P002` … selbst.
-- **Excel:** Zeilen samt Kopfzeile kopieren (Strg+C) und im Eingabefeld einfügen (Strg+V); Tabulatoren trennen die
-  Spalten.
+- **INT/EXT:** Standard ist intern; der Standort `EXT` gilt als extern. Externe, die der Betriebsrat sehen soll
+  (Fremdpersonal), mit dem Einsatzstandort (z. B. `FRA`) und `EXT` in der Spalte INT/EXT erfassen: Der Standort `EXT`
+  begründet keine BR-Zuständigkeit.
+- **Standort:** Klarnamen wie `Frankfurt`, `Düsseldorf` oder `Saarbrücken` werden zu `FRA`, `DUS` und `SBR`.
+  Unbekannte Standorte lassen sich laden, lösen aber einen Warnhinweis aus und begründen keine BR-Zuständigkeit.
+- **Kopfzeile:** Enthält die erste Zeile eine Spalte `ID` oder `Personalnummer` – oder `Name` samt mindestens einer
+  weiteren bekannten Spalte –, ist die Spaltenreihenfolge frei (z. B. `Name;Standort;Vorgesetzter`). Erkannt werden
+  u. a. `Personalnummer`, `PersNr`, `EmployeeID` und `User` (Personalnummer), `Entgeltgruppe`, `Tarifgruppe` und `EG`
+  (Grade) sowie `Disziplinarischer Vorgesetzter`, `Vorgesetzten-ID` und `Reports To` (Führungskraft). Fehlt die
+  Spalte `ID`, vergibt die App die Stellen-IDs selbst.
+- **Excel:** Zeilen samt Kopfzeile kopieren (Strg+C) und im Eingabefeld einfügen (Strg+V) oder per Button „Aus
+  Zwischenablage einfügen“ übernehmen. Verweigert der Browser den Zugriff auf die Zwischenablage, springt der
+  Cursor ins Eingabefeld; dann mit Strg+V einfügen.
 
 ## Was erkannt wird
 
@@ -146,11 +157,45 @@ neue Standort.
 | Neue / unbesetzte Stelle (§ 93) | Vakante Stelle neu, frei geworden oder verändert                   | Abschnitt 3 |
 | Kritische Führungsspanne        | Mehr als 8 direkte Mitarbeitende                                   | Abschnitt 4 |
 | Wegfall, geänderte Stelle       | Stelle oder Besetzung entfällt; Stellenbezeichnung oder Status neu | Abschnitt 5 |
+| Fremdpersonal (§ 92, § 80 Abs. 2 BetrVG) | Extern besetzte Stelle kommt neu hinzu, ersetzt Eigenpersonal oder andere Externe, oder eine interne Person wird extern geführt; vakante und bleibende Externe nicht | Abschnitt 5 |
+| Verbleibsanfrage (§ 111 BetrVG) | Wegfall von Stelle oder Besetzung mit Eigenpersonal, das nicht auf einer anderen Stelle weitergeführt wird | Abschnitt 5, mit Ankreuzfeld |
+| Governance-Hinweise             | Abgleich mit der Kompetenzordnung, siehe unten                     | Abschnitt 5 |
 
 Änderungen außerhalb der BR-Zuständigkeit erscheinen grau gestrichelt und in der Vorlage nur zur Information.
 
 Die Ergebnisse sind Prüfhinweise aus einem Strukturvergleich. Ob im Einzelfall tatsächlich eine Versetzung
 im Sinne des § 95 Abs. 3 BetrVG vorliegt, muss der Betriebsrat rechtlich würdigen.
+
+### Personalabbau: Verbleibsanfragen und Schwellenwert
+
+Jeder Wegfall mit Eigenpersonal ohne neue Stelle gilt als Verbleibsanfrage: Der Arbeitgeber soll mitteilen, wo die
+Person künftig beschäftigt wird (Versetzung, § 99 BetrVG; Kündigung, § 102 BetrVG). Die Vorlage bietet dafür ein
+Ankreuzfeld „Verbleibsanfrage gestellt“. Die Verbleibsanfragen im Zuständigkeitsbereich werden gezählt und mit
+`STAFF_REDUCTION_THRESHOLD` verglichen (Live-Erkennung und Management Summary). Beim Erreichen weist die App auf eine
+mögliche Betriebsänderung hin (§§ 111 ff. BetrVG). Der Standardwert 30 ist ein **Orientierungswert**: Die
+Rechtsprechung legt die Zahlen aus § 17 Abs. 1 KSchG zugrunde, die von der Betriebsgröße abhängen (u. a. mehr als 5
+bei 21 bis 59, 10 % oder mehr als 25 bei 60 bis 499, mindestens 30 ab 500 Arbeitnehmern, bei mehr als 600 zusätzlich
+5 %). Der Wert ist an die tatsächliche Betriebsgröße anzupassen und rechtlich zu prüfen. Externe zählen nicht mit.
+
+### Governance-Hinweise zur Kompetenzordnung
+
+Der SOLL-Stand wird mit Regeln der bankinternen Kompetenzordnung abgeglichen. Die Hinweise sind **nicht blockierend**,
+erscheinen als ausklappbares Feld in der Oberfläche und als Unterabschnitt von Abschnitt 5 in der Vorlage – jeweils
+mit der Ziffer der Kompetenzordnung als Fundstelle. Gemeldet wird nur, was die Reorganisation herbeiführt oder
+verschlechtert.
+
+| Regel                            | Fundstelle | Auslöser                                                                              |
+| -------------------------------- | ---------- | ------------------------------------------------------------------------------------- |
+| Führungsebenen                   | Ziff. 5.2.1 | Mehr als drei Führungsebenen unter dem Vorstand (Bereichs-, Abteilungs-, Gruppenleitung)  |
+| Regel-Leitungsspanne             | Ziff. 5.2.3 | Spanne außerhalb von 5 bis 15 internen Stellen (vakante eingeschlossen)               |
+| Berichtswesen / Berichtslinien   | Ziff. 5.2.4 | Führungsstelle berichtet an eine Führungsstelle gleicher oder höherer Stufe           |
+| Mehrung von Planstellen          | Ziff. 5.1   | Mehr interne Stellen im SOLL als im IST (netto)                                       |
+| Grading-Committee                | Ziff. 5.1   | Neue Stelle oder geänderter Grade bzw. geänderte Funktion; ob AT-Stellen betroffen sind, ist zu klären |
+| MaRisk AT 8.2                    | Ziff. 5.1   | Stellen kommen hinzu, entfallen oder erhalten eine andere Führungskraft               |
+
+Die Prüfungen arbeiten mit Näherungen: Die oberste Ebene des Organigramms gilt als Bereichsleitung (Stellen mit
+„Team“, „Sachgebiet“ oder „Vorstand“ in der Bezeichnung zählen nicht als Ebene), die Stufe ergibt sich aus dem Grade,
+Führungsstruktur aus unterstellten Stellen, und AT-Stellen sind in den Daten nicht erkennbar.
 
 ## Aufbau der Markdown-Datei
 
@@ -159,18 +204,22 @@ im Sinne des § 95 Abs. 3 BetrVG vorliegt, muss der Betriebsrat rechtlich würdi
   Die Personalnummer steht als optionales Feld `personalnummer` in der Zeile der Stelle und fehlt, wenn keine
   gepflegt ist; ältere Dateien ohne dieses Feld lassen sich unverändert öffnen.
 - **Beschlussvorlage:** Management Summary, Tabelle der zustimmungspflichtigen Maßnahmen mit Feldern für die
-  Beschlussfassung, Prüfung der internen Ausschreibung, Führungsspannen, weitere Hinweise, der SOLL-Baum als
-  Textgrafik und ein Abschnitt für Sitzungsnotizen.
+  Beschlussfassung, Prüfung der internen Ausschreibung, Führungsspannen, weitere Hinweise (mit Verbleibsanfragen
+  und Governance-Hinweisen), der SOLL-Baum als Textgrafik und ein Abschnitt für Sitzungsnotizen.
 
 ## Anpassen
 
 | Was                                        | Wo                                                                      |
 | ------------------------------------------ | ----------------------------------------------------------------------- |
 | Standorte mit BR-Zuständigkeit, Klarnamen  | `BR_LOCATIONS`, `LOCATION_LABELS` in [betrvg.ts](./src/utils/betrvg.ts) |
+| Weitere Schreibweisen von Standorten       | `LOCATION_SPELLINGS` in [betrvg.ts](./src/utils/betrvg.ts)              |
 | Schwelle der Führungsspanne                | `MAX_DIRECT_REPORTS` in [betrvg.ts](./src/utils/betrvg.ts)              |
+| Orientierungswert für Personalabbau        | `STAFF_REDUCTION_THRESHOLD` in [betrvg.ts](./src/utils/betrvg.ts)       |
 | Erkennungsregeln                           | `analyzeDiff` in [betrvg.ts](./src/utils/betrvg.ts)                     |
 | Zuordnung von Personen zwischen IST und SOLL | `matchPersons` in [betrvg.ts](./src/utils/betrvg.ts)                  |
 | Kennzeichnungen für vakante Stellen        | `VACANCY_MARKER` in [betrvg.ts](./src/utils/betrvg.ts)                  |
+| Spaltenüberschriften der Schnelleingabe    | `HEADER_ALIASES` in [quickInput.ts](./src/utils/quickInput.ts)          |
+| Governance-Regeln und Fundstellen          | [governance.ts](./src/utils/governance.ts)                              |
 | Zustandswechsel von IST und SOLL (Rückgängig, Abgleich von IST-Korrekturen) | [board.ts](./src/utils/board.ts) |
 | Formulierungen der Prüfhinweise            | [findingText.ts](./src/utils/findingText.ts)                            |
 | Inhalt und Texte der Beschlussvorlage      | [meetingDocument.ts](./src/utils/meetingDocument.ts), gilt für alle Formate |
@@ -201,3 +250,8 @@ Exportierte Vorlagen und HR-Exporte enthalten Personaldaten, in jedem Format:
   kopiert wird.
 - **Andere Geräte:** Wer die gehostete App auf einem anderen Rechner nutzt, verarbeitet die Daten in dessen
   Browser und speichert Exporte in dessen Download-Ordner.
+- **Interne Regelwerke:** Die Governance-Hinweise geben Regeln der bankinternen Kompetenzordnung in kurzen
+  Paraphrasen wieder (gesammelt in [governance.ts](./src/utils/governance.ts)). Als Fundstelle steht nur die Ziffer;
+  Dokumentnummer, Version, Stand und Seitenzahlen des internen Dokuments gehören nicht in dieses Repository. Auch die
+  Paraphrasen bleiben interne Inhalte: Vor einer Veröffentlichung klären, ob sie öffentlich sein dürfen, andernfalls
+  die Datei entfernen oder allgemein halten.

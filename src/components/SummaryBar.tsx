@@ -1,5 +1,6 @@
+import { UserMinus } from 'lucide-react'
 import type { DiffResult, FindingKind } from '../types.ts'
-import { MAX_DIRECT_REPORTS } from '../utils/betrvg.ts'
+import { MAX_DIRECT_REPORTS, STAFF_REDUCTION_THRESHOLD } from '../utils/betrvg.ts'
 import { FINDING_STYLES } from './findingStyles.ts'
 import { CARD } from './ui.ts'
 
@@ -18,15 +19,23 @@ const ITEMS: readonly SummaryItem[] = [
   { kind: 'RUECKGRUPPIERUNG', label: 'Rückgruppierungen', always: false },
   { kind: 'EINGRUPPIERUNG', label: 'Sonstige Ein-/Umgruppierungen', always: false },
   { kind: 'ZUGANG_99', label: '§ 99 Zugänge', always: false },
+  { kind: 'FREMDPERSONAL_92', label: 'Fremdpersonal (§ 92)', always: false },
   { kind: 'WEGFALL', label: 'Wegfall', always: false },
   { kind: 'STELLENAENDERUNG', label: 'Geänderte Stellen', always: false },
 ]
 
+interface SummaryBarProps {
+  diff: DiffResult
+  /** Verbleibsanfragen: Eigenpersonal im BR-Bereich, dessen Stelle oder Besetzung ohne Weiterverwendung entfällt */
+  staffReduction: number
+}
+
 /** Live-Erkennung: Zähler der Prüfpunkte im Zuständigkeitsbereich des Betriebsrats. */
-export function SummaryBar({ diff }: { diff: DiffResult }) {
+export function SummaryBar({ diff, staffReduction }: SummaryBarProps) {
   const relevant = diff.findings.filter((finding) => finding.brRelevant)
   const outside = diff.findings.length - relevant.length
   const { summary } = diff
+  const thresholdReached = staffReduction >= STAFF_REDUCTION_THRESHOLD
 
   return (
     <section aria-label="Live-Erkennung" className={`${CARD} flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3`}>
@@ -55,6 +64,19 @@ export function SummaryBar({ diff }: { diff: DiffResult }) {
             </li>
           )
         })}
+        {staffReduction > 0 && (
+          <li
+            title={
+              'Verbleibsanfragen: Eigenpersonal, dessen Stelle oder Besetzung entfällt, ohne anderweitig weitergeführt zu werden. ' +
+              `Orientierungswert für Personalabbau als Betriebsänderung (§ 111 BetrVG): ${STAFF_REDUCTION_THRESHOLD}.`
+            }
+            className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold ring-1 ring-inset ${thresholdReached ? 'bg-red-600 text-white ring-red-700' : FINDING_STYLES.WEGFALL.badge}`}
+          >
+            <UserMinus size={13} aria-hidden />
+            Personalabbau (§ 111): {staffReduction} von {STAFF_REDUCTION_THRESHOLD}
+            {thresholdReached && ' – Betriebsänderung prüfen'}
+          </li>
+        )}
       </ul>
 
       {outside > 0 && (

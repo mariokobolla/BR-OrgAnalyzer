@@ -99,6 +99,20 @@ export interface DepartureFinding extends FindingBase {
   movedToNodeId?: string
 }
 
+/** Externe Besetzung kommt hinzu oder ersetzt Eigenpersonal – Unterrichtung (§ 80 Abs. 2 BetrVG), Personalplanung (§ 92 BetrVG) */
+export interface ExternalStaffFinding extends FindingBase {
+  kind: 'FREMDPERSONAL_92'
+  /**
+   * NEU = neue Stelle mit externer Besetzung; VAKANZ_BESETZT = bisher vakante Stelle; EIGENPERSONAL_ERSETZT =
+   * bisher intern besetzt; EXTERNE_ERSETZT = bisher extern besetzt; STATUSWECHSEL = dieselbe Person war im IST intern
+   */
+  origin: 'NEU' | 'VAKANZ_BESETZT' | 'EIGENPERSONAL_ERSETZT' | 'EXTERNE_ERSETZT' | 'STATUSWECHSEL'
+  /** Externe Person auf der Stelle */
+  personName: string
+  /** Bisherige Besetzung der Stelle; leer = vakant, Stelle neu oder STATUSWECHSEL */
+  previousPersonName: string
+}
+
 /** Geänderte Stellenbezeichnung oder geänderter Status intern/extern bei gleicher Person */
 export interface PositionChangeFinding extends FindingBase {
   kind: 'STELLENAENDERUNG'
@@ -115,6 +129,7 @@ export type DiffFinding =
   | SpanFinding
   | ArrivalFinding
   | DepartureFinding
+  | ExternalStaffFinding
   | PositionChangeFinding
 
 export type FindingKind = DiffFinding['kind']

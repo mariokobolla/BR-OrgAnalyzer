@@ -69,6 +69,19 @@ describe('renderMarkdownHtml', () => {
     expect(count(html, '&#9744;')).toBe(9)
   })
 
+  it('stellt Aufgabenlisten wie die Ankreuzfelder der Tabellen dar', () => {
+    const markdown = '- Punkt\n  - [ ] Verbleibsanfrage gestellt\n  - [x] erledigt'
+
+    const document = renderMarkdownHtml(markdown, 'document')
+    expect(document).toContain('<span class="box">&#9744;</span> Verbleibsanfrage gestellt')
+    expect(document).toContain('<span class="box">&#9746;</span> erledigt')
+    expect(document).not.toContain('<input')
+
+    const email = renderMarkdownHtml(markdown, 'email')
+    expect(email).toMatch(/<span style="[^"]*">&#9744;<\/span> Verbleibsanfrage gestellt/)
+    expect(email).not.toContain('<input')
+  })
+
   it('übernimmt HTML, Links und Bilder aus dem Markdown nur als Text', () => {
     const markdown = [
       '# Titel <script>alert(1)</script>',

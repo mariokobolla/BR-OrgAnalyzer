@@ -105,6 +105,11 @@ function createRenderer(mode: HtmlMode): RendererObject {
     image({ text }) {
       return escapeHtml(text)
     },
+    // Aufgabenlisten (`- [ ] …`) erscheinen wie die Ankreuzfelder in den Tabellen.
+    checkbox({ checked }) {
+      const symbol = checked ? '&#9746;' : '&#9744;'
+      return mode === 'email' ? `<span style="${EMAIL_BOX}">${symbol}</span> ` : `<span class="box">${symbol}</span> `
+    },
     tablecell(token) {
       const tag = token.header ? 'th' : 'td'
       const align = token.align ? ` align="${token.align}"` : ''

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { parseQuickInput } from './quickInput.ts'
+import { parseQuickInput, summarizeWarnings } from './quickInput.ts'
 import { flattenTree } from './tree.ts'
 
 describe('parseQuickInput', () => {
@@ -64,10 +64,10 @@ describe('parseQuickInput', () => {
       ].join('\n'),
     )
     expect(tree).toEqual([])
+    // Zeile 2 hat keine ID und erhält selbst eine (P002); nur die doppelte ID und die Struktur werden beanstandet.
     expect(issues).toEqual([
       { line: 1, message: 'Standort fehlt.' },
       { line: 1, message: 'Grade „elf“ ist keine Zahl.' },
-      { line: 2, message: 'ID fehlt.' },
       { line: 3, message: 'ID „P001“ ist doppelt vergeben.' },
       { line: 4, message: 'Führungskraft „P999“ ist nicht vorhanden.' },
     ])
@@ -135,5 +135,169 @@ describe('parseQuickInput', () => {
     expect(duplicates.issues).toEqual([
       { line: 3, message: 'Personalnummer „B1“ ist doppelt vergeben (auch bei „P001“).' },
     ])
+  })
+})
+
+describe('parseQuickInput: Excel- und HR-Exporte', () => {
+  it('erkennt HR-Bezeichnungen für Grade und Führungskraft', () => {
+    for (const header of ['Entgeltgruppe', 'Tarifgruppe', 'EG']) {
+      const { tree, issues } = parseQuickInput([`ID;Name;Standort;${header}`, 'P001;Anna;FRA;EG 9'].join('\n'))
+      expect(issues, header).toEqual([])
+      expect(tree[0].grade, header).toBe(9)
+    }
+    for (const header of ['Disziplinarischer Vorgesetzter', 'Vorgesetzten-ID', 'Reports To']) {
+      const { tree, issues } = parseQuickInput(
+        [`ID;Name;Standort;${header}`, 'P001;Anna;FRA;', 'P002;Bernd;FRA;P001'].join('\n'),
+      )
+      expect(issues, header).toEqual([])
+      expect(tree[0].children.map((child) => child.id), header).toEqual(['P002'])
+    }
+  })
+
+  it('erkennt eine Kopfzeile ohne ID-Spalte an Name und weiteren bekannten Spalten', () => {
+    const { tree, issues } = parseQuickInput(['Name;Titel;Standort', 'Anna Beispiel;Bereichsleitung;FRA'].join('\n'))
+    expect(issues).toEqual([])
+    expect(tree).toHaveLength(1)
+    expect(tree[0]).toMatchObject({ id: 'P001', name: 'Anna Beispiel', title: 'Bereichsleitung' })
+  })
+
+  it('vergibt fortlaufende IDs für Zeilen ohne ID und lässt vorhandene IDs aus', () => {
+    const { tree, issues } = parseQuickInput(
+      [
+        'P001; Anna Beispiel; Bereichsleitung; FRA',
+        '  ; Bernd Muster; Teamleitung; FRA',
+        '    P002; Carla Exempel; Referentin; FRA',
+        '    ; Dirk Probe; Referent; FRA',
+      ].join('\n'),
+    )
+    expect(issues).toEqual([])
+    expect(flattenTree(tree).map((node) => [node.id, node.name, node.managerId])).toEqual([
+      ['P001', 'Anna Beispiel', null],
+      ['P003', 'Bernd Muster', 'P001'],
+      ['P002', 'Carla Exempel', 'P003'],
+      ['P004', 'Dirk Probe', 'P003'],
+    ])
+  })
+
+  it('löst die Führungskraft über den Namen auf – „Nachname, Vorname“ wie „Vorname Nachname“, mit Titel und Umlauten', () => {
+    const { tree, issues } = parseQuickInput(
+      [
+        'Name\tStellenbezeichnung\tStandort\tDisziplinarischer Vorgesetzter',
+        'Beispiel, Anna\tBereichsleitung\tFRA\t',
+        'Dr. Bernd Müller\tAbteilungsleitung\tFRA\tAnna Beispiel',
+        'Carla Exempel\tTeamleitung\tFRA\t"Müller, Bernd"',
+        'Dirk Probe\tReferent\tFRA\tProf. Mueller Bernd',
+      ].join('\n'),
+    )
+    expect(issues).toEqual([])
+    expect(flattenTree(tree).map((node) => [node.id, node.managerId])).toEqual([
+      ['P001', null],
+      ['P002', 'P001'],
+      ['P003', 'P002'],
+      ['P004', 'P002'],
+    ])
+  })
+
+  it('meldet eine nicht eindeutige oder unbekannte Führungskraft mit Zeile und lädt dann nichts', () => {
+    const { tree, issues } = parseQuickInput(
+      [
+        'ID;Name;Standort;Führungskraft',
+        'P001;Anna Beispiel;FRA;',
+        'P002;Anna Beispiel;FRA;',
+        'P003;Bernd Muster;FRA;Beispiel, Anna',
+        'P004;Carla Exempel;FRA;Niemand Bekannter',
+      ].join('\n'),
+    )
+    expect(tree).toEqual([])
+    expect(issues).toEqual([
+      {
+        line: 4,
+        message: 'Führungskraft „Beispiel, Anna“ ist nicht eindeutig (P001, P002). Bitte Stellen-ID oder Personalnummer angeben.',
+      },
+      { line: 5, message: 'Führungskraft „Niemand Bekannter“ ist nicht vorhanden.' },
+    ])
+  })
+
+  it('zieht bei der Führungskraft die Stellen-ID der Personalnummer und diese dem Namen vor', () => {
+    const { tree, issues } = parseQuickInput(
+      [
+        'ID;Name;Personalnummer;Standort;Führungskraft',
+        'P001;Anna Beispiel;b10001;FRA;',
+        'P002;Bernd Muster;b10002;FRA;B10001',
+        'P003;Carla Exempel;b10003;FRA;Bernd Muster',
+      ].join('\n'),
+    )
+    expect(issues).toEqual([])
+    expect(flattenTree(tree).map((node) => [node.id, node.managerId])).toEqual([
+      ['P001', null],
+      ['P002', 'P001'],
+      ['P003', 'P002'],
+    ])
+  })
+
+  it('erkennt Tabulatoren aus Excel-Kopien vor Semikolon und Komma', () => {
+    const { tree, issues } = parseQuickInput(
+      [
+        'ID\tName\tTitel\tStandort\tGrade',
+        'P001\tBeispiel, Anna\tLeitung; Strategie\tFRA\t14',
+        'P002\tMuster, Bernd\tTeamleitung, Vertrieb\tDUS\tEG 9',
+      ].join('\n'),
+    )
+    expect(issues).toEqual([])
+    expect(flattenTree(tree).map((node) => [node.name, node.title, node.location, node.grade])).toEqual([
+      ['Beispiel, Anna', 'Leitung; Strategie', 'FRA', 14],
+      ['Muster, Bernd', 'Teamleitung, Vertrieb', 'DUS', 9],
+    ])
+  })
+
+  it('behält bei Tabulator-Trennung eine leere erste Spalte der Kopfzeile bei', () => {
+    const { tree, issues } = parseQuickInput(['\tName\tStandort', '1\tAnna Beispiel\tFRA', '2\tBernd Muster\tDUS'].join('\n'))
+    expect(issues).toEqual([])
+    expect(flattenTree(tree).map((node) => [node.id, node.name, node.location])).toEqual([
+      ['P001', 'Anna Beispiel', 'FRA'],
+      ['P002', 'Bernd Muster', 'DUS'],
+    ])
+  })
+
+  it('ordnet Klarnamen von Standorten den Kürzeln zu und warnt je unbekanntem Standort einmal', () => {
+    const { tree, issues, warnings } = parseQuickInput(
+      [
+        'P001; Anna; Leitung; Frankfurt',
+        '  P002; Bernd; Teamleitung; Düsseldorf',
+        '  P003; Carla; Referentin; saarbrücken',
+        '  P004; David; Referent; Duesseldorf',
+        '  P005; Emil; Referent; Hamburg',
+        '  P006; Greta; Referentin; PAR',
+        '  P007; Ida; Referentin; HAMBURG',
+        '  P008; Jan; Referent; Berlin',
+      ].join('\n'),
+    )
+    expect(issues).toEqual([])
+    expect(flattenTree(tree).map((node) => [node.location, node.isBrRelevant])).toEqual([
+      ['FRA', true],
+      ['DUS', true],
+      ['SBR', true],
+      ['DUS', true],
+      ['HAMBURG', false],
+      ['PAR', false],
+      ['HAMBURG', false],
+      ['BERLIN', false],
+    ])
+    expect(warnings).toEqual([
+      { line: 5, message: 'Standort „Hamburg“ in den Zeilen 5, 7 ist unbekannt und begründet keine BR-Zuständigkeit.' },
+      { line: 8, message: 'Standort „Berlin“ in Zeile 8 ist unbekannt und begründet keine BR-Zuständigkeit.' },
+    ])
+  })
+
+  it('lädt auch mit Warnungen, liefert sonst keine und fasst viele Warnungen für die Meldung zusammen', () => {
+    expect(parseQuickInput('P001; Anna; Leitung; FRA').warnings).toEqual([])
+    const unknown = parseQuickInput('P001; Anna; Leitung; Hamburg')
+    expect(unknown.issues).toEqual([])
+    expect(unknown.tree).toHaveLength(1)
+    expect(unknown.warnings).toHaveLength(1)
+
+    const warning = (line: number) => ({ line, message: `Hinweis ${line}.` })
+    expect(summarizeWarnings([warning(2)])).toBe('Hinweis 2.')
+    expect(summarizeWarnings([2, 4, 6, 8, 10].map(warning))).toBe('Hinweis 2. Hinweis 4. Hinweis 6. … und 2 weitere Hinweise.')
   })
 })

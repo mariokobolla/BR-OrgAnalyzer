@@ -3,9 +3,10 @@ import type { MeetingMeta, OrgTree } from '../types.ts'
 import { analyzeDiff } from './betrvg.ts'
 import { exportToMeetingMarkdown, importFromMeetingMarkdown } from './markdownExport.ts'
 import { meetingFileName } from './meetingDocument.ts'
+import { parseQuickInput } from './quickInput.ts'
 import { IST, META, buildSoll } from './testScenario.ts'
 import { flattenTree } from './tree.ts'
-import { addNode, updateNode } from './treeEdit.ts'
+import { addNode, removeNode, updateNode } from './treeEdit.ts'
 
 function exportMarkdown(ist: OrgTree, soll: OrgTree, meta: MeetingMeta = META): string {
   return exportToMeetingMarkdown(ist, soll, analyzeDiff(ist, soll), { meta, createdAt: '2026-12-05' })
@@ -124,6 +125,59 @@ describe('exportToMeetingMarkdown', () => {
         '```',
       ].join('\n'),
     )
+  })
+
+  it('bietet je Verbleibsanfrage ein Ankreuzfeld und weist Fremdpersonal in den Prüfhinweisen aus', () => {
+    // Carlas Stelle entfällt (Eigenpersonal), Karl Extern kommt auf einer neuen Stelle hinzu.
+    let soll = removeNode(IST, 'P003')
+    soll = addNode(soll, 'P002', 'P012', {
+      name: 'Karl Extern',
+      title: 'Berater',
+      grade: null,
+      location: 'FRA',
+      department: '',
+      isInternal: false,
+    })
+    const markdown = exportMarkdown(IST, soll)
+
+    expect(markdown).toContain(
+      '- **Personalabbau: Verbleibsanfragen (Orientierungswert § 111 BetrVG):** 1 Verbleibsanfrage von 30 – Orientierungswert nicht erreicht',
+    )
+    expect(markdown).toContain('- **Weitere Prüfhinweise (Wegfall, geänderte Stellen, Fremdpersonal):** 2')
+    expect(markdown).toMatch(/- \*\*P003 Carla \(Sachbearbeiterin\)\*\* – Stelle entfällt \([^\n]*\)\. Verbleibsanfrage: [^\n]*\n {2}- \[ \] Verbleibsanfrage gestellt\n/)
+    expect(markdown).toContain('- **P012 Karl Extern (Berater)** – Fremdpersonal (nicht vorhanden → extern besetzt mit Karl Extern). ')
+    expect(markdown.match(/Verbleibsanfrage gestellt/g)).toHaveLength(1)
+    expect(markdown).toContain('P012 [FRA][EXT] Berater – Karl Extern (ZUGANG § 99, FREMDPERSONAL § 92)')
+  })
+
+  it('meldet, wenn die Verbleibsanfragen den Orientierungswert für Personalabbau erreichen', () => {
+    const staff = (count: number) =>
+      parseQuickInput(
+        [
+          'P001; Anna; Bereichsleitung; FRA; 14; PWM',
+          ...Array.from({ length: count }, (_, index) => `  S${index}; Person ${index}; Sachbearbeiter; FRA; 9`),
+        ].join('\n'),
+      ).tree
+    const reduced = (count: number) => exportMarkdown(staff(30), staff(30 - count))
+
+    expect(reduced(29)).toContain('29 Verbleibsanfragen von 30 – Orientierungswert nicht erreicht')
+    expect(reduced(30)).toContain('30 Verbleibsanfragen von 30 – Orientierungswert erreicht: Betriebsänderung prüfen (§§ 111 ff. BetrVG)')
+  })
+
+  it('führt die Governance-Hinweise mit Fundstelle als eigenen Unterabschnitt, ohne Änderungen keine', () => {
+    const markdown = exportMarkdown(IST, buildSoll())
+    expect(markdown).toContain('- **Governance-Hinweise zur Kompetenzordnung (nicht blockierend):** 3')
+    expect(markdown).toContain('### Governance-Hinweise zur Kompetenzordnung (nicht blockierend)')
+    expect(markdown).toContain('- **Planstellen: 6 → 7 (+1)** – Eine Mehrung der Planstellen erfordert eine Entscheidung des Vorstands')
+    expect(markdown).toContain(
+      '*Fundstelle: Bankinterne Kompetenzordnung, Ziff. 5.1 „Einrichtung und Veränderung von Organisationseinheiten“: MaRisk AT 8.2*',
+    )
+    // Hinweise sind keine Entscheidungsfälle: Sie bringen keine zusätzlichen Ankreuzfelder mit.
+    expect(markdown.match(/\[ \]/g)).toHaveLength(9)
+
+    const unchanged = exportMarkdown(IST, IST)
+    expect(unchanged).toContain('- **Governance-Hinweise zur Kompetenzordnung (nicht blockierend):** keine')
+    expect(unchanged).not.toContain('### Governance-Hinweise')
   })
 })
 

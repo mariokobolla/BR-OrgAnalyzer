@@ -1,16 +1,29 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react'
-import { ArrowLeft, ArrowRight, Check, CircleAlert, FolderOpen, Network, Plus, Undo2, X } from 'lucide-react'
+import {
+  ArrowLeft,
+  ArrowRight,
+  Check,
+  CircleAlert,
+  FolderOpen,
+  Network,
+  Plus,
+  TriangleAlert,
+  Undo2,
+  X,
+  type LucideIcon,
+} from 'lucide-react'
 import { DocumentViewerModal } from './components/DocumentViewerModal.tsx'
 import { EditDialog, type ManagerOption } from './components/EditDialog.tsx'
 import { ExportButtons } from './components/ExportButtons.tsx'
 import { FillVacancyDialog, type FillCandidate, type FillChoice } from './components/FillVacancyDialog.tsx'
+import { GovernancePanel } from './components/GovernancePanel.tsx'
 import { OrgTreeView, type TreeEditing } from './components/OrgTreeView.tsx'
 import { QuickInputPanel } from './components/QuickInputPanel.tsx'
 import { SummaryBar } from './components/SummaryBar.tsx'
 import { BUTTON_SECONDARY, BUTTON_SMALL, CARD, INPUT, LABEL } from './components/ui.ts'
 import { SAMPLE_QUICK_INPUT } from './sampleData.ts'
 import type { DiffFinding, MeetingMeta, OrgTree } from './types.ts'
-import { LOCATION_LABELS, analyzeDiff, isVacant } from './utils/betrvg.ts'
+import { LOCATION_LABELS, analyzeDiff, countStaffReduction, isVacant } from './utils/betrvg.ts'
 import {
   adoptSollAsIst,
   copyIstToSoll,
@@ -23,10 +36,11 @@ import {
 } from './utils/board.ts'
 import { downloadBlob } from './utils/download.ts'
 import { describeFinding, describeOccupation, nodeLabel, nodeLabelWithNumber } from './utils/findingText.ts'
+import { analyzeGovernance } from './utils/governance.ts'
 import { exportToMeetingMarkdown, importFromMeetingMarkdown } from './utils/markdownExport.ts'
 import { EMPTY_META, meetingFileName } from './utils/meetingDocument.ts'
 import { copyFormattedEmailToClipboard, downloadOutlookDraft } from './utils/outlookExport.ts'
-import { parseQuickInput, type QuickInputIssue } from './utils/quickInput.ts'
+import { parseQuickInput, summarizeWarnings, type QuickInputIssue } from './utils/quickInput.ts'
 import { effectiveDepartments, flattenTree, indexTree, isInSubtree } from './utils/tree.ts'
 import {
   addNode,
@@ -53,13 +67,19 @@ interface FillRequest {
 }
 
 interface Notice {
-  kind: 'success' | 'error'
+  kind: 'success' | 'warning' | 'error'
   text: string
+}
+
+const NOTICE_STYLES: Record<Notice['kind'], { box: string; icon: LucideIcon }> = {
+  success: { box: 'border-emerald-300 bg-emerald-50 text-emerald-900', icon: Check },
+  warning: { box: 'border-amber-300 bg-amber-50 text-amber-900', icon: TriangleAlert },
+  error: { box: 'border-red-300 bg-red-50 text-red-900', icon: CircleAlert },
 }
 
 const DEFAULT_GRADES = Array.from({ length: 15 }, (_, index) => index + 1)
 
-/** Anzeigedauer von Erfolgsmeldungen in Millisekunden; Fehlermeldungen bleiben bis zum Schließen stehen. */
+/** Anzeigedauer von Erfolgsmeldungen in Millisekunden; Warnungen und Fehler bleiben bis zum Schließen stehen. */
 const NOTICE_DURATION = 8000
 
 export default function App() {
@@ -115,6 +135,9 @@ export default function App() {
 
     return {
       diff,
+      /** Verbleibsanfragen im BR-Bereich für den Zähler gegenüber dem Orientierungswert (§ 111 BetrVG) */
+      staffReduction: countStaffReduction(diff.findings, board.ist),
+      governance: analyzeGovernance(board.ist, board.soll).filter((hint) => hint.brRelevant),
       istById,
       sollById,
       istFindings,
@@ -146,10 +169,12 @@ export default function App() {
     setInputIssues(result.issues)
     if (result.issues.length > 0 || !confirmDiscard()) return
     openBoard(result.tree, result.tree, meta)
-    setNotice({
-      kind: 'success',
-      text: `IST-Zustand mit ${flattenTree(result.tree).length} Stellen geladen. Der SOLL-Baum startet als Kopie.`,
-    })
+    const loaded = `IST-Zustand mit ${flattenTree(result.tree).length} Stellen geladen. Der SOLL-Baum startet als Kopie.`
+    setNotice(
+      result.warnings.length === 0
+        ? { kind: 'success', text: loaded }
+        : { kind: 'warning', text: `${loaded} Bitte prüfen: ${summarizeWarnings(result.warnings)}` },
+    )
   }
 
   const startEmpty = () => {
@@ -428,6 +453,8 @@ export default function App() {
   const setMetaField = (field: keyof MeetingMeta) => (event: ChangeEvent<HTMLInputElement>) =>
     setMeta((current) => ({ ...current, [field]: event.target.value }))
 
+  const noticeStyle = notice ? NOTICE_STYLES[notice.kind] : null
+
   return (
     <div className="min-h-screen bg-slate-100 text-slate-900">
       <header className="sticky top-0 z-10 border-b border-slate-200 bg-white">
@@ -467,17 +494,13 @@ export default function App() {
         </div>
 
         {/* Hängt unter der fixierten Kopfzeile und bleibt so auch in einem weit gescrollten Organigramm sichtbar. */}
-        {notice && (
+        {notice && noticeStyle && (
           <div className="pointer-events-none absolute inset-x-0 top-full flex justify-center px-4 pt-2">
             <div
               role={notice.kind === 'error' ? 'alert' : 'status'}
-              className={`pointer-events-auto flex max-w-3xl items-start gap-2 rounded-lg border px-3 py-2 text-sm shadow-lg ${notice.kind === 'error' ? 'border-red-300 bg-red-50 text-red-900' : 'border-emerald-300 bg-emerald-50 text-emerald-900'}`}
+              className={`pointer-events-auto flex max-w-3xl items-start gap-2 rounded-lg border px-3 py-2 text-sm shadow-lg ${noticeStyle.box}`}
             >
-              {notice.kind === 'error' ? (
-                <CircleAlert size={18} className="mt-0.5 shrink-0" aria-hidden />
-              ) : (
-                <Check size={18} className="mt-0.5 shrink-0" aria-hidden />
-              )}
+              <noticeStyle.icon size={18} className="mt-0.5 shrink-0" aria-hidden />
               <p className="flex-1">{notice.text}</p>
               <button
                 type="button"
@@ -567,7 +590,8 @@ export default function App() {
               </label>
             </section>
 
-            <SummaryBar diff={view.diff} />
+            <SummaryBar diff={view.diff} staffReduction={view.staffReduction} />
+            <GovernancePanel hints={view.governance} />
 
             <section
               aria-label="Ausgangslage und Planung"

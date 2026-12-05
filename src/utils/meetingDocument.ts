@@ -3,8 +3,11 @@ import {
   BR_LOCATIONS,
   CONSENT_KINDS,
   MAX_DIRECT_REPORTS,
+  STAFF_REDUCTION_THRESHOLD,
+  countStaffReduction,
   displayName,
   groupFindingsByNode,
+  isStaffReduction,
   isVacant,
 } from './betrvg.ts'
 import {
@@ -15,6 +18,7 @@ import {
   type FindingText,
   type NodeIndex,
 } from './findingText.ts'
+import { analyzeGovernance, type GovernanceHint } from './governance.ts'
 import { effectiveDepartments, flattenTree, indexTree } from './tree.ts'
 
 export interface DocumentOptions {
@@ -82,6 +86,8 @@ export interface Hint {
   before: string
   after: string
   assessment: string
+  /** Verbleibsanfrage an den Arbeitgeber: Die Vorlage bietet ein Ankreuzfeld, ob sie gestellt wurde. */
+  inquiry?: boolean
 }
 
 /**
@@ -107,6 +113,8 @@ export interface MeetingDocument {
   spans: SpanRow[]
   hints: Hint[]
   outside: Hint[]
+  /** Hinweise aus dem Abgleich mit der Kompetenzordnung im Zuständigkeitsbereich des Betriebsrats; nicht blockierend */
+  governance: GovernanceHint[]
   /** SOLL-Baum als Textgrafik, eine Zeile je Stelle */
   tree: string[]
   /** Im SOLL entfallene Stellen in derselben Schreibweise */
@@ -192,6 +200,13 @@ export const DOCUMENT_TEXT = {
     'Auswirkungen auf Führung und Arbeitsbelastung mit dem Arbeitgeber erörtern ' +
     '(Unterrichtungs- und Beratungsrechte, §§ 90, 92 BetrVG).',
   hintsEmpty: 'Keine weiteren Prüfhinweise im Zuständigkeitsbereich des Betriebsrats.',
+  inquiryCheck: 'Verbleibsanfrage gestellt',
+  governanceTitle: 'Governance-Hinweise zur Kompetenzordnung (nicht blockierend)',
+  governanceIntro:
+    'Automatischer Abgleich des SOLL-Zustands mit der Kompetenzordnung der Bank. Die Hinweise blockieren nichts und ' +
+    'beruhen auf Näherungen (oberste Ebene = Bereichsleitung, Stufe aus dem Grade, AT-Stellen nicht erkennbar); sie ' +
+    'ersetzen keine Prüfung durch Human Resources bzw. Organisation.',
+  governanceSource: 'Fundstelle:',
   outsideTitle: 'Änderungen außerhalb der BR-Zuständigkeit (nur zur Information)',
   removedTitle: 'Entfallene Stellen:',
   treeLegend: 'Legende: [+] neu · [~] geändert · [-] entfällt · [INT]/[EXT] intern/extern · [G…] Grade',
@@ -262,7 +277,7 @@ function jurisdictionText(node: EmployeeNode, oldById: NodeIndex): string {
     : formatLocation(node.location)
 }
 
-function toHint({ node, text }: DocumentEntry): Hint {
+function toHint({ finding, node, text }: DocumentEntry, oldById: NodeIndex): Hint {
   return {
     label: nodeLabel(node),
     location: node.location,
@@ -270,13 +285,24 @@ function toHint({ node, text }: DocumentEntry): Hint {
     before: text.before,
     after: text.after,
     assessment: text.assessment,
+    ...(isStaffReduction(finding, oldById) ? { inquiry: true } : {}),
   }
+}
+
+/** Zähler der Verbleibsanfragen im Verhältnis zum Orientierungswert für Personalabbau (§ 111 BetrVG). */
+function staffReductionText(inquiries: number): string {
+  if (inquiries === 0) return 'keine'
+  const status =
+    inquiries >= STAFF_REDUCTION_THRESHOLD
+      ? 'Orientierungswert erreicht: Betriebsänderung prüfen (§§ 111 ff. BetrVG)'
+      : 'Orientierungswert nicht erreicht'
+  return `${count(inquiries, 'Verbleibsanfrage', 'Verbleibsanfragen')} von ${STAFF_REDUCTION_THRESHOLD} – ${status}`
 }
 
 function summarize(
   diff: DiffResult,
   consent: DocumentEntry[],
-  amounts: { vacancies: number; spans: number; hints: number; outside: number },
+  amounts: { vacancies: number; spans: number; hints: number; outside: number; inquiries: number; governance: number },
 ): LabeledValue[] {
   const ofKind = (kind: DiffFinding['kind']) => consent.filter((entry) => entry.finding.kind === kind).length
   const breakdown = [
@@ -311,7 +337,15 @@ function summarize(
       label: `Kritische Führungsspannen (mehr als ${MAX_DIRECT_REPORTS} direkte Mitarbeitende)`,
       value: amount(amounts.spans),
     },
-    { label: 'Weitere Prüfhinweise (Wegfall, geänderte Stellen)', value: amount(amounts.hints) },
+    { label: 'Weitere Prüfhinweise (Wegfall, geänderte Stellen, Fremdpersonal)', value: amount(amounts.hints) },
+    {
+      label: 'Personalabbau: Verbleibsanfragen (Orientierungswert § 111 BetrVG)',
+      value: staffReductionText(amounts.inquiries),
+    },
+    {
+      label: 'Governance-Hinweise zur Kompetenzordnung (nicht blockierend)',
+      value: amount(amounts.governance),
+    },
     {
       label: 'Änderungen außerhalb der BR-Zuständigkeit (nur zur Information)',
       value: amount(amounts.outside),
@@ -346,6 +380,9 @@ function treeHints(findings: readonly DiffFinding[]): string[] {
         break
       case 'WEGFALL':
         hints.push('BISHERIGE BESETZUNG ENTFÄLLT')
+        break
+      case 'FREMDPERSONAL_92':
+        hints.push('FREMDPERSONAL § 92')
         break
       case 'STELLENAENDERUNG':
         hints.push('STELLE GEÄNDERT')
@@ -408,9 +445,13 @@ export function buildMeetingDocument(
   const consent = relevant.filter((entry) => CONSENT_KINDS.includes(entry.finding.kind))
   const vacancies = relevant.filter((entry) => entry.finding.kind === 'NEUE_STELLE_93')
   const hints = relevant.filter(
-    (entry) => entry.finding.kind === 'WEGFALL' || entry.finding.kind === 'STELLENAENDERUNG',
+    (entry) =>
+      entry.finding.kind === 'WEGFALL' ||
+      entry.finding.kind === 'STELLENAENDERUNG' ||
+      entry.finding.kind === 'FREMDPERSONAL_92',
   )
   const outside = entries.filter((entry) => !entry.finding.brRelevant)
+  const governance = analyzeGovernance(oldTree, newTree).filter((hint) => hint.brRelevant)
 
   const spans: SpanRow[] = []
   for (const { finding, node } of relevant) {
@@ -445,6 +486,8 @@ export function buildMeetingDocument(
       spans: spans.length,
       hints: hints.length,
       outside: outside.length,
+      inquiries: countStaffReduction(diff.findings, oldTree),
+      governance: governance.length,
     }),
     consent: consent.map((entry, index) => ({
       number: index + 1,
@@ -468,8 +511,9 @@ export function buildMeetingDocument(
       reason: text.reason,
     })),
     spans,
-    hints: hints.map(toHint),
-    outside: outside.map(toHint),
+    hints: hints.map((entry) => toHint(entry, oldById)),
+    outside: outside.map((entry) => toHint(entry, oldById)),
+    governance,
     tree: renderTree(newTree, diff, oldById),
     removed: flattenTree(oldTree)
       .filter((node) => !newById.has(node.id))

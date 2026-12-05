@@ -87,7 +87,7 @@ function heading(text: string, level: 1 | 2, pageBreakBefore = false): Paragraph
 }
 
 /** Anklickbares Kontrollkästchen (Inhaltssteuerelement) mit Beschriftung. */
-function checkLine(label: string): Paragraph {
+function checkLine(label: string, options: IParagraphOptions = {}): Paragraph {
   return para(
     [
       new CheckBox({
@@ -97,7 +97,7 @@ function checkLine(label: string): Paragraph {
       }),
       run(` ${label}`, { size: SIZE.table }),
     ],
-    { spacing: { after: 30 } },
+    { spacing: { after: 30 }, ...options },
   )
 }
 
@@ -420,6 +420,26 @@ function hintSection(document: MeetingDocument): Block[] {
         { bullet: { level: 0 } },
       ),
     )
+    if (hint.inquiry) blocks.push(checkLine(DOCUMENT_TEXT.inquiryCheck, { indent: { left: 720 } }))
+  }
+
+  if (document.governance.length > 0) {
+    blocks.push(
+      heading(DOCUMENT_TEXT.governanceTitle, 2),
+      para([run(DOCUMENT_TEXT.governanceIntro, { italics: true, color: MUTED })], { spacing: { after: 100 } }),
+    )
+    for (const hint of document.governance) {
+      blocks.push(
+        para(
+          [
+            run(hint.title, { bold: true }),
+            run(` – ${hint.text} `),
+            run(`${DOCUMENT_TEXT.governanceSource} ${hint.source}`, { italics: true, color: MUTED }),
+          ],
+          { bullet: { level: 0 } },
+        ),
+      )
+    }
   }
 
   if (document.outside.length > 0) {

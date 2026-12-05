@@ -1,6 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import type { DiffFinding, OrgTree } from '../types.ts'
-import { analyzeDiff, displayName, isVacant, isVacantName, normalizePersonnelNumber } from './betrvg.ts'
+import {
+  analyzeDiff,
+  countStaffReduction,
+  displayName,
+  isBrLocation,
+  isKnownLocation,
+  isVacant,
+  isVacantName,
+  normalizeLocation,
+  normalizePersonnelNumber,
+} from './betrvg.ts'
 import { parseQuickInput } from './quickInput.ts'
 import { addNode, fillVacancy, moveNode, removeNode, updateNode, type NodeAttributes } from './treeEdit.ts'
 
@@ -59,6 +69,36 @@ describe('isVacant', () => {
   it('vergleicht Personalnummern ohne Leerraum und Groß-/Kleinschreibung', () => {
     expect(normalizePersonnelNumber(' b10003 ')).toBe('B10003')
     expect(normalizePersonnelNumber(undefined)).toBe('')
+  })
+})
+
+describe('normalizeLocation', () => {
+  it('ordnet Klarnamen und Schreibweisen dem Kürzel zu und lässt Kürzel unverändert', () => {
+    const cases: [string, string][] = [
+      ['Frankfurt', 'FRA'],
+      ['Frankfurt am Main', 'FRA'],
+      ['Frankfurt a. M.', 'FRA'],
+      ['FFM', 'FRA'],
+      ['Düsseldorf', 'DUS'],
+      ['duesseldorf', 'DUS'],
+      ['Saarbrücken', 'SBR'],
+      ['Saarbruecken', 'SBR'],
+      ['Paris', 'PAR'],
+      ['Extern', 'EXT'],
+      [' fra ', 'FRA'],
+      ['SBR', 'SBR'],
+    ]
+    for (const [input, code] of cases) expect(normalizeLocation(input), input).toBe(code)
+  })
+
+  it('belässt unbekannte Standorte in Großbuchstaben, führt sie als unbekannt und ohne BR-Zuständigkeit', () => {
+    expect(normalizeLocation('Frankfurt (Oder)')).toBe('FRANKFURT (ODER)')
+    expect(isKnownLocation('Hamburg')).toBe(false)
+    expect(isKnownLocation('Düsseldorf')).toBe(true)
+    expect(isKnownLocation('TUN')).toBe(true)
+    expect(isBrLocation('Saarbrücken')).toBe(true)
+    expect(isBrLocation('Paris')).toBe(false)
+    expect(isBrLocation('Hamburg')).toBe(false)
   })
 })
 
@@ -315,5 +355,102 @@ P001; Anna; Bereichsleitung; FRA; 14; PWM
     expect(analyzeDiff(ist, moveNode(ist, 'P004', 'P002')).findings).toMatchObject([
       { kind: 'VERSETZUNG_99', nodeId: 'P004', reasons: ['MANAGER_WECHSEL', 'ABTEILUNGS_WECHSEL'] },
     ])
+  })
+})
+
+describe('analyzeDiff: Fremdpersonal (§ 92, § 80 Abs. 2 BetrVG)', () => {
+  const EXTERNAL: NodeAttributes = {
+    name: 'Karl Extern',
+    title: 'Berater',
+    grade: null,
+    location: 'FRA',
+    department: '',
+    isInternal: false,
+  }
+  const withExternal = addNode(IST, 'P002', 'P012', EXTERNAL)
+  const withVacantExternal = addNode(IST, 'P002', 'P012', { ...EXTERNAL, name: '' })
+  const between = (ist: OrgTree, soll: OrgTree, nodeId: string) =>
+    analyzeDiff(ist, soll).findings.filter((finding) => finding.nodeId === nodeId)
+  const kinds = (findings: DiffFinding[]) => findings.map((finding) => finding.kind)
+
+  it('meldet neben dem Zugang eine neue, extern besetzte Stelle', () => {
+    expect(findingsFor(withExternal, 'P012')).toMatchObject([
+      { kind: 'ZUGANG_99', isNewPosition: true },
+      { kind: 'FREMDPERSONAL_92', origin: 'NEU', personName: 'Karl Extern', previousPersonName: '', brRelevant: true },
+    ])
+  })
+
+  it('meldet vakante externe Stellen und bleibende Externe nicht', () => {
+    expect(kinds(findingsFor(withVacantExternal, 'P012'))).toEqual(['NEUE_STELLE_93'])
+    expect(analyzeDiff(withExternal, structuredClone(withExternal)).findings).toEqual([])
+    // Ein Externer, der die Führungskraft wechselt, ist eine Versetzung, aber kein neues Fremdpersonal.
+    expect(kinds(between(withExternal, moveNode(withExternal, 'P012', 'P001'), 'P012'))).toEqual(['VERSETZUNG_99'])
+  })
+
+  it('unterscheidet, ob die externe Besetzung eine Vakanz füllt, Eigenpersonal oder andere Externe ersetzt', () => {
+    expect(between(withVacantExternal, updateNode(withVacantExternal, 'P012', { name: 'Karl Extern' }), 'P012')).toMatchObject([
+      { kind: 'ZUGANG_99' },
+      { kind: 'FREMDPERSONAL_92', origin: 'VAKANZ_BESETZT', previousPersonName: '' },
+    ])
+
+    const replacesEmployee = updateNode(IST, 'P004', { name: 'Karl Extern', isInternal: false })
+    expect(findingsFor(replacesEmployee, 'P004')).toMatchObject([
+      { kind: 'WEGFALL', personName: 'David' },
+      { kind: 'ZUGANG_99' },
+      { kind: 'FREMDPERSONAL_92', origin: 'EIGENPERSONAL_ERSETZT', previousPersonName: 'David' },
+    ])
+
+    expect(between(withExternal, updateNode(withExternal, 'P012', { name: 'Lena Extern' }), 'P012')).toMatchObject([
+      { kind: 'WEGFALL', personName: 'Karl Extern' },
+      { kind: 'ZUGANG_99' },
+      { kind: 'FREMDPERSONAL_92', origin: 'EXTERNE_ERSETZT', previousPersonName: 'Karl Extern' },
+    ])
+  })
+
+  it('meldet den Wechsel einer internen Person zu extern, auch beim Wechsel auf eine andere Stelle', () => {
+    expect(findingsFor(updateNode(IST, 'P004', { isInternal: false }), 'P004')).toMatchObject([
+      { kind: 'STELLENAENDERUNG', oldIsInternal: true, newIsInternal: false },
+      { kind: 'FREMDPERSONAL_92', origin: 'STATUSWECHSEL', personName: 'David', previousPersonName: '' },
+    ])
+
+    const moved = updateNode(updateNode(withVacantExternal, 'P004', { name: '' }), 'P012', { name: 'David' })
+    expect(between(withVacantExternal, moved, 'P012').find((finding) => finding.kind === 'FREMDPERSONAL_92')).toMatchObject({
+      origin: 'STATUSWECHSEL',
+      personName: 'David',
+    })
+  })
+
+  it('leitet die BR-Zuständigkeit aus dem Standort der Stelle ab', () => {
+    const abroad = addNode(IST, 'P002', 'P012', { ...EXTERNAL, location: 'EXT' })
+    expect(findingsFor(abroad, 'P012')).toMatchObject([
+      { kind: 'ZUGANG_99', brRelevant: false },
+      { kind: 'FREMDPERSONAL_92', brRelevant: false },
+    ])
+  })
+})
+
+describe('countStaffReduction (Verbleibsanfragen, § 111 BetrVG)', () => {
+  const count = (ist: OrgTree, soll: OrgTree) => countStaffReduction(analyzeDiff(ist, soll).findings, ist)
+
+  it('zählt Eigenpersonal im BR-Bereich, dessen Stelle oder Besetzung ohne Weiterverwendung entfällt', () => {
+    expect(count(IST, structuredClone(IST))).toBe(0)
+    expect(count(IST, removeNode(IST, 'P003'))).toBe(1)
+    expect(count(IST, updateNode(IST, 'P004', { name: '' }))).toBe(1)
+    expect(count(IST, updateNode(removeNode(IST, 'P003'), 'P004', { name: '' }))).toBe(2)
+  })
+
+  it('lässt Weiterverwendete, Vakanzen, Externe und Standorte ohne BR-Zuständigkeit außen vor', () => {
+    const ist = tree(`
+P001; Anna; Bereichsleitung; FRA; 14; PWM
+  P002; Bernd; Head of Ordering; FRA; 12; Ordering
+  P003; N.N.; Senior Analyst; FRA; 11
+  P004; Karl Extern; Berater; FRA; ; ; EXT
+  P005; N.N.; Referent; FRA; 10
+  P006; Hugo; Analyst; PAR; 8
+`)
+    // Bernd wechselt auf die Vakanz, seine bisherige Stelle entfällt
+    expect(count(ist, fillVacancy(ist, 'P002', 'P003', { backfill: false }))).toBe(0)
+    expect(count(ist, removeNode(removeNode(ist, 'P005'), 'P004'))).toBe(0)
+    expect(count(ist, removeNode(ist, 'P006'))).toBe(0)
   })
 })

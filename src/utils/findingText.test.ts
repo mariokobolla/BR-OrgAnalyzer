@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import type { EmployeeNode, OrgTree } from '../types.ts'
+import type { EmployeeNode, FindingKind, OrgTree } from '../types.ts'
 import { analyzeDiff } from './betrvg.ts'
-import { describeOccupation, nodeLabelWithNumber, personLabel } from './findingText.ts'
+import { describeFinding, describeOccupation, nodeLabelWithNumber, personLabel } from './findingText.ts'
 import { parseQuickInput } from './quickInput.ts'
-import { flattenTree } from './tree.ts'
-import { addNode, fillVacancy } from './treeEdit.ts'
+import { flattenTree, indexTree } from './tree.ts'
+import { addNode, fillVacancy, removeNode, updateNode } from './treeEdit.ts'
 
 const IST = parseQuickInput(`
 P001; Anna; Bereichsleitung; FRA; 14; PWM
@@ -78,5 +78,80 @@ describe('describeOccupation', () => {
       findings: analyzeDiff(ist, soll).findings,
     })
     expect(text).toContain('P012 mit Sabine Neuzugang besetzt (§ 99 Einstellung/Zugang erkannt)')
+  })
+})
+
+describe('describeFinding: Fremdpersonal und Verbleibsanfrage', () => {
+  const STAFF = parseQuickInput(`
+P001; Anna; Bereichsleitung; FRA; 14; PWM
+  P002; Bernd; Head of Ordering; FRA; 12; Ordering
+  P003; Carla; Sachbearbeiterin; FRA; 9
+  P004; Karl Extern; Berater; FRA; ; ; EXT
+`).tree
+  const NEW_EXTERNAL = {
+    name: 'Lena Extern',
+    title: 'Beraterin',
+    grade: null,
+    location: 'FRA',
+    department: '',
+    isInternal: false,
+  }
+
+  function textOf(soll: OrgTree, kind: FindingKind, nodeId: string) {
+    const finding = analyzeDiff(STAFF, soll).findings.find(
+      (candidate) => candidate.kind === kind && candidate.nodeId === nodeId,
+    )!
+    return describeFinding(finding, indexTree(STAFF), indexTree(soll))
+  }
+
+  it('beschreibt Fremdpersonal mit § 92 und § 80 Abs. 2 BetrVG und weist auf die Vertragsgrundlage hin', () => {
+    const text = textOf(addNode(STAFF, 'P002', 'P012', NEW_EXTERNAL), 'FREMDPERSONAL_92', 'P012')
+    expect(text).toMatchObject({
+      measure: 'Fremdpersonal',
+      reason: 'Neue Stelle mit externer Besetzung',
+      before: 'nicht vorhanden',
+      after: 'extern besetzt mit Lena Extern',
+    })
+    expect(text.badge).toContain('§ 92 / § 80 Abs. 2')
+    expect(text.assessment).toContain('§ 80 Abs. 2 BetrVG')
+    expect(text.assessment).toContain('§ 92 BetrVG')
+    expect(text.assessment).toContain('§ 14 Abs. 3 AÜG')
+    expect(text.assessment).not.toContain('§ 92a')
+  })
+
+  it('nennt beim Ersatz von Eigenpersonal die bisherige Besetzung und die Beschäftigungssicherung', () => {
+    const soll = updateNode(STAFF, 'P003', { name: 'Lena Extern', isInternal: false })
+    const text = textOf(soll, 'FREMDPERSONAL_92', 'P003')
+    expect(text).toMatchObject({
+      reason: 'Eigenpersonal (Carla) wird durch externe Besetzung ersetzt',
+      before: 'intern besetzt mit Carla',
+      after: 'extern besetzt mit Lena Extern',
+    })
+    expect(text.assessment).toContain('§ 92a BetrVG')
+
+    const status = textOf(updateNode(STAFF, 'P003', { isInternal: false }), 'FREMDPERSONAL_92', 'P003')
+    expect(status).toMatchObject({
+      reason: 'Bisher interne Person wird im SOLL extern geführt',
+      before: 'intern geführt',
+      after: 'extern geführt',
+    })
+    expect(status.badge).toContain('Wird extern geführt')
+  })
+
+  it('stellt den Wegfall von Eigenpersonal als Verbleibsanfrage dar, den von Externen nicht', () => {
+    const removed = textOf(removeNode(STAFF, 'P003'), 'WEGFALL', 'P003')
+    expect(removed.badge).toBe('Entfällt im SOLL – Verbleibsanfrage')
+    expect(removed.assessment).toContain('Verbleibsanfrage')
+    expect(removed.assessment).toContain('§ 99 BetrVG')
+    expect(removed.assessment).toContain('§ 102 BetrVG')
+    expect(removed.assessment).toContain('§§ 111 ff. BetrVG')
+
+    const vacated = textOf(updateNode(STAFF, 'P003', { name: '' }), 'WEGFALL', 'P003')
+    expect(vacated.badge).toBe('Bisherige Besetzung entfällt: Carla – Verbleibsanfrage')
+
+    const external = textOf(removeNode(STAFF, 'P004'), 'WEGFALL', 'P004')
+    expect(external.badge).toBe('Entfällt im SOLL')
+    expect(external.assessment).toContain('§ 80 Abs. 2 BetrVG')
+    expect(external.assessment).not.toContain('Verbleibsanfrage')
   })
 })
