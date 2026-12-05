@@ -81,7 +81,7 @@ describe('describeOccupation', () => {
   })
 })
 
-describe('describeFinding: Fremdpersonal und Verbleibsanfrage', () => {
+describe('describeFinding: Zugang, Fremdpersonal und Verbleibsanfrage', () => {
   const STAFF = parseQuickInput(`
 P001; Anna; Bereichsleitung; FRA; 14; PWM
   P002; Bernd; Head of Ordering; FRA; 12; Ordering
@@ -103,6 +103,64 @@ P001; Anna; Bereichsleitung; FRA; 14; PWM
     )!
     return describeFinding(finding, indexTree(STAFF), indexTree(soll))
   }
+
+  const NEW_INTERNAL = {
+    name: 'Lena Neu',
+    title: 'Referentin',
+    grade: 9,
+    location: 'FRA',
+    department: '',
+    isInternal: true,
+  }
+
+  it('nennt bei einer Einstellung die Eingruppierung als Teil der Maßnahme und die Ausschreibung', () => {
+    const soll = addNode(STAFF, 'P002', 'P012', NEW_INTERNAL)
+    const text = textOf(soll, 'ZUGANG_99', 'P012')
+
+    expect(text).toMatchObject({
+      measure: 'Einstellung / Zugang',
+      badge: '§ 99 Einstellung/Eingruppierung: neue Stelle besetzt',
+      reason: 'Neue Stelle mit Besetzung',
+      before: 'nicht vorhanden',
+      after: 'besetzt mit Lena Neu (Grade 9)',
+    })
+    expect(text.assessment).toContain('Einstellung')
+    expect(text.assessment).toContain('Versetzung (§ 95 Abs. 3 BetrVG)')
+    expect(text.assessment).toContain('Arbeitsplatz und die Eingruppierung mitteilen (§ 99 Abs. 1 BetrVG)')
+    expect(text.assessment).toContain('Die Eingruppierung (Grade 9) ist Teil der Maßnahme')
+    expect(text.assessment).toContain('Vergleich mit gleichwertigen Stellen')
+    expect(text.assessment).toContain('intern ausgeschrieben wurde (§ 93 BetrVG)')
+    expect(text.assessment).toContain('§ 99 Abs. 2 Nr. 5 BetrVG')
+    expect(text.assessment).not.toContain('Fremdpersonal')
+  })
+
+  it('fragt ohne erfasste Eingruppierung nach der vorgesehenen Einstufung', () => {
+    const soll = addNode(STAFF, 'P002', 'P012', { ...NEW_INTERNAL, grade: null })
+    const text = textOf(soll, 'ZUGANG_99', 'P012')
+
+    expect(text.after).toBe('besetzt mit Lena Neu (ohne Eingruppierung)')
+    expect(text.assessment).toContain('keine Eingruppierung erfasst (z. B. AT-Stelle)')
+    expect(text.assessment).not.toContain('Teil der Maßnahme')
+  })
+
+  it('unterscheidet die Neubesetzung einer Stelle und behandelt externe Personen als Eingliederung', () => {
+    const replaced = textOf(updateNode(STAFF, 'P003', { name: 'Lena Neu' }), 'ZUGANG_99', 'P003')
+    expect(replaced).toMatchObject({
+      badge: '§ 99 Einstellung/Eingruppierung: neu besetzt',
+      reason: 'Stelle neu besetzt (bisher Carla)',
+      before: 'besetzt mit Carla',
+      after: 'besetzt mit Lena Neu (Grade 9)',
+    })
+
+    const external = textOf(addNode(STAFF, 'P002', 'P012', NEW_EXTERNAL), 'ZUGANG_99', 'P012')
+    expect(external.badge).toBe('§ 99 Einstellung: neue Stelle besetzt')
+    expect(external.after).toBe('besetzt mit Lena Extern')
+    expect(external.assessment).toContain('Eingliederung einer externen Person')
+    expect(external.assessment).toContain('§ 14 Abs. 3 AÜG')
+    expect(external.assessment).toContain('Prüfhinweis Fremdpersonal (§ 92, § 80 Abs. 2 BetrVG)')
+    expect(external.assessment).toContain('§ 93 BetrVG')
+    expect(external.assessment).not.toContain('Eingruppierung')
+  })
 
   it('beschreibt Fremdpersonal mit § 92 und § 80 Abs. 2 BetrVG und weist auf die Vertragsgrundlage hin', () => {
     const text = textOf(addNode(STAFF, 'P002', 'P012', NEW_EXTERNAL), 'FREMDPERSONAL_92', 'P012')

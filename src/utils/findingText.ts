@@ -66,6 +66,30 @@ const VACANCY_ASSESSMENT =
   'Zu besetzender Arbeitsplatz: Der Betriebsrat kann die interne Ausschreibung verlangen (§ 93 BetrVG). ' +
   'Unterbleibt eine erforderliche Ausschreibung, kann er die Zustimmung zur Besetzung verweigern (§ 99 Abs. 2 Nr. 5 BetrVG).'
 
+const ARRIVAL_NOTICE =
+  'Die Person ist im IST nicht auf dieser Stelle geführt: Einstellung – oder, wenn sie aus einem anderen, nicht erfassten ' +
+  'Bereich des Unternehmens kommt, Versetzung (§ 95 Abs. 3 BetrVG). Beides ist zustimmungspflichtig nach § 99 BetrVG. ' +
+  'Der Arbeitgeber muss den Betriebsrat vorab unterrichten, die Bewerbungsunterlagen vorlegen sowie den vorgesehenen ' +
+  'Arbeitsplatz und die Eingruppierung mitteilen (§ 99 Abs. 1 BetrVG).'
+
+const ARRIVAL_EXTERNAL_NOTICE =
+  'Eingliederung einer externen Person, die im IST nicht auf dieser Stelle geführt ist: Auch ohne Arbeitsvertrag mit dem ' +
+  'Unternehmen kann das eine Einstellung i. S. d. § 99 Abs. 1 BetrVG sein (bei Arbeitnehmerüberlassung § 14 Abs. 3 AÜG). ' +
+  'Vertragsgrundlage klären und den Prüfhinweis Fremdpersonal (§ 92, § 80 Abs. 2 BetrVG) beachten.'
+
+const ARRIVAL_POSTING =
+  ' Zusätzlich prüfen, ob die Stelle intern ausgeschrieben wurde (§ 93 BetrVG); unterbleibt eine erforderliche ' +
+  'Ausschreibung, kann die Zustimmung verweigert werden (§ 99 Abs. 2 Nr. 5 BetrVG).'
+
+/** Bei einer Einstellung gehört die Eingruppierung zur Maßnahme: Der Betriebsrat prüft sie mit (§ 99 Abs. 1 BetrVG). */
+function arrivalRegrading(grade: number | null): string {
+  return grade === null
+    ? ' Für die Stelle ist keine Eingruppierung erfasst (z. B. AT-Stelle): die vorgesehene Eingruppierung bzw. Einstufung ' +
+        'mitteilen lassen.'
+    : ` Die Eingruppierung (${formatGrade(grade)}) ist Teil der Maßnahme: Stellenbeschreibung und Vergleich mit ` +
+        'gleichwertigen Stellen heranziehen und die zutreffende Einreihung in die Vergütungsordnung prüfen.'
+}
+
 const EXTERNAL_STAFF_ASSESSMENT =
   'Beschäftigung einer Person ohne Arbeitsverhältnis zum Arbeitgeber: Der Betriebsrat ist darüber zu unterrichten ' +
   'und kann sich die zugrunde liegenden Verträge vorlegen lassen (§ 80 Abs. 2 BetrVG). Auswirkungen auf Personalbedarf ' +
@@ -207,10 +231,13 @@ export function describeFinding(finding: DiffFinding, oldById: NodeIndex, newByI
           'Arbeitsbelastung mit dem Arbeitgeber erörtern (Unterrichtungs- und Beratungsrechte, §§ 90, 92 BetrVG).',
       }
 
-    case 'ZUGANG_99':
+    case 'ZUGANG_99': {
+      const node = newById.get(finding.nodeId)
+      const external = node?.isInternal === false
+      const person = finding.personName
       return {
         measure: 'Einstellung / Zugang',
-        badge: finding.isNewPosition ? 'Neue Stelle (besetzt) – § 99 prüfen' : 'Neu besetzt – § 99 prüfen',
+        badge: `§ 99 Einstellung${external ? '' : '/Eingruppierung'}: ${finding.isNewPosition ? 'neue Stelle besetzt' : 'neu besetzt'}`,
         reason: finding.isNewPosition
           ? 'Neue Stelle mit Besetzung'
           : finding.previousPersonName
@@ -221,11 +248,13 @@ export function describeFinding(finding: DiffFinding, oldById: NodeIndex, newByI
           : finding.previousPersonName
             ? `besetzt mit ${finding.previousPersonName}`
             : 'vakant',
-        after: `besetzt mit ${finding.personName}`,
+        // Die vorgesehene Eingruppierung steht in der Tabelle der Vorlage, denn sie ist Teil der Zustimmung.
+        after: node && !external ? `besetzt mit ${person} (${formatGrade(node.grade)})` : `besetzt mit ${person}`,
         assessment:
-          'Die Person ist im IST nicht auf dieser Stelle geführt: Einstellung oder Versetzung aus einem anderen Bereich, ' +
-          'jeweils zustimmungspflichtig nach § 99 BetrVG. Zusätzlich prüfen, ob die Stelle intern ausgeschrieben wurde (§ 93 BetrVG).',
+          (external ? ARRIVAL_EXTERNAL_NOTICE : ARRIVAL_NOTICE + (node ? arrivalRegrading(node.grade) : '')) +
+          ARRIVAL_POSTING,
       }
+    }
 
     case 'FREMDPERSONAL_92': {
       const { personName, previousPersonName } = finding

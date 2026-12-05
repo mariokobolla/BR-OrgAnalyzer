@@ -23,8 +23,9 @@ Danach <http://localhost:5173> im Browser öffnen. Blockiert PowerShell den Aufr
 
 ## Hosting auf GitHub Pages
 
-Bei jedem Push auf den Branch `main` baut der Workflow [deploy.yml](./.github/workflows/deploy.yml) die App
-und veröffentlicht den Inhalt von `dist/` auf GitHub Pages.
+Bei jedem Push auf den Branch `main` prüft der Workflow [deploy.yml](./.github/workflows/deploy.yml) zuerst mit
+`npm run lint` und `npm test`, baut dann die App und veröffentlicht den Inhalt von `dist/` auf GitHub Pages.
+Schlägt Lint oder ein Test fehl, wird nichts veröffentlicht; die zuletzt veröffentlichte Fassung bleibt online.
 
 Einmalig einrichten: im GitHub-Repository unter **Settings → Pages → Build and deployment** als **Source**
 den Eintrag **GitHub Actions** wählen. Die App ist danach unter
@@ -35,9 +36,10 @@ Quelltext und Beispieldaten sind dann für alle einsehbar.
 
 ## Arbeitsablauf
 
-1. **IST erfassen:** Stellen per Schnelleingabe, CSV-Datei oder Excel-Zwischenablage einlesen und „Als IST-Zustand
-   laden“ wählen – oder mit „Leere Organisation beginnen“ die Kacheln im IST-Baum selbst anlegen, bearbeiten und per
-   Drag & Drop ordnen. Der SOLL-Baum startet als Kopie und folgt dem IST, solange dort nichts geplant ist.
+1. **IST erfassen:** Stellen per Schnelleingabe, CSV-Datei oder aus der Zwischenablage (Excel, PeopleSphere-Export)
+   einlesen und „Als IST-Zustand laden“ wählen – oder mit „Leere Organisation beginnen“ die Kacheln im IST-Baum selbst
+   anlegen, bearbeiten und per Drag & Drop ordnen. Der SOLL-Baum startet als Kopie und folgt dem IST, solange dort
+   nichts geplant ist.
 2. **IST korrigieren:** Eine spätere Korrektur im IST wird im SOLL nachgeführt, soweit die Angabe dort noch dem alten
    IST entspricht. Geplante Änderungen bleiben erhalten; es entstehen keine Scheinbefunde. „IST nach SOLL übertragen“
    verwirft die Planung und setzt das SOLL wieder auf das IST.
@@ -137,9 +139,10 @@ P001; Dr. Anna Beispiel; Bereichsleitung PWM; FRA; 14; COO PWM; ; ; b10001
   u. a. `Personalnummer`, `PersNr`, `EmployeeID` und `User` (Personalnummer), `Entgeltgruppe`, `Tarifgruppe` und `EG`
   (Grade) sowie `Disziplinarischer Vorgesetzter`, `Vorgesetzten-ID` und `Reports To` (Führungskraft). Fehlt die
   Spalte `ID`, vergibt die App die Stellen-IDs selbst.
-- **Excel:** Zeilen samt Kopfzeile kopieren (Strg+C) und im Eingabefeld einfügen (Strg+V) oder per Button „Aus
-  Zwischenablage einfügen“ übernehmen. Verweigert der Browser den Zugriff auf die Zwischenablage, springt der
-  Cursor ins Eingabefeld; dann mit Strg+V einfügen.
+- **Excel und PeopleSphere:** Auswertung samt Kopfzeile kopieren (Strg+C) und im Eingabefeld einfügen (Strg+V) oder
+  per Button „Aus Zwischenablage einfügen“ übernehmen. Verweigert der Browser den Zugriff auf die Zwischenablage,
+  springt der Cursor ins Eingabefeld; dann mit Strg+V einfügen. Passen Spaltenüberschriften nicht, lassen sich weitere
+  Bezeichnungen in `HEADER_ALIASES` in [quickInput.ts](./src/utils/quickInput.ts) ergänzen.
 
 ## Was erkannt wird
 
@@ -153,7 +156,7 @@ neue Standort.
 | ------------------------------- | ------------------------------------------------------------------ | ----------- |
 | Versetzung (§ 99 BetrVG)        | Wechsel von Führungskraft, Abteilung oder Standort; Wechsel der Person auf eine andere Stelle | Abschnitt 2 |
 | Höher- / Rückgruppierung (§ 99) | Grade im SOLL höher bzw. niedriger als im IST (bei Stellenwechsel: als auf der bisherigen Stelle) | Abschnitt 2 |
-| Einstellung / Zugang (§ 99)     | Person ist im IST nirgends geführt                                 | Abschnitt 2 |
+| Einstellung / Zugang (§ 99)     | Person ist im IST nirgends geführt. Die Vorlage nennt Einstellung und vorgesehene Eingruppierung (Grade) und weist auf die Ausschreibung (§ 93) hin; externe Personen gelten als Eingliederung (§ 14 Abs. 3 AÜG) | Abschnitt 2 |
 | Neue / unbesetzte Stelle (§ 93) | Vakante Stelle neu, frei geworden oder verändert                   | Abschnitt 3 |
 | Kritische Führungsspanne        | Mehr als 8 direkte Mitarbeitende                                   | Abschnitt 4 |
 | Wegfall, geänderte Stelle       | Stelle oder Besetzung entfällt; Stellenbezeichnung oder Status neu | Abschnitt 5 |

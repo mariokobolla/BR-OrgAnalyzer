@@ -29,6 +29,13 @@ jobs:
       - name: Abhängigkeiten installieren
         run: npm ci
 
+      # Schlägt Lint oder ein Test fehl, scheitert dieser Job; der Deploy-Job (needs: build) läuft dann nicht.
+      - name: Statische Prüfung (Lint)
+        run: npm run lint
+
+      - name: Tests ausführen
+        run: npm test
+
       - name: App bauen
         run: npm run build
 
