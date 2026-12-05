@@ -4,7 +4,7 @@ import type { OrgTree } from '../types.ts'
 import { analyzeDiff } from './betrvg.ts'
 import { DOCUMENT_TEXT, SECTION_TITLES } from './meetingDocument.ts'
 import { IST, META, buildSoll } from './testScenario.ts'
-import { removeNode } from './treeEdit.ts'
+import { addNode, removeNode } from './treeEdit.ts'
 import { createWordBlob } from './wordExport.ts'
 
 /** Packt die Word-Datei aus; `text` liefert den sichtbaren Text eines Dokumentteils, ein Absatz je Zeile. */
@@ -26,12 +26,23 @@ describe('createWordBlob', () => {
   let reorg: Awaited<ReturnType<typeof readWord>>
   let unchanged: Awaited<ReturnType<typeof readWord>>
   let removal: Awaited<ReturnType<typeof readWord>>
+  let obsConflict: Awaited<ReturnType<typeof readWord>>
 
   // Das erste Laden der Word-Bibliothek kann auf langsamen Rechnern mehrere Sekunden dauern.
   beforeAll(async () => {
     reorg = await readWord(buildSoll())
     unchanged = await readWord(IST)
     removal = await readWord(removeNode(IST, 'P003'))
+    obsConflict = await readWord(
+      addNode(IST, 'P002', 'P007', {
+        name: 'Gregor Exempel',
+        title: 'Referent Regulatorik',
+        grade: 10,
+        location: 'SBR',
+        department: '',
+        isInternal: true,
+      }),
+    )
   }, 60_000)
 
   it('enthält alle Abschnitte der Beschlussvorlage in fester Reihenfolge', () => {
@@ -68,6 +79,31 @@ describe('createWordBlob', () => {
     // Der Unterabschnitt gehört zu Abschnitt 5 (die Überschrift steht außerdem als Zeile der Zusammenfassung)
     expect(body.indexOf(DOCUMENT_TEXT.governanceIntro)).toBeGreaterThan(body.indexOf(SECTION_TITLES.hints))
     expect(body.indexOf(DOCUMENT_TEXT.governanceIntro)).toBeLessThan(body.indexOf(SECTION_TITLES.tree))
+  })
+
+  it('setzt bei Konflikten mit der Konzern-Regelungsabrede einen roten Warnkasten in die Management Summary', () => {
+    const body = obsConflict.text('document')
+    expect(body).toContain(`${DOCUMENT_TEXT.obsNoticeTitle}: ${DOCUMENT_TEXT.obsNotice}`)
+    expect(body).toContain(
+      '🚨 Unzulässige gesellschaftsübergreifende Eingliederung: Stelle P007 Gregor Exempel aus Saarbrücken (OBS) ' +
+        'darf nicht im Organigramm der Bank SE abgebildet werden ' +
+        '[Ziff. 1 b) Konzern-Regelungsabrede (Matrix- und Weisungsverbot)].',
+    )
+    expect(body).toContain('🚨 Verstoß gegen Weisungsverbot / Matrixverbot: Berichtslinie zwischen P002 (FRA) und P007 (SBR) unzulässig.')
+    expect(body).toContain('Regelungsabrede-Konflikt (OBS Saarbrücken): 2 – siehe Sonderprüfhinweis')
+
+    // Der Kasten gehört zu Abschnitt 1 und steht vor Abschnitt 2; Rand und Hintergrund sind rot.
+    const box = body.indexOf(DOCUMENT_TEXT.obsNoticeTitle)
+    expect(box).toBeGreaterThan(body.indexOf(SECTION_TITLES.summary))
+    expect(box).toBeLessThan(body.indexOf(SECTION_TITLES.consent))
+    expect(obsConflict.xml('document')).toContain('w:fill="FEF2F2"')
+    expect(obsConflict.xml('document')).toContain('w:color="B91C1C"')
+
+    for (const document of [reorg, unchanged, removal]) {
+      expect(document.text('document')).not.toContain(DOCUMENT_TEXT.obsNoticeTitle)
+      expect(document.text('document')).toContain('Regelungsabrede-Konflikt (OBS Saarbrücken): keine')
+      expect(document.xml('document')).not.toContain('w:fill="FEF2F2"')
+    }
   })
 
   it('führt Titel, Sitzungsdatum und „Seite X von Y“ in der Kopfzeile', () => {

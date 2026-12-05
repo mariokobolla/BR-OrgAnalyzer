@@ -3,6 +3,7 @@ import { analyzeDiff } from './betrvg.ts'
 import { exportToMeetingMarkdown } from './markdownExport.ts'
 import { buildEmailHtml, renderMarkdownHtml, stripFrontmatter } from './markdownHtml.ts'
 import { IST, META, buildSoll } from './testScenario.ts'
+import { addNode } from './treeEdit.ts'
 
 function exportMarkdown(): string {
   const soll = buildSoll()
@@ -80,6 +81,35 @@ describe('renderMarkdownHtml', () => {
     const email = renderMarkdownHtml(markdown, 'email')
     expect(email).toMatch(/<span style="[^"]*">&#9744;<\/span> Verbleibsanfrage gestellt/)
     expect(email).not.toContain('<input')
+  })
+
+  it('setzt den Warnkasten zur Konzern-Regelungsabrede in Vorschau und E-Mail rot ab', () => {
+    const soll = addNode(IST, 'P002', 'P007', {
+      name: 'Gregor Exempel',
+      title: 'Referent Regulatorik',
+      grade: 10,
+      location: 'SBR',
+      department: '',
+      isInternal: true,
+    })
+    const markdown = exportToMeetingMarkdown(IST, soll, analyzeDiff(IST, soll), { meta: META, createdAt: '2026-12-05' })
+
+    const document = renderMarkdownHtml(markdown, 'document')
+    expect(document).toMatch(
+      /<blockquote>\s*<p><strong>Rechtlicher Sonderprüfhinweis:<\/strong> Konflikt mit der Konzern-Regelungsabrede \(Matrix- und Weisungsverbot\) zwischen Bank SE und Service-Gesellschaft \(OBS, Saarbrücken\)\./,
+    )
+    expect(document).toContain('🚨 Unzulässige gesellschaftsübergreifende Eingliederung')
+    expect(document).toContain('[Ziff. 1 b) Konzern-Regelungsabrede (Matrix- und Weisungsverbot)]')
+
+    // Outlook stellt Rand und Hintergrund in einer Tabellenzelle zuverlässiger dar als an einem Zitatblock.
+    const email = renderMarkdownHtml(markdown, 'email')
+    expect(email).not.toContain('<blockquote')
+    expect(email).toMatch(
+      /<table style="[^"]*"><tr><td style="[^"]*border-left:4px solid #b91c1c;[^"]*background-color:#fef2f2;[^"]*">\s*<p style="[^"]*"><strong>Rechtlicher Sonderprüfhinweis:/,
+    )
+    expect(email).toContain('🚨 Verstoß gegen Weisungsverbot / Matrixverbot')
+
+    expect(renderMarkdownHtml(exportMarkdown(), 'document')).not.toContain('<blockquote>')
   })
 
   it('übernimmt HTML, Links und Bilder aus dem Markdown nur als Text', () => {

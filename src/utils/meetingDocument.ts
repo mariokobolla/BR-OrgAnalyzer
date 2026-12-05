@@ -18,7 +18,14 @@ import {
   type FindingText,
   type NodeIndex,
 } from './findingText.ts'
-import { analyzeGovernance, type GovernanceHint } from './governance.ts'
+import {
+  OBS_CONFLICT_LABEL,
+  OBS_NOTICE_TEXT,
+  OBS_NOTICE_TITLE,
+  analyzeGovernance,
+  analyzeObsConflicts,
+  type GovernanceHint,
+} from './governance.ts'
 import { effectiveDepartments, flattenTree, indexTree } from './tree.ts'
 
 export interface DocumentOptions {
@@ -115,6 +122,11 @@ export interface MeetingDocument {
   outside: Hint[]
   /** Hinweise aus dem Abgleich mit der Kompetenzordnung im Zuständigkeitsbereich des Betriebsrats; nicht blockierend */
   governance: GovernanceHint[]
+  /**
+   * Konflikte mit der Konzern-Regelungsabrede (Bank SE / Service-Gesellschaft OBS, Saarbrücken). Sie gelten unabhängig
+   * von der BR-Zuständigkeit der betroffenen Stelle und stehen in einem eigenen Warnkasten statt unter den Hinweisen.
+   */
+  obsConflicts: GovernanceHint[]
   /** SOLL-Baum als Textgrafik, eine Zeile je Stelle */
   tree: string[]
   /** Im SOLL entfallene Stellen in derselben Schreibweise */
@@ -207,6 +219,8 @@ export const DOCUMENT_TEXT = {
     'beruhen auf Näherungen (oberste Ebene = Bereichsleitung, Stufe aus dem Grade, AT-Stellen nicht erkennbar); sie ' +
     'ersetzen keine Prüfung durch Human Resources bzw. Organisation.',
   governanceSource: 'Fundstelle:',
+  obsNoticeTitle: OBS_NOTICE_TITLE,
+  obsNotice: OBS_NOTICE_TEXT,
   outsideTitle: 'Änderungen außerhalb der BR-Zuständigkeit (nur zur Information)',
   removedTitle: 'Entfallene Stellen:',
   treeLegend: 'Legende: [+] neu · [~] geändert · [-] entfällt · [INT]/[EXT] intern/extern · [G…] Grade',
@@ -302,7 +316,15 @@ function staffReductionText(inquiries: number): string {
 function summarize(
   diff: DiffResult,
   consent: DocumentEntry[],
-  amounts: { vacancies: number; spans: number; hints: number; outside: number; inquiries: number; governance: number },
+  amounts: {
+    vacancies: number
+    spans: number
+    hints: number
+    outside: number
+    inquiries: number
+    governance: number
+    obs: number
+  },
 ): LabeledValue[] {
   const ofKind = (kind: DiffFinding['kind']) => consent.filter((entry) => entry.finding.kind === kind).length
   const breakdown = [
@@ -345,6 +367,10 @@ function summarize(
     {
       label: 'Governance-Hinweise zur Kompetenzordnung (nicht blockierend)',
       value: amount(amounts.governance),
+    },
+    {
+      label: OBS_CONFLICT_LABEL,
+      value: amounts.obs === 0 ? 'keine' : `${amounts.obs} – siehe Sonderprüfhinweis`,
     },
     {
       label: 'Änderungen außerhalb der BR-Zuständigkeit (nur zur Information)',
@@ -452,6 +478,7 @@ export function buildMeetingDocument(
   )
   const outside = entries.filter((entry) => !entry.finding.brRelevant)
   const governance = analyzeGovernance(oldTree, newTree).filter((hint) => hint.brRelevant)
+  const obsConflicts = analyzeObsConflicts(newTree)
 
   const spans: SpanRow[] = []
   for (const { finding, node } of relevant) {
@@ -488,6 +515,7 @@ export function buildMeetingDocument(
       outside: outside.length,
       inquiries: countStaffReduction(diff.findings, oldTree),
       governance: governance.length,
+      obs: obsConflicts.length,
     }),
     consent: consent.map((entry, index) => ({
       number: index + 1,
@@ -514,6 +542,7 @@ export function buildMeetingDocument(
     hints: hints.map((entry) => toHint(entry, oldById)),
     outside: outside.map((entry) => toHint(entry, oldById)),
     governance,
+    obsConflicts,
     tree: renderTree(newTree, diff, oldById),
     removed: flattenTree(oldTree)
       .filter((node) => !newById.has(node.id))

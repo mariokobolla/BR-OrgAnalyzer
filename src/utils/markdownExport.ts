@@ -102,13 +102,19 @@ function renderHeader(document: MeetingDocument): string[] {
 }
 
 function renderSummary(document: MeetingDocument): string[] {
-  return [
+  const lines = [
     `## ${SECTION_TITLES.summary}`,
     '',
     `*${DOCUMENT_TEXT.summaryIntro}*`,
     '',
     ...document.summary.map(({ label, value }) => `- **${label}:** ${value}`),
   ]
+  // Warnkasten als Zitatblock; die HTML-Fassungen setzen ihn rot ab (index.css, markdownHtml.ts).
+  if (document.obsConflicts.length > 0) {
+    lines.push('', `> **${DOCUMENT_TEXT.obsNoticeTitle}:** ${DOCUMENT_TEXT.obsNotice}`)
+    for (const conflict of document.obsConflicts) lines.push('>', `> ${esc(conflict.text)}`)
+  }
+  return lines
 }
 
 function renderConsent(document: MeetingDocument): string[] {

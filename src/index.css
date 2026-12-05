@@ -155,6 +155,15 @@
   line-height: 1;
 }
 
+/* Warnkasten (Zitatblock), z. B. der Sonderprüfhinweis zur Konzern-Regelungsabrede */
+.br-document blockquote {
+  margin: 0 0 10pt;
+  padding: 6pt 10pt 0;
+  border: 1px solid #fca5a5;
+  border-left: 4px solid #b91c1c;
+  background: #fef2f2;
+}
+
 /* Schreiblinien für Notizen in der Sitzung */
 .br-document .notes {
   margin: 0 0 20pt;
@@ -201,6 +210,7 @@
 
   .br-print-root tr,
   .br-print-root li,
+  .br-print-root blockquote p,
   .br-print-root h3 + ul,
   .br-print-root .notes {
     break-inside: avoid;

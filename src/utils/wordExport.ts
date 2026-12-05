@@ -47,6 +47,8 @@ const MUTED = '6B7280'
 const BORDER = 'BFBFBF'
 const HEADER_FILL = 'E8EDF7'
 const BOX_FILL = 'F2F2F2'
+const RED = 'B91C1C'
+const RED_FILL = 'FEF2F2'
 const LABEL_FILL = 'F7F7F7'
 const FONT = 'Calibri'
 const MONO = 'Consolas'
@@ -149,15 +151,15 @@ function grid(widths: readonly number[], rows: readonly TableRow[]): Table {
   })
 }
 
-/** Einspaltiger Kasten mit Hintergrundfarbe, z. B. für die Management Summary. */
-function box(children: readonly Paragraph[], fill: string, accent = false): Table {
+/** Einspaltiger Kasten mit Hintergrundfarbe, z. B. für die Management Summary; `accent` färbt den linken Rand. */
+function box(children: readonly Paragraph[], fill: string, accent?: string): Table {
   return new Table({
     width: { size: CONTENT_WIDTH, type: WidthType.DXA },
     columnWidths: [CONTENT_WIDTH],
     layout: TableLayoutType.FIXED,
     borders: {
       ...GRID,
-      left: accent ? { style: BorderStyle.SINGLE, size: 24, color: BLUE } : LINE,
+      left: accent ? { style: BorderStyle.SINGLE, size: 24, color: accent } : LINE,
     },
     rows: [
       new TableRow({
@@ -269,7 +271,7 @@ function titleBlock(document: MeetingDocument): Block[] {
 }
 
 function summarySection(document: MeetingDocument): Block[] {
-  return [
+  const blocks: Block[] = [
     heading(SECTION_TITLES.summary, 1),
     box(
       [
@@ -277,9 +279,27 @@ function summarySection(document: MeetingDocument): Block[] {
         ...document.summary.map(labeledLine),
       ],
       BOX_FILL,
-      true,
+      BLUE,
     ),
   ]
+  if (document.obsConflicts.length > 0) {
+    blocks.push(
+      // Zwischen zwei Tabellen braucht Word einen Absatz, sonst verschmelzen sie.
+      para([run('', { size: 2 })], { spacing: { after: 120 } }),
+      box(
+        [
+          para(
+            [run(`${DOCUMENT_TEXT.obsNoticeTitle}: `, { bold: true, color: RED }), run(DOCUMENT_TEXT.obsNotice)],
+            { spacing: { after: 100 } },
+          ),
+          ...document.obsConflicts.map((conflict) => para(conflict.text, { spacing: { after: 60 } })),
+        ],
+        RED_FILL,
+        RED,
+      ),
+    )
+  }
+  return blocks
 }
 
 function caseForm(item: MeetingDocument['consent'][number]): Table {

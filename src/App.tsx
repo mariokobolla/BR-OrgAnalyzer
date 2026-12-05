@@ -36,7 +36,7 @@ import {
 } from './utils/board.ts'
 import { downloadBlob } from './utils/download.ts'
 import { describeFinding, describeOccupation, nodeLabel, nodeLabelWithNumber } from './utils/findingText.ts'
-import { analyzeGovernance } from './utils/governance.ts'
+import { analyzeGovernance, analyzeObsConflicts } from './utils/governance.ts'
 import { exportToMeetingMarkdown, importFromMeetingMarkdown } from './utils/markdownExport.ts'
 import { EMPTY_META, meetingFileName } from './utils/meetingDocument.ts'
 import { copyFormattedEmailToClipboard, downloadOutlookDraft } from './utils/outlookExport.ts'
@@ -138,6 +138,8 @@ export default function App() {
       /** Verbleibsanfragen im BR-Bereich für den Zähler gegenüber dem Orientierungswert (§ 111 BetrVG) */
       staffReduction: countStaffReduction(diff.findings, board.ist),
       governance: analyzeGovernance(board.ist, board.soll).filter((hint) => hint.brRelevant),
+      /** Konflikte mit der Konzern-Regelungsabrede: gelten unabhängig von der BR-Zuständigkeit der betroffenen Stelle */
+      obsConflicts: analyzeObsConflicts(board.soll),
       istById,
       sollById,
       istFindings,
@@ -590,8 +592,8 @@ export default function App() {
               </label>
             </section>
 
-            <SummaryBar diff={view.diff} staffReduction={view.staffReduction} />
-            <GovernancePanel hints={view.governance} />
+            <SummaryBar diff={view.diff} staffReduction={view.staffReduction} obsConflicts={view.obsConflicts.length} />
+            <GovernancePanel hints={view.governance} conflicts={view.obsConflicts} />
 
             <section
               aria-label="Ausgangslage und Planung"

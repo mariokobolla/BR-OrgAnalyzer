@@ -37,6 +37,11 @@ const EMAIL_PRE = `${EMAIL_PRE_FONT}line-height:1.25;white-space:pre;background-
 /** Abstand nach Tabellen und dem Organigramm; deren eigenen Außenabstand übergeht Outlook. */
 const EMAIL_SPACER = '<p style="margin:0;font-size:8pt;line-height:8pt;">&nbsp;</p>'
 
+/** Warnkasten (Zitatblock im Markdown): Rand und Hintergrund stellt Outlook in einer Tabellenzelle am zuverlässigsten dar. */
+const EMAIL_NOTICE_TABLE = 'width:100%;border-collapse:collapse;margin:0;'
+const EMAIL_NOTICE_CELL =
+  'border:1px solid #fca5a5;border-left:4px solid #b91c1c;background-color:#fef2f2;padding:6pt 10pt;'
+
 const EMAIL_BADGE = 'display:inline-block;padding:1pt 5pt;font-weight:bold;white-space:nowrap;'
 
 const EMAIL_BOX = "font-family:'Segoe UI Symbol','MS Gothic',sans-serif;font-size:13pt;"
@@ -132,6 +137,8 @@ function applyEmailStyles(html: string): string {
         `<${tag} style="${EMAIL_STYLES[tag]}${align ? `text-align:${align};` : ''}">`,
     )
     .replace(/<(h1|h2|h3|p|ul|ol|li|table|hr|code)>/g, (_match, tag: string) => `<${tag} style="${EMAIL_STYLES[tag]}">`)
+    .replace(/<blockquote>/g, `<table style="${EMAIL_NOTICE_TABLE}"><tr><td style="${EMAIL_NOTICE_CELL}">`)
+    .replace(/<\/blockquote>/g, '</td></tr></table>')
     .replace(/<\/(?:table|pre)>/g, `$&\n${EMAIL_SPACER}`)
 }
 

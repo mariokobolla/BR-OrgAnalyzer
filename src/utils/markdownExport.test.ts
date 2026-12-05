@@ -179,6 +179,46 @@ describe('exportToMeetingMarkdown', () => {
     expect(unchanged).toContain('- **Governance-Hinweise zur Kompetenzordnung (nicht blockierend):** keine')
     expect(unchanged).not.toContain('### Governance-Hinweise')
   })
+
+  it('setzt bei Konflikten mit der Konzern-Regelungsabrede einen Warnkasten unter die Management Summary', () => {
+    const soll = addNode(IST, 'P002', 'P007', {
+      name: 'Gregor Exempel',
+      title: 'Referent Regulatorik',
+      grade: 10,
+      location: 'SBR',
+      department: '',
+      isInternal: true,
+    })
+    const markdown = exportMarkdown(IST, soll)
+
+    expect(markdown).toContain('- **Regelungsabrede-Konflikt (OBS Saarbrücken):** 2 – siehe Sonderprüfhinweis')
+    expect(markdown).toContain(
+      '> **Rechtlicher Sonderprüfhinweis:** Konflikt mit der Konzern-Regelungsabrede (Matrix- und Weisungsverbot) ' +
+        'zwischen Bank SE und Service-Gesellschaft (OBS, Saarbrücken). Das Gremium muss die Trennung der Gesellschaften ' +
+        'und das Matrixverbot gem. Ziff. 1 der Vereinbarung einfordern.',
+    )
+    expect(markdown).toContain(
+      '> 🚨 Unzulässige gesellschaftsübergreifende Eingliederung: Stelle P007 Gregor Exempel aus Saarbrücken (OBS) ' +
+        'darf nicht im Organigramm der Bank SE abgebildet werden ' +
+        '\\[Ziff. 1 b) Konzern-Regelungsabrede (Matrix- und Weisungsverbot)\\].',
+    )
+    expect(markdown).toContain(
+      '> 🚨 Verstoß gegen Weisungsverbot / Matrixverbot: Berichtslinie zwischen P002 (FRA) und P007 (SBR) unzulässig. ' +
+        'Es existiert keine Matrixorganisation; fachliche und disziplinarische Weisungen sind gesellschaftsfremd ' +
+        'unzulässig \\[Ziff. 1 a) Konzern-Regelungsabrede (Matrix- und Weisungsverbot)\\].',
+    )
+    // Der Kasten gehört zu Abschnitt 1 und steht vor Abschnitt 2.
+    const box = markdown.indexOf('> **Rechtlicher Sonderprüfhinweis:**')
+    expect(box).toBeGreaterThan(markdown.indexOf('## 1. Management Summary'))
+    expect(box).toBeLessThan(markdown.indexOf('## 2. '))
+  })
+
+  it('weist ohne Konflikt mit der Konzern-Regelungsabrede keinen Warnkasten aus', () => {
+    const markdown = exportMarkdown(IST, buildSoll())
+    expect(markdown).toContain('- **Regelungsabrede-Konflikt (OBS Saarbrücken):** keine')
+    expect(markdown).not.toContain('Rechtlicher Sonderprüfhinweis')
+    expect(markdown).not.toContain('🚨')
+  })
 })
 
 describe('importFromMeetingMarkdown', () => {

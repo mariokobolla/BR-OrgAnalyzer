@@ -11,15 +11,27 @@ import type {
 import { effectiveDepartments, flattenTree } from './tree.ts'
 
 /**
- * Standorte, für die der Betriebsrat zuständig ist.
- * Alle anderen Kürzel (z. B. PAR, TUN, EXT) begründen keine Zuständigkeit.
+ * Standorte, für die der Betriebsrat Frankfurt zuständig ist (Wahlausschreiben 2026).
+ * Alle anderen Kürzel (z. B. SBR, PAR, TUN, EXT) begründen keine Zuständigkeit.
  */
-export const BR_LOCATIONS: readonly string[] = ['FRA', 'DUS', 'SBR']
+export const BR_LOCATIONS: readonly string[] = ['FRA', 'DUS', 'HAM', 'ESS', 'HAN', 'MUE', 'BRE', 'ROT']
+
+/**
+ * Standort der Service-Gesellschaft (OBS). Stellen dort gehören nicht in das Organigramm der Bank SE und
+ * liegen nicht in der Zuständigkeit des Betriebsrats Frankfurt; siehe `analyzeObsConflicts` in governance.ts.
+ */
+export const OBS_LOCATION = 'SBR'
 
 /** Klarnamen bekannter Standorte für Oberfläche und Beschlussvorlage. */
 export const LOCATION_LABELS: Readonly<Record<string, string>> = {
   FRA: 'Frankfurt am Main',
   DUS: 'Düsseldorf',
+  HAM: 'Hamburg',
+  ESS: 'Essen',
+  HAN: 'Hannover',
+  MUE: 'Münster',
+  BRE: 'Bremen',
+  ROT: 'Rottweil',
   SBR: 'Saarbrücken',
   PAR: 'Paris',
   TUN: 'Tunis',
@@ -63,6 +75,8 @@ function locationKey(text: string): string {
 const LOCATION_SPELLINGS: Readonly<Record<string, readonly string[]>> = {
   FRA: ['Frankfurt a. M.', 'Frankfurt Main', 'FFM'],
   DUS: ['Dusseldorf'],
+  HAN: ['Hanover'],
+  MUE: ['Munster'],
   SBR: ['Saarbrucken'],
   EXT: ['External'],
 }
@@ -86,8 +100,14 @@ export function isKnownLocation(location: string): boolean {
   return Object.hasOwn(LOCATION_LABELS, normalizeLocation(location))
 }
 
+/** Standort im Zuständigkeitsbereich des Betriebsrats, siehe BR_LOCATIONS. */
 export function isBrLocation(location: string): boolean {
   return BR_LOCATIONS.includes(normalizeLocation(location))
+}
+
+/** Standort der Service-Gesellschaft (OBS, Saarbrücken), siehe OBS_LOCATION. */
+export function isObsLocation(location: string): boolean {
+  return normalizeLocation(location) === OBS_LOCATION
 }
 
 /** Kennzeichnungen im Namensfeld, die eine unbesetzte Stelle ausdrücken. */

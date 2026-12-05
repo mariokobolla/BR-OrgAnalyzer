@@ -16,10 +16,11 @@ describe('parseQuickInput', () => {
     )
 
     expect(issues).toEqual([])
+    // Saarbrücken (SBR, OBS) gehört nicht zur Zuständigkeit des Betriebsrats Frankfurt.
     expect(flattenTree(tree).map((node) => [node.id, node.managerId, node.location, node.isBrRelevant])).toEqual([
       ['P001', null, 'FRA', true],
       ['P002', 'P001', 'DUS', true],
-      ['P003', 'P002', 'SBR', true],
+      ['P003', 'P002', 'SBR', false],
       ['P004', 'P001', 'EXT', false],
       ['P005', null, 'PAR', false],
     ])
@@ -259,39 +260,53 @@ describe('parseQuickInput: Excel- und HR-Exporte', () => {
     ])
   })
 
-  it('ordnet Klarnamen von Standorten den Kürzeln zu und warnt je unbekanntem Standort einmal', () => {
+  it('ordnet Klarnamen aller Standorte den Kürzeln zu und warnt je unbekanntem Standort einmal', () => {
     const { tree, issues, warnings } = parseQuickInput(
       [
         'P001; Anna; Leitung; Frankfurt',
         '  P002; Bernd; Teamleitung; Düsseldorf',
         '  P003; Carla; Referentin; saarbrücken',
         '  P004; David; Referent; Duesseldorf',
-        '  P005; Emil; Referent; Hamburg',
+        '  P005; Emil; Referent; Berlin',
         '  P006; Greta; Referentin; PAR',
-        '  P007; Ida; Referentin; HAMBURG',
-        '  P008; Jan; Referent; Berlin',
+        '  P007; Ida; Referentin; BERLIN',
+        '  P008; Jan; Referent; Leipzig',
+        '  P009; Kai; Referent; Hamburg',
+        '  P010; Lea; Referentin; Münster',
+        '  P011; Max; Referent; Essen',
+        '  P012; Nina; Referentin; Hannover',
+        '  P013; Olga; Referentin; Bremen',
+        '  P014; Paul; Referent; Rottweil',
       ].join('\n'),
     )
     expect(issues).toEqual([])
     expect(flattenTree(tree).map((node) => [node.location, node.isBrRelevant])).toEqual([
       ['FRA', true],
       ['DUS', true],
-      ['SBR', true],
+      ['SBR', false],
       ['DUS', true],
-      ['HAMBURG', false],
-      ['PAR', false],
-      ['HAMBURG', false],
       ['BERLIN', false],
+      ['PAR', false],
+      ['BERLIN', false],
+      ['LEIPZIG', false],
+      ['HAM', true],
+      ['MUE', true],
+      ['ESS', true],
+      ['HAN', true],
+      ['BRE', true],
+      ['ROT', true],
     ])
+    // Die Standorte des Betriebsrats sind bekannt; Saarbrücken und Paris sind bekannt, aber nicht zuständig.
     expect(warnings).toEqual([
-      { line: 5, message: 'Standort „Hamburg“ in den Zeilen 5, 7 ist unbekannt und begründet keine BR-Zuständigkeit.' },
-      { line: 8, message: 'Standort „Berlin“ in Zeile 8 ist unbekannt und begründet keine BR-Zuständigkeit.' },
+      { line: 5, message: 'Standort „Berlin“ in den Zeilen 5, 7 ist unbekannt und begründet keine BR-Zuständigkeit.' },
+      { line: 8, message: 'Standort „Leipzig“ in Zeile 8 ist unbekannt und begründet keine BR-Zuständigkeit.' },
     ])
   })
 
   it('lädt auch mit Warnungen, liefert sonst keine und fasst viele Warnungen für die Meldung zusammen', () => {
     expect(parseQuickInput('P001; Anna; Leitung; FRA').warnings).toEqual([])
-    const unknown = parseQuickInput('P001; Anna; Leitung; Hamburg')
+    expect(parseQuickInput('P001; Anna; Leitung; Rottweil').warnings).toEqual([])
+    const unknown = parseQuickInput('P001; Anna; Leitung; Berlin')
     expect(unknown.issues).toEqual([])
     expect(unknown.tree).toHaveLength(1)
     expect(unknown.warnings).toHaveLength(1)

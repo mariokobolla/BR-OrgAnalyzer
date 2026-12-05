@@ -1,4 +1,7 @@
-/** Standort-Kürzel, z. B. 'FRA'. Unbekannte Kürzel sind zulässig, begründen aber keine BR-Zuständigkeit. */
+/**
+ * Standort-Kürzel, z. B. 'FRA'. Unbekannte Kürzel sind zulässig, begründen aber keine BR-Zuständigkeit.
+ * 'SBR' (Saarbrücken) ist der Standort der Service-Gesellschaft (OBS), siehe OBS_LOCATION in utils/betrvg.ts.
+ */
 export type LocationCode = string
 
 /** Eine Stelle im Organigramm (besetzt oder vakant). */
@@ -21,7 +24,7 @@ export interface EmployeeNode {
   /** Eigene Abteilung/Einheit; leer = wird von der Führungskraft geerbt */
   department: string
   isInternal: boolean
-  /** Aus dem Standort abgeleitet, siehe BR_LOCATIONS in utils/betrvg.ts */
+  /** Aus dem Standort abgeleitet: Standorte des Betriebsrats Frankfurt, siehe BR_LOCATIONS in utils/betrvg.ts */
   isBrRelevant: boolean
   /** ID der direkten Führungskraft; null = oberste Ebene */
   managerId: string | null

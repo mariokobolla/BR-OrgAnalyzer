@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import type { DiffFinding, OrgTree } from '../types.ts'
 import {
+  BR_LOCATIONS,
   analyzeDiff,
   countStaffReduction,
   displayName,
   isBrLocation,
   isKnownLocation,
+  isObsLocation,
   isVacant,
   isVacantName,
   normalizeLocation,
@@ -81,24 +83,68 @@ describe('normalizeLocation', () => {
       ['FFM', 'FRA'],
       ['Düsseldorf', 'DUS'],
       ['duesseldorf', 'DUS'],
+      ['Hamburg', 'HAM'],
+      ['Essen', 'ESS'],
+      ['Hannover', 'HAN'],
+      ['Hanover', 'HAN'],
+      ['Münster', 'MUE'],
+      ['Muenster', 'MUE'],
+      ['Munster', 'MUE'],
+      ['Bremen', 'BRE'],
+      ['Rottweil', 'ROT'],
       ['Saarbrücken', 'SBR'],
       ['Saarbruecken', 'SBR'],
       ['Paris', 'PAR'],
       ['Extern', 'EXT'],
       [' fra ', 'FRA'],
       ['SBR', 'SBR'],
+      ['ROT', 'ROT'],
     ]
     for (const [input, code] of cases) expect(normalizeLocation(input), input).toBe(code)
   })
 
-  it('belässt unbekannte Standorte in Großbuchstaben, führt sie als unbekannt und ohne BR-Zuständigkeit', () => {
+  it('belässt unbekannte Standorte in Großbuchstaben und führt sie als unbekannt', () => {
     expect(normalizeLocation('Frankfurt (Oder)')).toBe('FRANKFURT (ODER)')
-    expect(isKnownLocation('Hamburg')).toBe(false)
-    expect(isKnownLocation('Düsseldorf')).toBe(true)
-    expect(isKnownLocation('TUN')).toBe(true)
-    expect(isBrLocation('Saarbrücken')).toBe(true)
-    expect(isBrLocation('Paris')).toBe(false)
-    expect(isBrLocation('Hamburg')).toBe(false)
+    expect(isKnownLocation('Berlin')).toBe(false)
+    for (const known of ['Düsseldorf', 'Hamburg', 'Rottweil', 'Saarbrücken', 'TUN']) {
+      expect(isKnownLocation(known), known).toBe(true)
+    }
+  })
+})
+
+describe('BR-Zuständigkeit nach Standort', () => {
+  it('umfasst genau die acht Standorte des Wahlausschreibens 2026', () => {
+    expect([...BR_LOCATIONS]).toEqual(['FRA', 'DUS', 'HAM', 'ESS', 'HAN', 'MUE', 'BRE', 'ROT'])
+    for (const location of ['Frankfurt', 'DUS', 'Hamburg', 'Essen', 'Hannover', 'Münster', 'Bremen', 'Rottweil']) {
+      expect(isBrLocation(location), location).toBe(true)
+    }
+  })
+
+  it('schließt Saarbrücken (OBS) und alle übrigen Standorte aus', () => {
+    for (const location of ['SBR', 'Saarbrücken', 'Paris', 'TUN', 'EXT', 'Berlin', '']) {
+      expect(isBrLocation(location), location).toBe(false)
+    }
+  })
+
+  it('erkennt den OBS-Standort unabhängig von der Schreibweise', () => {
+    expect(isObsLocation('SBR')).toBe(true)
+    expect(isObsLocation(' Saarbrücken ')).toBe(true)
+    expect(isObsLocation('Saarbruecken')).toBe(true)
+    expect(isObsLocation('FRA')).toBe(false)
+    expect(isObsLocation('')).toBe(false)
+  })
+
+  it('wertet Änderungen in Saarbrücken im Vergleich als außerhalb der Zuständigkeit', () => {
+    const ist = tree(['P001; Anna; Bereichsleitung; FRA; 14', '  P002; Gregor; Referent; Saarbrücken; 10'].join('\n'))
+    const soll = updateNode(ist, 'P002', { grade: 11 })
+    expect(analyzeDiff(ist, soll).findings).toMatchObject([
+      { nodeId: 'P002', kind: 'HOEHERGRUPPIERUNG', brRelevant: false },
+    ])
+    // Dieselbe Änderung an einem der übrigen Standorte des Betriebsrats ist zuständigkeitsrelevant.
+    const hamburg = tree(['P001; Anna; Bereichsleitung; FRA; 14', '  P002; Gregor; Referent; Hamburg; 10'].join('\n'))
+    expect(analyzeDiff(hamburg, updateNode(hamburg, 'P002', { grade: 11 })).findings).toMatchObject([
+      { nodeId: 'P002', kind: 'HOEHERGRUPPIERUNG', brRelevant: true },
+    ])
   })
 })
 

@@ -1,6 +1,7 @@
-import { UserMinus } from 'lucide-react'
+import { Siren, UserMinus } from 'lucide-react'
 import type { DiffResult, FindingKind } from '../types.ts'
 import { MAX_DIRECT_REPORTS, STAFF_REDUCTION_THRESHOLD } from '../utils/betrvg.ts'
+import { OBS_CONFLICT_LABEL } from '../utils/governance.ts'
 import { FINDING_STYLES } from './findingStyles.ts'
 import { CARD } from './ui.ts'
 
@@ -28,10 +29,12 @@ interface SummaryBarProps {
   diff: DiffResult
   /** Verbleibsanfragen: Eigenpersonal im BR-Bereich, dessen Stelle oder Besetzung ohne Weiterverwendung entfällt */
   staffReduction: number
+  /** Konflikte mit der Konzern-Regelungsabrede (Bank SE / Service-Gesellschaft OBS, Saarbrücken) */
+  obsConflicts: number
 }
 
 /** Live-Erkennung: Zähler der Prüfpunkte im Zuständigkeitsbereich des Betriebsrats. */
-export function SummaryBar({ diff, staffReduction }: SummaryBarProps) {
+export function SummaryBar({ diff, staffReduction, obsConflicts }: SummaryBarProps) {
   const relevant = diff.findings.filter((finding) => finding.brRelevant)
   const outside = diff.findings.length - relevant.length
   const { summary } = diff
@@ -49,6 +52,15 @@ export function SummaryBar({ diff, staffReduction }: SummaryBarProps) {
       </p>
 
       <ul className="flex flex-wrap gap-1.5">
+        {obsConflicts > 0 && (
+          <li
+            title="Stellen aus Saarbrücken (OBS) im Organigramm der Bank SE oder Berichtslinien zwischen OBS und Bank: Details im roten Feld unter dieser Zeile."
+            className="inline-flex items-center gap-1.5 rounded-full bg-red-600 px-2.5 py-1 text-xs font-bold text-white ring-1 ring-red-800 ring-inset"
+          >
+            <Siren size={13} aria-hidden />
+            {OBS_CONFLICT_LABEL}: {obsConflicts}
+          </li>
+        )}
         {ITEMS.map((item) => {
           const amount = relevant.filter((finding) => finding.kind === item.kind).length
           if (amount === 0 && !item.always) return null

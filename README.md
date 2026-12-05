@@ -132,8 +132,10 @@ P001; Dr. Anna Beispiel; Bereichsleitung PWM; FRA; 14; COO PWM; ; ; b10001
 - **INT/EXT:** Standard ist intern; der Standort `EXT` gilt als extern. Externe, die der Betriebsrat sehen soll
   (Fremdpersonal), mit dem Einsatzstandort (z. B. `FRA`) und `EXT` in der Spalte INT/EXT erfassen: Der Standort `EXT`
   begründet keine BR-Zuständigkeit.
-- **Standort:** Klarnamen wie `Frankfurt`, `Düsseldorf` oder `Saarbrücken` werden zu `FRA`, `DUS` und `SBR`.
-  Unbekannte Standorte lassen sich laden, lösen aber einen Warnhinweis aus und begründen keine BR-Zuständigkeit.
+- **Standort:** Klarnamen wie `Frankfurt`, `Düsseldorf`, `Hamburg`, `Münster` oder `Saarbrücken` werden zu `FRA`, `DUS`,
+  `HAM`, `MUE` und `SBR`. Unbekannte Standorte lassen sich laden, lösen aber einen Warnhinweis aus und begründen keine
+  BR-Zuständigkeit. Stellen in Saarbrücken (`SBR`, Service-Gesellschaft OBS) gehören nicht in das Organigramm der
+  Bank SE, siehe [Regelungsabrede mit der OBS](#regelungsabrede-mit-der-obs-saarbrücken).
 - **Kopfzeile:** Enthält die erste Zeile eine Spalte `ID` oder `Personalnummer` – oder `Name` samt mindestens einer
   weiteren bekannten Spalte –, ist die Spaltenreihenfolge frei (z. B. `Name;Standort;Vorgesetzter`). Erkannt werden
   u. a. `Personalnummer`, `PersNr`, `EmployeeID` und `User` (Personalnummer), `Entgeltgruppe`, `Tarifgruppe` und `EG`
@@ -149,8 +151,9 @@ P001; Dr. Anna Beispiel; Bereichsleitung PWM; FRA; 14; COO PWM; ; ; b10001
 Stellen werden über ihre ID zugeordnet, Personen über die Personalnummer, ersatzweise über den Namen (ohne
 Beachtung von Groß-/Kleinschreibung und Leerzeichen), zuletzt über die Stelle. Gleicher Name mit anderer
 Personalnummer gilt als andere Person; ein Name, der mehrfach vorkommt, wird nur über die Stelle zugeordnet. Die
-Zuständigkeit des Betriebsrats ergibt sich aus dem Standort (`FRA`, `DUS`, `SBR`); maßgeblich ist der alte oder der
-neue Standort.
+Zuständigkeit des Betriebsrats Frankfurt ergibt sich aus dem Standort. Laut Wahlausschreiben 2026 sind das `FRA`, `DUS`,
+`HAM`, `ESS`, `HAN`, `MUE`, `BRE` und `ROT`; maßgeblich ist der alte oder der neue Standort. Saarbrücken (`SBR`) gehört
+nicht dazu.
 
 | Prüfpunkt                       | Auslöser                                                           | Vorlage     |
 | ------------------------------- | ------------------------------------------------------------------ | ----------- |
@@ -163,6 +166,7 @@ neue Standort.
 | Fremdpersonal (§ 92, § 80 Abs. 2 BetrVG) | Extern besetzte Stelle kommt neu hinzu, ersetzt Eigenpersonal oder andere Externe, oder eine interne Person wird extern geführt; vakante und bleibende Externe nicht | Abschnitt 5 |
 | Verbleibsanfrage (§ 111 BetrVG) | Wegfall von Stelle oder Besetzung mit Eigenpersonal, das nicht auf einer anderen Stelle weitergeführt wird | Abschnitt 5, mit Ankreuzfeld |
 | Governance-Hinweise             | Abgleich mit der Kompetenzordnung, siehe unten                     | Abschnitt 5 |
+| Regelungsabrede-Konflikt (OBS Saarbrücken) | Stelle in Saarbrücken im SOLL-Organigramm oder Berichtslinie zwischen OBS und Bank, siehe unten | Abschnitt 1, roter Warnkasten |
 
 Änderungen außerhalb der BR-Zuständigkeit erscheinen grau gestrichelt und in der Vorlage nur zur Information.
 
@@ -200,21 +204,41 @@ Die Prüfungen arbeiten mit Näherungen: Die oberste Ebene des Organigramms gilt
 „Team“, „Sachgebiet“ oder „Vorstand“ in der Bezeichnung zählen nicht als Ebene), die Stufe ergibt sich aus dem Grade,
 Führungsstruktur aus unterstellten Stellen, und AT-Stellen sind in den Daten nicht erkennbar.
 
+### Regelungsabrede mit der OBS (Saarbrücken)
+
+Die Konzern-Regelungsabrede (Matrix- und Weisungsverbot) trennt die Bank SE und die Service-Gesellschaft (OBS,
+Standort Saarbrücken). Die App prüft den SOLL-Baum darauf – anders als bei der Kompetenzordnung unabhängig davon, ob
+die Reorganisation etwas ändert, und unabhängig von der BR-Zuständigkeit der Stelle:
+
+| Prüffall                                   | Auslöser                                                                       | Fundstelle |
+| ------------------------------------------ | ------------------------------------------------------------------------------ | ---------- |
+| A: Unzulässige Eingliederung               | Eine Stelle mit Standort `SBR` steht im Organigramm der Bank SE (eine Meldung je Stelle) | Ziff. 1 b) |
+| B: Unzulässige Weisungs- und Berichtslinie | Eine Berichtslinie verbindet eine Stelle der Bank mit einer Stelle in `SBR`, in beide Richtungen | Ziff. 1 a) |
+
+Ein Konflikt erscheint als roter Alarm „Regelungsabrede-Konflikt (OBS Saarbrücken)“ unter der Live-Erkennung, als roter
+Zähler in der Live-Erkennung und als Warnkasten „Rechtlicher Sonderprüfhinweis“ in der Management Summary von
+Druckvorschau, PDF, Word, Markdown und E-Mail. Die Alarme blockieren nichts. Extern geführte Stellen ohne Standort
+(`EXT`) zählen nicht als Stelle der Bank. Den Standort der OBS legt `OBS_LOCATION` in
+[betrvg.ts](./src/utils/betrvg.ts) fest, die Prüfung steht in `analyzeObsConflicts` in
+[governance.ts](./src/utils/governance.ts).
+
 ## Aufbau der Markdown-Datei
 
 - **YAML-Frontmatter:** Sitzungsdaten, Kennzahlen, die Liste der Prüfpunkte (`stellen_diff`) sowie der
   vollständige IST- und SOLL-Stand mit einer Zeile je Stelle. Dadurch bleibt der Verlauf in Git gut lesbar.
   Die Personalnummer steht als optionales Feld `personalnummer` in der Zeile der Stelle und fehlt, wenn keine
   gepflegt ist; ältere Dateien ohne dieses Feld lassen sich unverändert öffnen.
-- **Beschlussvorlage:** Management Summary, Tabelle der zustimmungspflichtigen Maßnahmen mit Feldern für die
-  Beschlussfassung, Prüfung der internen Ausschreibung, Führungsspannen, weitere Hinweise (mit Verbleibsanfragen
-  und Governance-Hinweisen), der SOLL-Baum als Textgrafik und ein Abschnitt für Sitzungsnotizen.
+- **Beschlussvorlage:** Management Summary (bei einem Konflikt mit der Konzern-Regelungsabrede mit rotem Warnkasten),
+  Tabelle der zustimmungspflichtigen Maßnahmen mit Feldern für die Beschlussfassung, Prüfung der internen
+  Ausschreibung, Führungsspannen, weitere Hinweise (mit Verbleibsanfragen und Governance-Hinweisen), der SOLL-Baum
+  als Textgrafik und ein Abschnitt für Sitzungsnotizen.
 
 ## Anpassen
 
 | Was                                        | Wo                                                                      |
 | ------------------------------------------ | ----------------------------------------------------------------------- |
-| Standorte mit BR-Zuständigkeit, Klarnamen  | `BR_LOCATIONS`, `LOCATION_LABELS` in [betrvg.ts](./src/utils/betrvg.ts) |
+| Standorte mit BR-Zuständigkeit (Wahlausschreiben 2026), Klarnamen | `BR_LOCATIONS`, `LOCATION_LABELS` in [betrvg.ts](./src/utils/betrvg.ts) |
+| Standort der OBS (Saarbrücken)             | `OBS_LOCATION` in [betrvg.ts](./src/utils/betrvg.ts)                    |
 | Weitere Schreibweisen von Standorten       | `LOCATION_SPELLINGS` in [betrvg.ts](./src/utils/betrvg.ts)              |
 | Schwelle der Führungsspanne                | `MAX_DIRECT_REPORTS` in [betrvg.ts](./src/utils/betrvg.ts)              |
 | Orientierungswert für Personalabbau        | `STAFF_REDUCTION_THRESHOLD` in [betrvg.ts](./src/utils/betrvg.ts)       |
@@ -222,7 +246,7 @@ Führungsstruktur aus unterstellten Stellen, und AT-Stellen sind in den Daten ni
 | Zuordnung von Personen zwischen IST und SOLL | `matchPersons` in [betrvg.ts](./src/utils/betrvg.ts)                  |
 | Kennzeichnungen für vakante Stellen        | `VACANCY_MARKER` in [betrvg.ts](./src/utils/betrvg.ts)                  |
 | Spaltenüberschriften der Schnelleingabe    | `HEADER_ALIASES` in [quickInput.ts](./src/utils/quickInput.ts)          |
-| Governance-Regeln und Fundstellen          | [governance.ts](./src/utils/governance.ts)                              |
+| Governance-Regeln, Fundstellen und OBS-Prüfung | [governance.ts](./src/utils/governance.ts)                          |
 | Zustandswechsel von IST und SOLL (Rückgängig, Abgleich von IST-Korrekturen) | [board.ts](./src/utils/board.ts) |
 | Formulierungen der Prüfhinweise            | [findingText.ts](./src/utils/findingText.ts)                            |
 | Inhalt und Texte der Beschlussvorlage      | [meetingDocument.ts](./src/utils/meetingDocument.ts), gilt für alle Formate |
@@ -258,3 +282,10 @@ Exportierte Vorlagen und HR-Exporte enthalten Personaldaten, in jedem Format:
   Dokumentnummer, Version, Stand und Seitenzahlen des internen Dokuments gehören nicht in dieses Repository. Auch die
   Paraphrasen bleiben interne Inhalte: Vor einer Veröffentlichung klären, ob sie öffentlich sein dürfen, andernfalls
   die Datei entfernen oder allgemein halten.
+- **Konzern-Regelungsabrede und Wahlausschreiben:** Die Prüfung der Konzern-Regelungsabrede (Texte in
+  [governance.ts](./src/utils/governance.ts), Warnkasten in [meetingDocument.ts](./src/utils/meetingDocument.ts))
+  verzichtet auf Klarnamen der Gesellschaften und auf den vollen Vertragstitel. Sie nennt nur „Bank SE“,
+  „Service-Gesellschaft (OBS)“, die Kurzbezeichnung der Regelungsabrede und die Ziffern 1 a) und 1 b). Die
+  Standortliste in [betrvg.ts](./src/utils/betrvg.ts) folgt dem Wahlausschreiben 2026. Auch diese Angaben können
+  intern sein: Vor einer Veröffentlichung klären, ob sie in ein öffentliches Repository und auf die öffentliche Seite
+  gehören, und keine weiteren Inhalte des Vertrags übernehmen.
