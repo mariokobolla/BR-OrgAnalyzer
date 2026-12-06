@@ -241,9 +241,9 @@ function internalOccupants(node: EmployeeNode): PositionOccupant[] {
 export interface CapabilityHeads {
   /** Interne Personen auf den Stellen des Blocks im IST */
   istHeads: number
-  /** Davon Personen auf Stellen, die bei „Bestand erhalten“ auf Abbau fallen */
+  /** Davon Personen auf Stellen, die bei „Bestand vorläufig fortschreiben“ (Listenreihenfolge) auf Abbau fallen */
   cutHeads: number
-  /** Davon Personen auf Stellen, die bei „Bestand erhalten“ auf Übergang (§ 613a BGB) fallen */
+  /** Davon Personen auf Stellen, die bei „Bestand vorläufig fortschreiben“ auf Übergang (§ 613a BGB) fallen */
   transferHeads: number
   /** Auf den Stellen von Abbau oder Übergang sitzen mehr Köpfe, als ihr Arbeitszeitanteil in FTE ergibt (Teilzeit) */
   headsExceedFte: boolean
@@ -266,8 +266,9 @@ function positionsOf(
 }
 
 /**
- * IST-Köpfe je Funktionsblock sowie die Köpfe, die bei der Ableitung „Bestand erhalten“ von Abbau und Übergang betroffen
- * wären (dieselbe Zuordnung der Stellen wie in `applyTomToSoll`). Schlüssel ist die Kennung des Funktionsblocks.
+ * IST-Köpfe je Funktionsblock sowie die Köpfe, die bei der Ableitung „Bestand vorläufig fortschreiben“ (`preserve`) von
+ * Abbau und Übergang betroffen wären (dieselbe Zuordnung der Stellen nach der Listenreihenfolge wie in `applyTomToSoll`).
+ * Das ist ein rechnerischer Anhaltswert, keine Auswahl von Personen. Schlüssel ist die Kennung des Funktionsblocks.
  */
 export function capabilityHeads(ist: OrgTree, capabilities: readonly TomCapability[]): Map<string, CapabilityHeads> {
   const nodes = indexTree(ist)
@@ -410,16 +411,45 @@ export function tomAlertText(summary: TomSummary): string | null {
 // Ableitung: SOLL-TOM → SOLL-Organisation und Mitarbeiter-Pool
 
 /**
- * - `preserve`: Der Bestand bleibt weitgehend erhalten. Je Funktionsblock bleiben Personen bis zum Verbleib-Volumen auf
- *   ihren Stellen; wessen Stelle auf Übergang oder Abbau fällt oder überzählig ist, kommt in den Pool.
- * - `tabulaRasa`: Simulation „Neubewerbung“. Statt der Personen entstehen so viele Vakanzen (§ 93 BetrVG), wie das TOM
- *   Verbleib und Aufbau vorsieht, und alle betroffenen Personen kommen in den Pool.
+ * - `affectedToPool` (Standard): Die Software wählt niemanden aus. Funktionsblöcke ohne Veränderung (und mit reinem
+ *   Aufbau) behalten alle Personen auf ihren Stellen. Ein verkleinerter, geteilter oder übergehender Block (siehe
+ *   `isCapabilityChanged`) wird geleert: Alle seine Personen kommen neutral in den Pool, ohne Kennzeichen „Übergang“,
+ *   und im SOLL entstehen so viele Vakanzen (§ 93 BetrVG), wie das TOM an Verbleib und Aufbau vorsieht. Wer bleibt und
+ *   wer geht, ist danach in einer fairen Auswahl zu entscheiden.
+ * - `preserve`: Der Bestand wird vorläufig fortgeschrieben. Je Funktionsblock bleiben Personen bis zum Verbleib-Volumen
+ *   in der Listenreihenfolge auf ihren Stellen; wessen Stelle auf Übergang oder Abbau fällt oder überzählig ist, kommt
+ *   in den Pool. Das ist ein technischer Vorschlag, keine Auswahlentscheidung (siehe `TOM_PRESERVE_WARNING`).
+ * - `tabulaRasa`: Simulation „Neubewerbung“ im ganzen Haus. Statt der Personen entstehen so viele Vakanzen (§ 93
+ *   BetrVG), wie das TOM Verbleib und Aufbau vorsieht, und alle Personen kommen in den Pool, auch aus unveränderten
+ *   Blöcken; Führungsstellen bleiben auf Wunsch direkt besetzt.
  */
-export type TomApplyMode = 'preserve' | 'tabulaRasa'
+export type TomApplyMode = 'affectedToPool' | 'preserve' | 'tabulaRasa'
 
+/** Voreinstellung bei „In SOLL-Organisation & Pool überführen“: Es wird niemand nach der Listenreihenfolge ausgewählt. */
+export const DEFAULT_TOM_APPLY_MODE: TomApplyMode = 'affectedToPool'
+
+/** Bezeichnungen der Modi in der Oberfläche, in der Reihenfolge der Auswahl. */
 export const TOM_APPLY_MODE_LABELS: Readonly<Record<TomApplyMode, string>> = {
-  preserve: 'Bestand erhalten (Stellen zuordnen, Überhang in Pool)',
-  tabulaRasa: 'Tabula Rasa / Neubewerbung simulieren (Vakanzen § 93 + alle MA in Pool)',
+  affectedToPool: 'Betroffene Blöcke neutral in den Pool (Empfohlen)',
+  preserve: 'Bestand vorläufig fortschreiben (Listenreihenfolge)',
+  tabulaRasa: 'Komplett Tabula Rasa (alle Nicht-Führungskräfte in Pool)',
+}
+
+/** Warnhinweis zu `preserve`: Die Zuordnung der Personen folgt nur der Reihenfolge im Organigramm. */
+export const TOM_PRESERVE_WARNING =
+  'Technischer Vorschlag nach Listenreihenfolge – ersetzt keine Sozialauswahl / § 613a-Zuordnung!'
+
+/**
+ * Verändert die Planung den Funktionsblock? Ja, sobald Abbau oder Übergang vorgesehen sind oder weniger Volumen in der
+ * Bank SE verbleibt, als im IST vorhanden ist: Der Block wird verkleinert, geteilt oder geht über. Voller Verbleib lässt
+ * die Personen des Blocks unberührt, auch bei zusätzlichem Aufbau (neue Stellen).
+ */
+export function isCapabilityChanged(capability: TomCapability): boolean {
+  return (
+    capability.sollCutFte > 0 ||
+    capability.sollTransferFte > 0 ||
+    roundFte(capability.sollKeepFte) < roundFte(capability.istFte)
+  )
 }
 
 export interface TomApplyOptions {
@@ -433,9 +463,9 @@ export interface TomApplyResult {
   sollPool: PoolPerson[]
   /** Neu angelegte vakante Stellen (§ 93 BetrVG) */
   newVacancyIds: string[]
-  /** Bestehende Stellen, die bei `tabulaRasa` zur Vakanz werden; ihre Person liegt im Pool */
+  /** Bestehende Stellen, die bei `affectedToPool` und `tabulaRasa` zur Vakanz werden; ihre Person liegt im Pool */
   vacatedIds: string[]
-  /** Hinweise zur Umsetzung, z. B. gerundete Stellenzahl oder nicht zugeordnete FTE */
+  /** Hinweise zur Umsetzung, z. B. betroffene Funktionsblöcke, gerundete Stellenzahl oder nicht zugeordnete FTE */
   notes: string[]
 }
 
@@ -503,18 +533,35 @@ function idGenerator(ist: OrgTree): () => string {
   }
 }
 
+/** Planänderung eines Funktionsblocks in Worten, z. B. „Verbleib 3,0 von 4,0 FTE, Abbau 1,0 FTE“. */
+function describePlan(capability: TomCapability): string {
+  return [
+    `Verbleib ${formatFte(capability.sollKeepFte)} von ${formatFte(capability.istFte)} FTE`,
+    capability.sollTransferFte > 0 ? `Übergang § 613a ${formatFte(capability.sollTransferFte)} FTE` : '',
+    capability.sollCutFte > 0 ? `Abbau ${formatFte(capability.sollCutFte)} FTE` : '',
+  ]
+    .filter(Boolean)
+    .join(', ')
+}
+
 /**
  * Leitet aus dem SOLL-TOM die SOLL-Organisation und den Mitarbeiter-Pool ab (siehe `TomApplyMode`). Ausgangspunkt ist
  * das IST; Stellen, die zu keinem Funktionsblock gehören (auch externe), bleiben unverändert.
  *
- * Je Funktionsblock werden die Stellen nach den Mengen Verbleib, Übergang und Abbau zugeordnet: die besetzten zuerst,
- * jeweils in der Reihenfolge des Organigramms. Das ist eine rechnerische Zuordnung und keine Sozialauswahl
- * (§ 1 Abs. 3 KSchG). Eine Stelle zählt ganz: Bei Bruchteilen wird auf ganze Stellen gerundet (bei genau halber Stelle
- * zugunsten des Verbleibs). Fehlt Stellenvolumen für Verbleib und Aufbau, entstehen neue Vakanzen (§ 93 BetrVG) unter
- * der Führungskraft der Stellen des Blocks, sonst unter der obersten Stelle der Abteilung.
+ * Im Standardmodus `affectedToPool` bleiben die Personen unveränderter Funktionsblöcke auf ihren Stellen. In einem
+ * veränderten Block (siehe `isCapabilityChanged`) wird niemand ausgewählt: Alle seine Personen kommen neutral in den Pool,
+ * und so viele Stellen des Blocks, wie das TOM an Verbleib vorsieht, bleiben als Vakanz stehen. Welche Stellen das sind,
+ * richtet sich nur nach der Reihenfolge im Organigramm (besetzte vor vakanten); das betrifft Stellen, nicht Personen.
  *
- * Personen, deren Stelle entfällt, kommen mit einem Hinweis in den Pool. Wer im Betriebsübergang übergeht
- * (`preserve`), ist als Übergang gekennzeichnet und zählt nicht als Verbleibsanfrage. Keine Person geht verloren.
+ * Bei `preserve` und `tabulaRasa` werden die Stellen eines Blocks nach den Mengen Verbleib, Übergang und Abbau
+ * zugeordnet: die besetzten zuerst, jeweils in der Reihenfolge des Organigramms. Das ist eine rechnerische Zuordnung und
+ * keine Sozialauswahl (§ 1 Abs. 3 KSchG). Eine Stelle zählt ganz: Bei Bruchteilen wird auf ganze Stellen gerundet (bei
+ * genau halber Stelle zugunsten des Verbleibs). Fehlt Stellenvolumen für Verbleib und Aufbau, entstehen neue Vakanzen
+ * (§ 93 BetrVG) unter der Führungskraft der Stellen des Blocks, sonst unter der obersten Stelle der Abteilung.
+ *
+ * Personen, deren Stelle entfällt, kommen mit einem Hinweis in den Pool. Nur bei `preserve` ist, wer im
+ * Betriebsübergang übergeht, als Übergang gekennzeichnet und zählt nicht als Verbleibsanfrage. Keine Person geht
+ * verloren.
  */
 export function applyTomToSoll(
   ist: OrgTree,
@@ -533,6 +580,8 @@ export function applyTomToSoll(
   const notes: string[] = []
   const claimed = new Set<string>()
   const additions: { capability: TomCapability; fte: number }[] = []
+  /** Funktionsblöcke, deren Personen bei `affectedToPool` neutral im Pool liegen */
+  const affectedNames: string[] = []
 
   for (const capability of capabilities) {
     const label = `Funktionsblock „${capability.name}“`
@@ -549,10 +598,15 @@ export function applyTomToSoll(
       )
     }
 
+    // Standardmodus: Nur ein veränderter Block wird geleert, jeder andere behält seine Personen.
+    const neutral = options.mode === 'affectedToPool' && isCapabilityChanged(capability)
+    const untouched = options.mode === 'affectedToPool' && !neutral
     // Tabula Rasa gilt nicht für Führungsstellen, wenn sie direkt erhalten bleiben sollen.
     const leaders = positions.length > 0 && positions.every(isLeadPosition)
-    const rasa = options.mode === 'tabulaRasa' && !(leaders && keepLeaders)
-    const { keep, transfer, cut } = allocate(positions, capability.sollKeepFte, capability.sollTransferFte)
+    const rasa = neutral || (options.mode === 'tabulaRasa' && !(leaders && keepLeaders))
+    const { keep, transfer, cut } = untouched
+      ? { keep: positions, transfer: [], cut: [] }
+      : allocate(positions, capability.sollKeepFte, capability.sollTransferFte)
     const pooledInBlock: PoolPerson[] = []
     const pool = (node: EmployeeNode, note: string, isTransfer = false) => {
       for (const occupant of getNodeOccupants(node)) {
@@ -563,8 +617,17 @@ export function applyTomToSoll(
     }
 
     if (rasa) {
-      const vacantNote = `Neubewerbung simuliert (Tabula Rasa), ${label}: Die Stelle wird neu ausgeschrieben (§ 93 BetrVG).`
-      const dissolvedNote = `Neubewerbung simuliert (Tabula Rasa), ${label}: Die Stelle entfällt laut SOLL-TOM (Übergang bzw. Abbau).`
+      // Bei `affectedToPool` kennzeichnet nichts eine Person vorab als Übergang oder Abbau: Alle Personen des Blocks liegen
+      // mit demselben Hinweis im Pool.
+      const neutralNote =
+        `${label} laut SOLL-TOM verändert (${describePlan(capability)}): neutral im Pool, keine Vorauswahl – ` +
+        'die Zuordnung steht aus (§ 95 BetrVG, § 1 Abs. 3 KSchG).'
+      const vacantNote = neutral
+        ? neutralNote
+        : `Neubewerbung simuliert (Tabula Rasa), ${label}: Die Stelle wird neu ausgeschrieben (§ 93 BetrVG).`
+      const dissolvedNote = neutral
+        ? neutralNote
+        : `Neubewerbung simuliert (Tabula Rasa), ${label}: Die Stelle entfällt laut SOLL-TOM (Übergang bzw. Abbau).`
       for (const node of keep) {
         pool(node, vacantNote)
         if (!isVacant(node)) vacated.add(node.id)
@@ -573,6 +636,7 @@ export function applyTomToSoll(
         pool(node, dissolvedNote)
         removed.add(node.id)
       }
+      if (neutral && pooledInBlock.length > 0) affectedNames.push(capability.name)
     } else {
       const transferNote = `Übergang an die Käufer-Gesellschaft laut SOLL-TOM (§ 613a BGB), ${label}.`
       const cutNote = `Netto-Abbau laut SOLL-TOM, ${label}: keine Planstelle mehr im SOLL.`
@@ -598,12 +662,23 @@ export function applyTomToSoll(
 
     const seats = sumFte(keep.map(positionCapacityOf))
     const wanted = sumFte([capability.sollKeepFte, capability.sollNewFte])
-    if (roundFte(seats - capability.sollKeepFte) > 0) {
+    // Ein unveränderter Block rundet nichts: Seine Stellen bleiben alle bestehen.
+    if (!untouched && roundFte(seats - capability.sollKeepFte) > 0) {
       notes.push(
         `${label}: Auf ganze Stellen gerundet – ${formatFte(seats)} statt ${formatFte(capability.sollKeepFte)} FTE Verbleib.`,
       )
     }
     if (roundFte(wanted - seats) > 0) additions.push({ capability, fte: roundFte(wanted - seats) })
+  }
+
+  if (options.mode === 'affectedToPool' && capabilities.length > 0) {
+    notes.unshift(
+      affectedNames.length === 0
+        ? 'Kein Funktionsblock mit Personen wird verkleinert, geteilt oder übergeben: Alle Personen bleiben auf ihren Stellen.'
+        : `Betroffene Funktionsblöcke (alle Personen neutral im Pool, keine Vorauswahl): ${affectedNames.map((name) => `„${name}“`).join(', ')}. ` +
+            'Die Vakanzen liegen auf Stellen dieser Blöcke in der Reihenfolge des Organigramms; wer sie besetzt, steht noch aus. ' +
+            'In den übrigen Funktionsblöcken bleiben alle Personen auf ihren Stellen.',
+    )
   }
 
   /** Nächsthöhere Stelle, die es im SOLL gibt. */

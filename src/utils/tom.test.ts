@@ -9,11 +9,15 @@ import { getNodeOccupants, positionCapacityOf } from './occupancy.ts'
 import { parseQuickInput } from './quickInput.ts'
 import { flattenTree, indexTree } from './tree.ts'
 import {
+  DEFAULT_TOM_APPLY_MODE,
+  TOM_APPLY_MODE_LABELS,
+  TOM_PRESERVE_WARNING,
   applyTomToSoll,
   capabilityBalance,
   capabilityDifference,
   capabilityHeads,
   functionCore,
+  isCapabilityChanged,
   isLeadPosition,
   newCapability,
   nextCapabilityId,
@@ -22,6 +26,7 @@ import {
   summarizeTom,
   tomAlertText,
   updateCapability,
+  type TomApplyMode,
 } from './tom.ts'
 import { buildTree, toRecords, updateNode } from './treeEdit.ts'
 
@@ -435,6 +440,150 @@ describe('applyTomToSoll: Tabula Rasa (Neubewerbung)', () => {
   })
 })
 
+describe('applyTomToSoll: Betroffene Blöcke neutral in den Pool (affectedToPool)', () => {
+  const result = applyTomToSoll(IST, SAMPLE_TOM, { mode: 'affectedToPool' })
+  const CAP02_NOTE =
+    'Funktionsblock „Inlands- & SEPA-Zahlungsverkehr“ laut SOLL-TOM verändert (Verbleib 3,0 von 4,0 FTE, Abbau 1,0 FTE): ' +
+    'neutral im Pool, keine Vorauswahl – die Zuordnung steht aus (§ 95 BetrVG, § 1 Abs. 3 KSchG).'
+
+  it('bietet drei Modi mit festen Bezeichnungen; der empfohlene ist die Voreinstellung', () => {
+    expect(DEFAULT_TOM_APPLY_MODE).toBe('affectedToPool')
+    expect(Object.entries(TOM_APPLY_MODE_LABELS)).toEqual([
+      ['affectedToPool', 'Betroffene Blöcke neutral in den Pool (Empfohlen)'],
+      ['preserve', 'Bestand vorläufig fortschreiben (Listenreihenfolge)'],
+      ['tabulaRasa', 'Komplett Tabula Rasa (alle Nicht-Führungskräfte in Pool)'],
+    ])
+    expect(TOM_PRESERVE_WARNING).toBe('Technischer Vorschlag nach Listenreihenfolge – ersetzt keine Sozialauswahl / § 613a-Zuordnung!')
+  })
+
+  it('lässt Führung und unveränderte Blöcke sitzen und leert nur die veränderten: 3 besetzt, 3 Vakanzen', () => {
+    expect(ids(result.soll)).toEqual(['ZV01', 'ZV02', 'ZV03', 'ZV04', 'ZV09', 'ZV10'])
+    const nodes = flattenTree(result.soll)
+    // ZV01 (Führung) und ZV09/ZV10 (Auslands-ZV) sind unverändert und behalten ihre Personen.
+    expect(nodes.filter((node) => node.name !== '').map((node) => [node.id, node.name])).toEqual([
+      ['ZV01', 'Martin Leiter'],
+      ['ZV09', 'Stefan Braun'],
+      ['ZV10', 'Julia Hartmann'],
+    ])
+    // Verbleib 3,0 im Inlandsblock: drei seiner Stellen bleiben als Vakanz; der Kreditblock hat keinen Verbleib.
+    const vacancies = nodes.filter((node) => node.name === '')
+    expect(vacancies.map((node) => node.id)).toEqual(['ZV02', 'ZV03', 'ZV04'])
+    expect(vacancies.every((node) => node.personnelNumber === undefined)).toBe(true)
+    expect(result.vacatedIds).toEqual(['ZV02', 'ZV03', 'ZV04'])
+    expect(result.newVacancyIds).toEqual([])
+    expect(fteSum(result.soll)).toBe(6)
+    // Das IST bleibt unberührt.
+    expect(ids(IST)).toHaveLength(10)
+  })
+
+  it('legt alle Personen der betroffenen Blöcke neutral in den Pool, ohne jemanden als Übergang zu kennzeichnen', () => {
+    expect(result.sollPool.map((person) => [person.oldNodeId, person.name])).toEqual([
+      ['ZV02', 'Sabine Schulz'],
+      ['ZV03', 'Thomas Becker'],
+      ['ZV04', 'Laura Hoffmann'],
+      ['ZV05', 'Jan Klein'],
+      ['ZV06', 'Petra Richter'],
+      ['ZV07', 'Lukas Wolf'],
+      ['ZV08', 'Nina Neumann'],
+    ])
+    // Auch Petra und Lukas (Kreditblock mit 2,0 FTE Übergang) tragen kein Kennzeichen „Übergang § 613a“.
+    expect(result.sollPool.some((person) => person.transfer)).toBe(false)
+    expect(result.sollPool[3]).toEqual({
+      oldNodeId: 'ZV05',
+      name: 'Jan Klein',
+      personnelNumber: 'b20005',
+      oldTitle: 'Sachbearbeiter Inlands- & SEPA-Zahlungsverkehr',
+      oldGrade: 8,
+      oldLocation: 'FRA',
+      oldDepartment: 'Zahlungsverkehr',
+      isInternal: true,
+      note: CAP02_NOTE,
+    })
+    expect(result.sollPool.slice(0, 4).every((person) => person.note === CAP02_NOTE)).toBe(true)
+    expect(result.sollPool[4].note).toBe(
+      'Funktionsblock „Kredit- & Darlehensabwicklung ZV“ laut SOLL-TOM verändert (Verbleib 0,0 von 3,0 FTE, Übergang § 613a 2,0 FTE, Abbau 1,0 FTE): ' +
+        'neutral im Pool, keine Vorauswahl – die Zuordnung steht aus (§ 95 BetrVG, § 1 Abs. 3 KSchG).',
+    )
+  })
+
+  it('nennt in der Meldung die betroffenen Blöcke und ergibt einen gültigen Baum ohne verlorene Personen', () => {
+    expect(result.notes).toEqual([
+      'Betroffene Funktionsblöcke (alle Personen neutral im Pool, keine Vorauswahl): „Inlands- & SEPA-Zahlungsverkehr“, ' +
+        '„Kredit- & Darlehensabwicklung ZV“. Die Vakanzen liegen auf Stellen dieser Blöcke in der Reihenfolge des Organigramms; ' +
+        'wer sie besetzt, steht noch aus. In den übrigen Funktionsblöcken bleiben alle Personen auf ihren Stellen.',
+    ])
+    expect(buildTree(toRecords(result.soll)).issues).toEqual([])
+    const inSoll = flattenTree(result.soll).map((node) => node.personnelNumber)
+    const inPool = result.sollPool.map((person) => person.personnelNumber)
+    expect([...inSoll.filter((number) => number !== undefined), ...inPool].sort()).toEqual(
+      flattenTree(IST).map((node) => node.personnelNumber).sort(),
+    )
+  })
+
+  it('zählt alle sieben als offene Verbleibsanfragen und stellt sie den drei Vakanzen gegenüber', () => {
+    const { findings } = analyzeDiff(IST, result.soll, result.sollPool)
+    expect(findings.filter((finding) => finding.kind === 'VERBLEIB_POOL')).toHaveLength(7)
+    expect(countStaffReduction(findings, IST)).toBe(7)
+    expect(checkContinuedEmployment(findings, result.soll)?.detail).toBe(
+      '7 Mitarbeitende ohne Planstelle im Pool gegenüber 3 unbesetzten Vakanzen im SOLL.',
+    )
+    // Wer sitzen bleibt, löst keinen Befund aus.
+    expect(findings.filter((finding) => ['ZV01', 'ZV09', 'ZV10'].includes(finding.nodeId))).toEqual([])
+  })
+
+  it('wählt niemanden nach der Listenreihenfolge aus, „Bestand vorläufig fortschreiben“ dagegen schon', () => {
+    const reversed = SAMPLE_TOM.map((capability) => ({ ...capability, sourceNodeIds: [...capability.sourceNodeIds].reverse() }))
+    const inPool = (mode: TomApplyMode, tom: readonly TomCapability[]) =>
+      applyTomToSoll(IST, tom, { mode })
+        .sollPool.map((person) => person.name)
+        .sort()
+
+    expect(inPool('affectedToPool', reversed)).toEqual(inPool('affectedToPool', SAMPLE_TOM))
+    expect(inPool('affectedToPool', SAMPLE_TOM)).toHaveLength(7)
+    expect(inPool('preserve', reversed)).not.toEqual(inPool('preserve', SAMPLE_TOM))
+  })
+
+  it('lässt bei einem unveränderten TOM alles stehen, Tabula Rasa leert dagegen auch unveränderte Blöcke', () => {
+    const unchanged = reverseEngineerTom(IST)
+    expect(unchanged.some(isCapabilityChanged)).toBe(false)
+    const same = applyTomToSoll(IST, unchanged, { mode: 'affectedToPool' })
+
+    expect(same.soll).toEqual(IST)
+    expect(same.sollPool).toEqual([])
+    expect(same.vacatedIds).toEqual([])
+    expect(same.newVacancyIds).toEqual([])
+    expect(same.notes).toEqual(['Kein Funktionsblock mit Personen wird verkleinert, geteilt oder übergeben: Alle Personen bleiben auf ihren Stellen.'])
+    expect(applyTomToSoll(IST, unchanged, { mode: 'tabulaRasa' }).sollPool).toHaveLength(9)
+    expect(applyTomToSoll([], [], { mode: 'affectedToPool' })).toEqual({ soll: [], sollPool: [], newVacancyIds: [], vacatedIds: [], notes: [] })
+  })
+
+  it('legt bei geteilten Stellen alle Köpfe der betroffenen Blöcke in den Pool', () => {
+    const { ist, tom } = SAMPLE_PART_TIME_BANK
+    const shared = applyTomToSoll(ist, tom, { mode: 'affectedToPool' })
+
+    expect(ids(shared.soll)).toEqual(['ZV01', 'ZV02', 'ZV03', 'ZV04', 'ZV09', 'ZV10'])
+    expect(shared.sollPool.map((person) => [person.oldNodeId, person.name, person.fte])).toEqual([
+      ['ZV02', 'Sabine Schulz', undefined],
+      ['ZV03', 'Thomas Becker', undefined],
+      ['ZV04', 'Laura Hoffmann', 0.6],
+      ['ZV04', 'Jonas Richter', 0.4],
+      ['ZV05', 'Jan Klein', undefined],
+      ['ZV06', 'Petra Richter', undefined],
+      ['ZV07', 'Lukas Wolf', undefined],
+      ['ZV08', 'Nina Neumann', 0.8],
+      ['ZV08', 'Mia Weber', 0.2],
+    ])
+    expect(shared.notes.slice(1)).toEqual([
+      'Funktionsblock „Inlands- & SEPA-Zahlungsverkehr“: Wegen Teilzeit sind mehr Köpfe als FTE betroffen – 5 Personen (4,0 FTE) kommen in den Pool.',
+      'Funktionsblock „Kredit- & Darlehensabwicklung ZV“: Wegen Teilzeit sind mehr Köpfe als FTE betroffen – 4 Personen (3,0 FTE) kommen in den Pool.',
+    ])
+    const { findings } = analyzeDiff(ist, shared.soll, shared.sollPool)
+    expect(checkContinuedEmployment(findings, shared.soll)?.detail).toBe(
+      '9 Mitarbeitende ohne Planstelle im Pool gegenüber 3 unbesetzten Vakanzen im SOLL.',
+    )
+  })
+})
+
 describe('applyTomToSoll: Rundung, neue Stellen und Sonderfälle', () => {
   const ORG = tree(`
 ID;Name;Titel;Standort;Grade;Abteilung;Manager-ID;Personalnummer;FTE
@@ -581,6 +730,63 @@ B1;Bea;Referent Recht;FRA;L1;INT
     expect(ids(result.soll)).toEqual(['L1', 'A1', 'A3', 'A4', 'A5'])
     expect(result.newVacancyIds).toEqual(['A5'])
     expect(result.sollPool.map((person) => person.oldNodeId)).toEqual(['A2'])
+  })
+
+  it('affectedToPool: erkennt einen veränderten Funktionsblock an Abbau, Übergang oder weniger Verbleib als im IST', () => {
+    expect(isCapabilityChanged(zinsen)).toBe(false)
+    // Reiner Aufbau und mehr Verbleib als im IST verändern die vorhandenen Personen nicht.
+    expect(isCapabilityChanged({ ...zinsen, sollNewFte: 2 })).toBe(false)
+    expect(isCapabilityChanged({ ...zinsen, sollKeepFte: 5 })).toBe(false)
+    expect(isCapabilityChanged({ ...zinsen, sollKeepFte: 3, sollCutFte: 1 })).toBe(true)
+    expect(isCapabilityChanged({ ...zinsen, sollKeepFte: 4, sollTransferFte: 0.5 })).toBe(true)
+    expect(isCapabilityChanged({ ...zinsen, sollKeepFte: 3.5 })).toBe(true)
+  })
+
+  it('affectedToPool: lässt bei reinem Aufbau alle Personen sitzen und legt nur Vakanzen an', () => {
+    const grown = applyTomToSoll(ORG, plan({ sollNewFte: 2 }), { mode: 'affectedToPool' })
+
+    expect(ids(grown.soll)).toEqual(['L1', 'A1', 'A2', 'A3', 'A4', 'A5', 'A6'])
+    expect(grown.newVacancyIds).toEqual(['A5', 'A6'])
+    expect(grown.sollPool).toEqual([])
+    expect(grown.vacatedIds).toEqual([])
+    expect(flattenTree(grown.soll).filter((node) => node.name === '').map((node) => node.id)).toEqual(['A5', 'A6'])
+    expect(grown.notes).toEqual(['Kein Funktionsblock mit Personen wird verkleinert, geteilt oder übergeben: Alle Personen bleiben auf ihren Stellen.'])
+  })
+
+  it('affectedToPool: behandelt weniger Verbleib als im IST auch ohne eingetragenen Abbau als Veränderung', () => {
+    const open = applyTomToSoll(ORG, plan({ sollKeepFte: 2 }), { mode: 'affectedToPool' })
+
+    // Niemand wird ausgewählt: Alle vier liegen im Pool, zwei der Stellen bleiben als Vakanz.
+    expect(open.sollPool.map((person) => person.oldNodeId)).toEqual(['A1', 'A2', 'A3', 'A4'])
+    expect(ids(open.soll)).toEqual(['L1', 'A1', 'A2'])
+    expect(open.vacatedIds).toEqual(['A1', 'A2'])
+    expect(open.notes).toContain('Funktionsblock „Zinsen“: 2,0 FTE sind keinem Ziel zugeordnet und gelten als Abbau.')
+  })
+
+  it('affectedToPool: legt so viele Vakanzen an, wie Verbleib und Aufbau zusammen vorsehen', () => {
+    const result = applyTomToSoll(ORG, plan({ sollKeepFte: 3, sollCutFte: 1, sollNewFte: 1 }), { mode: 'affectedToPool' })
+
+    expect(flattenTree(result.soll).filter((node) => node.name === '').map((node) => node.id)).toEqual(['A1', 'A2', 'A3', 'A5'])
+    expect(result.vacatedIds).toEqual(['A1', 'A2', 'A3'])
+    expect(result.newVacancyIds).toEqual(['A5'])
+    expect(result.sollPool.map((person) => person.oldNodeId)).toEqual(['A1', 'A2', 'A3', 'A4'])
+  })
+
+  it('affectedToPool: kennzeichnet auch bei vollständigem Übergang eines Blocks niemanden vorab', () => {
+    const result = applyTomToSoll(ORG, plan({ sollKeepFte: 0, sollTransferFte: 4 }), { mode: 'affectedToPool' })
+
+    expect(ids(result.soll)).toEqual(['L1'])
+    expect(result.sollPool).toHaveLength(4)
+    expect(result.sollPool.some((person) => person.transfer)).toBe(false)
+    expect(result.sollPool[0].note).toContain('Verbleib 0,0 von 4,0 FTE, Übergang § 613a 4,0 FTE')
+  })
+
+  it('affectedToPool: leert auch einen veränderten Führungsblock; „Führungsstellen direkt besetzt“ gilt nur bei Tabula Rasa', () => {
+    const result = applyTomToSoll(ORG, [{ ...lead, sollKeepFte: 0, sollCutFte: 1 }, zinsen], { mode: 'affectedToPool', keepLeaders: true })
+
+    expect(ids(result.soll)).toEqual(['A1', 'A2', 'A3', 'A4'])
+    expect(result.sollPool.map((person) => person.oldNodeId)).toEqual(['L1'])
+    expect(flattenTree(result.soll).every((node) => node.name !== '')).toBe(true)
   })
 
   it('kommt mit leerem TOM und leerer Organisation zurecht', () => {

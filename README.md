@@ -215,8 +215,9 @@ höchstens 1,0 je Stelle); die Befunde und der Schwellenwert nach § 111 BetrVG 
 
 **Köpfe und FTE:** Das Arbeitsrecht (§§ 99, 102, 111 BetrVG, § 17 KSchG) zählt Köpfe, die Planung rechnet in FTE. Auf 2,0 FTE
 können vier Teilzeitkräfte sitzen. Der TOM-Designer zeigt deshalb neben dem IST-FTE die **IST-Köpfe (Headcount)**: in der
-Leiste über den Blöcken, mit den von Abbau und Übergang betroffenen Köpfen („Betroffene Köpfe: 3 im Abbau · 2 im Übergang“,
-berechnet wie bei „Bestand erhalten“), und an jedem Block unter dem IST-FTE („4 Köpfe“). Sitzen auf den Stellen im Abbau oder
+Leiste über den Blöcken, mit den von Abbau und Übergang betroffenen Köpfen („Betroffene Köpfe: 3 im Abbau · 2 im Übergang“),
+und an jedem Block unter dem IST-FTE („4 Köpfe“). Die betroffenen Köpfe folgen der Listenreihenfolge wie bei „Bestand
+vorläufig fortschreiben“; sie sind ein Anhaltswert und wählen niemanden aus. Sitzen auf den Stellen im Abbau oder
 Übergang wegen Teilzeit mehr Köpfe als FTE, nennt der gelbe Hinweis die Personen („Wegen Teilzeit sind mehr Köpfe als FTE
 betroffen: 3 Personen im Abbau (2,0 FTE) …“). Die Beschlussvorlage setzt die Köpfe in die IST-Spalte („4,0 (5 Köpfe)“),
 aber nur dort, wo sie vom FTE abweichen; Dateien ohne Teilzeit bleiben unverändert.
@@ -244,35 +245,52 @@ Satz, dass ein erzwungenes Bewerbungsverfahren keine Sozialauswahl (§ 1 Abs. 3 
 Abschnitt 7 in der Vorlage, sobald ein TOM vorhanden ist (siehe [Aufbau der Markdown-Datei](#aufbau-der-markdown-datei)).
 
 **In SOLL-Organisation & Pool überführen** erzeugt aus dem IST und dem SOLL-TOM das SOLL samt Mitarbeiter-Pool und ersetzt
-den bisherigen Stand (Rückfrage, wenn das SOLL vom IST abweicht; „Rückgängig“ stellt ihn wieder her). Zwei Modi:
+den bisherigen Stand (Rückfrage, wenn das SOLL vom IST abweicht; „Rückgängig“ stellt ihn wieder her). Drei Modi:
 
-- *Bestand erhalten:* Je Funktionsblock bleiben die besetzten Stellen in der Reihenfolge des Baums bis zum
-  Verbleib-Volumen. Die nächsten Stellen entfallen für den Übergang, der Rest für den Abbau; vakante Stellen entfallen
-  zuerst. Die Personen der entfallenen Stellen kommen in den Pool, die Übergangsfälle mit dem Kennzeichen „Übergang
-  § 613a“. Neuaufbau und fehlende Plätze entstehen als Vakanz (§ 93) unter der Führungskraft der Stellen des Blocks;
-  Unterstellte entfallener Führungsstellen rücken auf.
-- *Tabula Rasa / Neubewerbung simulieren:* Statt der Personen entstehen so viele Vakanzen (§ 93), wie das TOM an Verbleib
-  und Aufbau vorsieht; alle Betroffenen kommen in den Pool. Auf Wunsch bleiben die Führungsstellen direkt besetzt
-  (Voreinstellung). Das Ergebnis zeigt die Lage nach einem freiwilligen Bewerbungsverfahren: wenige Vakanzen, viele
-  Personen im Pool.
+- *Betroffene Blöcke neutral in den Pool (empfohlen, Voreinstellung):* Die Software wählt niemanden aus. Ein Funktionsblock
+  gilt als **verändert**, sobald das TOM Abbau oder Übergang vorsieht oder weniger Volumen in der Bank SE verbleibt, als das
+  IST hat (Abbau > 0, Übergang > 0 oder Verbleib < IST). **Unveränderte Blöcke**, auch bei zusätzlichem Aufbau, behalten alle
+  Personen auf ihren Stellen; unbeteiligte Teams werden nicht geleert. Bei einem **veränderten Block** kommen *alle* seine
+  Personen neutral in den Pool: ohne Kennzeichen „Übergang § 613a“ und mit dem Hinweis, dass die Zuordnung noch aussteht
+  (§ 95 BetrVG, § 1 Abs. 3 KSchG). Im SOLL entstehen so viele Vakanzen (§ 93), wie das TOM an Verbleib und Aufbau vorsieht:
+  Stellen des Blocks bleiben als Vakanz stehen, fehlende Plätze entstehen neu unter der Führungskraft der Stellen des
+  Blocks. Welche Stellen das sind, richtet sich nur nach der Reihenfolge im Organigramm (besetzte vor vakanten) und betrifft
+  Stellen, nicht Personen. Wer auf den Vakanzen bleibt, entscheidet die anschließende Zuordnung im Organigramm per Drag &
+  Drop oder über „Stelle zuweisen“ im Mitarbeiter-Pool. Die Meldung nach der Überführung nennt die betroffenen Blöcke.
+- *Bestand vorläufig fortschreiben (Listenreihenfolge):* Je Funktionsblock bleiben die besetzten Stellen in der Reihenfolge
+  des Baums bis zum Verbleib-Volumen. Die nächsten Stellen entfallen für den Übergang, der Rest für den Abbau; vakante
+  Stellen entfallen zuerst. Die Personen der entfallenen Stellen kommen in den Pool, die Übergangsfälle mit dem Kennzeichen
+  „Übergang § 613a“. Neuaufbau und fehlende Plätze entstehen als Vakanz (§ 93) unter der Führungskraft der Stellen des
+  Blocks; Unterstellte entfallener Führungsstellen rücken auf. Die Oberfläche warnt: „Technischer Vorschlag nach
+  Listenreihenfolge – ersetzt keine Sozialauswahl / § 613a-Zuordnung!“
+- *Komplett Tabula Rasa (alle Nicht-Führungskräfte in Pool):* Für flächendeckende Bewerbungsverfahren. Statt der Personen
+  entstehen so viele Vakanzen (§ 93), wie das TOM an Verbleib und Aufbau vorsieht; alle Personen kommen in den Pool, auch
+  aus unveränderten Blöcken. Auf Wunsch bleiben die Führungsstellen direkt besetzt (Voreinstellung, nur in diesem Modus
+  wählbar). Das Ergebnis zeigt die Lage nach einem freiwilligen Bewerbungsverfahren: wenige Vakanzen, viele Personen im Pool.
 
 Stellen zählen dabei ganz: Bruchteile werden gerundet (genau eine halbe Stelle zählt zum Verbleib), nicht zugeordnetes
-Volumen gilt als Abbau, und beides meldet die Überführung als Hinweis. **Die Zuordnung der Personen ist eine Rechenregel,
-keine Auswahlentscheidung:** Sie ersetzt weder die Auswahlrichtlinien (§ 95 BetrVG) noch die Sozialauswahl
-(§ 1 Abs. 3 KSchG). Personen mit vorgesehenem Übergang zählen nicht als Verbleibsanfragen (§ 111) und nicht für den
-Hinweis zur Weiterbeschäftigung, weil sie nicht in der Bank SE bleiben sollen; der Pool nennt sie gesondert.
+Volumen gilt als Abbau, und beides meldet die Überführung als Hinweis. **Nur bei „Bestand vorläufig fortschreiben“
+entscheidet die Listenreihenfolge, welche Personen bleiben:** Das ist ein technischer Vorschlag und ersetzt weder die
+Auswahlrichtlinien (§ 95 BetrVG) noch die Sozialauswahl (§ 1 Abs. 3 KSchG) noch die Zuordnung nach § 613a BGB. Personen mit
+vorgesehenem Übergang (nur in diesem Modus) zählen nicht als Verbleibsanfragen (§ 111) und nicht für den Hinweis zur
+Weiterbeschäftigung, weil sie nicht in der Bank SE bleiben sollen; der Pool nennt sie gesondert. In den beiden anderen
+Modi zählt jede Person im Pool als offene Verbleibsanfrage.
 
 Ändert sich das IST nach dem Ableiten, weist der Reiter die betroffenen Funktionsblöcke aus („IST seit der Ableitung
 geändert“); erneutes Ableiten ersetzt die Planung nach Rückfrage. Das TOM steht in der Markdown- und in der XML-Datei.
 
 **Musterfall:** Unter „IST-Zustand laden“ lädt **Beispiel laden** mit der Auswahl „Musterfall: Teilbetriebsübergang
 § 613a (Zahlungsverkehr 10 FTE)“ eine frei erfundene Abteilung mit 10 Stellen und 10,0 FTE samt vorbereitetem TOM:
-6,0 FTE bleiben in der Bank SE, 2,0 FTE gehen an die Käufer-Gesellschaft (NewCo), 2,0 FTE entfallen. „Bestand erhalten“
-ergibt 6 Stellen und 4 Personen im Pool (davon 2 mit Übergang), „Tabula Rasa“ 5 Vakanzen gegenüber 9 Personen im Pool.
+6,0 FTE bleiben in der Bank SE, 2,0 FTE gehen an die Käufer-Gesellschaft (NewCo), 2,0 FTE entfallen. „Betroffene Blöcke
+neutral in den Pool“ lässt `ZV01` (Führung) und `ZV09`/`ZV10` (Auslands-ZV, unverändert) sitzen und legt die 7 Personen von
+`ZV02`–`ZV08` (Inlands- und Kreditblock) neutral in den Pool, ohne Kennzeichen „Übergang“; dem stehen 3 Vakanzen gegenüber
+(`ZV02`–`ZV04`: Der Inlandsblock behält 3,0 FTE Verbleib, der Kreditblock keinen). „Bestand vorläufig fortschreiben“ ergibt
+6 Stellen und 4 Personen im Pool (davon 2 mit Übergang), „Komplett Tabula Rasa“ 5 Vakanzen gegenüber 9 Personen im Pool.
 
 Die Auswahl „Musterfall: Teilzeit & Job-Sharing (Zahlungsverkehr 10 FTE, 12 Köpfe)“ lädt dieselbe Abteilung mit demselben TOM,
-aber mit zwei geteilten Stellen: `ZV04` (60 % + 40 %) und `ZV08` (80 % + 20 %). Die 10,0 FTE verteilen sich so auf 12 Köpfe;
-von den 2,0 FTE Abbau sind 3 Personen betroffen, von den 2,0 FTE Übergang 2.
+aber mit zwei geteilten Stellen: `ZV04` (60 % + 40 %) und `ZV08` (80 % + 20 %). Die 10,0 FTE verteilen sich so auf 12 Köpfe.
+Im Standardmodus liegen die 9 Köpfe der beiden betroffenen Blöcke im Pool, gegenüber 3 Vakanzen; bei „Bestand vorläufig
+fortschreiben“ wären nach der Listenreihenfolge von den 2,0 FTE Abbau 3 Personen betroffen, von den 2,0 FTE Übergang 2.
 
 ## Exportformate
 

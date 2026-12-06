@@ -13,7 +13,9 @@ import {
 import type { TomCapability, TomSummary } from '../types.ts'
 import { formatFte, roundFte } from '../utils/fte.ts'
 import {
+  DEFAULT_TOM_APPLY_MODE,
   TOM_APPLY_MODE_LABELS,
+  TOM_PRESERVE_WARNING,
   capabilityBalance,
   nextCapabilityId,
   type CapabilityHeads,
@@ -22,6 +24,23 @@ import {
   type TomCapabilityEdit,
 } from '../utils/tom.ts'
 import { BUTTON_PRIMARY, BUTTON_SECONDARY, CARD, HINT_TEXT, INPUT, LABEL, RADIO_OPTION, TAG } from './ui.ts'
+
+/** Erläuterung unter jeder Option von „In SOLL-Organisation & Pool überführen“. */
+const MODE_HINTS: Readonly<Record<TomApplyMode, string>> = {
+  affectedToPool:
+    'Unveränderte Teams bleiben besetzt. Nur gekürzte, geteilte oder übergehende Funktionsblöcke werden geleert: Alle ihre Personen kommen neutral in den Pool (keine Vorauswahl, kein Vermerk „Übergang § 613a“), im SOLL entstehen so viele Vakanzen (§ 93), wie das TOM an Verbleib und Aufbau vorsieht. Wer bleibt, steht danach zur fairen Auswahl.',
+  preserve:
+    'Je Funktionsblock bleiben Personen bis zum Verbleib-Volumen in der Reihenfolge des Organigramms auf ihren Stellen; wessen Stelle auf Übergang oder Abbau fällt, kommt in den Pool. Neue Stellen entstehen als Vakanz.',
+  tabulaRasa:
+    'Simulation „freiwillige Neubewerbung“ für flächendeckende Bewerbungsverfahren: Es entstehen so viele Vakanzen (§ 93), wie das TOM an Verbleib und Aufbau vorsieht, und alle Personen kommen in den Pool, auch aus unveränderten Blöcken.',
+}
+
+/** Kurzname des Modus in der Meldung nach der Überführung. */
+const MODE_NAMES: Readonly<Record<TomApplyMode, string>> = {
+  affectedToPool: 'Betroffene Blöcke neutral im Pool',
+  preserve: 'Bestand vorläufig fortgeschrieben',
+  tabulaRasa: 'Tabula Rasa',
+}
 
 /** Ergebnis von „In SOLL-Organisation & Pool überführen“ für die Meldung im TOM-Designer. */
 export interface TomApplyNotice {
@@ -155,7 +174,7 @@ export function TomDesigner({
   onShowOrg,
 }: TomDesignerProps) {
   const id = useId()
-  const [mode, setMode] = useState<TomApplyMode>('preserve')
+  const [mode, setMode] = useState<TomApplyMode>(DEFAULT_TOM_APPLY_MODE)
   const [keepLeaders, setKeepLeaders] = useState(true)
   /** Kennung des gerade angelegten Funktionsblocks, dessen Namensfeld den Fokus bekommt, sobald er dasteht */
   const focusAfterAdd = useRef<string | null>(null)
@@ -248,7 +267,7 @@ export function TomDesigner({
 
         <fieldset className="space-y-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5">
           <legend className="px-1 text-xs font-semibold text-slate-700">SOLL-Organisation und Pool aus dem TOM erzeugen</legend>
-          <div className="grid gap-2 lg:grid-cols-2">
+          <div className="grid gap-2 lg:grid-cols-3">
             {(Object.keys(TOM_APPLY_MODE_LABELS) as TomApplyMode[]).map((option) => (
               <label key={option} className={RADIO_OPTION}>
                 <input
@@ -260,11 +279,13 @@ export function TomDesigner({
                 />
                 <span>
                   {TOM_APPLY_MODE_LABELS[option]}
-                  <span className={HINT_TEXT}>
-                    {option === 'preserve'
-                      ? 'Je Funktionsblock bleiben Personen bis zum Verbleib-Volumen auf ihren Stellen; wessen Stelle auf Übergang oder Abbau fällt, kommt in den Pool. Neue Stellen entstehen als Vakanz.'
-                      : 'Simulation „freiwillige Neubewerbung“: Es entstehen so viele Vakanzen (§ 93), wie das TOM an Verbleib und Aufbau vorsieht, und alle Betroffenen kommen in den Pool.'}
-                  </span>
+                  <span className={HINT_TEXT}>{MODE_HINTS[option]}</span>
+                  {option === 'preserve' && (
+                    <span className="mt-1 flex items-start gap-1 text-xs font-semibold text-amber-900">
+                      <TriangleAlert size={13} className="mt-0.5 shrink-0" aria-hidden />
+                      {TOM_PRESERVE_WARNING}
+                    </span>
+                  )}
                 </span>
               </label>
             ))}
@@ -301,13 +322,25 @@ export function TomDesigner({
           <Check size={18} className="mt-0.5 shrink-0" aria-hidden />
           <div className="flex-1 space-y-1">
             <p>
-              <strong>Das SOLL wurde aus dem TOM abgeleitet</strong> ({applied.mode === 'preserve' ? 'Bestand erhalten' : 'Tabula Rasa'}):{' '}
+              <strong>Das SOLL wurde aus dem TOM abgeleitet</strong> ({MODE_NAMES[applied.mode]}):{' '}
               {applied.positions} {applied.positions === 1 ? 'Stelle' : 'Stellen'} im SOLL, davon {applied.vacancies}{' '}
               {applied.vacancies === 1 ? 'Vakanz' : 'Vakanzen'} (§ 93 BetrVG); {applied.poolPersons}{' '}
               {applied.poolPersons === 1 ? 'Person' : 'Personen'} im Mitarbeiter-Pool
               {applied.transferPersons > 0 ? ` (davon ${applied.transferPersons} mit vorgesehenem Übergang nach § 613a BGB)` : ''}.
               „Rückgängig“ stellt den bisherigen Stand wieder her.
             </p>
+            {applied.mode === 'preserve' && (
+              <p className="flex items-start gap-1.5 rounded-md border border-amber-400 bg-amber-100 px-2 py-1 text-xs font-semibold text-amber-950">
+                <TriangleAlert size={14} className="mt-0.5 shrink-0" aria-hidden />
+                {TOM_PRESERVE_WARNING}
+              </p>
+            )}
+            {applied.mode === 'affectedToPool' && applied.poolPersons > 0 && (
+              <p className="text-xs">
+                Wer auf den Vakanzen bleibt, ist noch offen: Die Zuordnung erfolgt im Organigramm per Drag &amp; Drop oder
+                über „Stelle zuweisen“ im Mitarbeiter-Pool.
+              </p>
+            )}
             {applied.notes.length > 0 && (
               <ul className="list-disc space-y-0.5 pl-5 text-xs">
                 {applied.notes.map((note, index) => (
@@ -348,7 +381,7 @@ export function TomDesigner({
           )}
           {summary.cutHeads !== undefined && summary.transferHeads !== undefined && summary.cutHeads + summary.transferHeads > 0 && (
             <li
-              title="Köpfe auf den Stellen, die bei „Bestand erhalten“ auf Abbau oder Übergang fallen"
+              title="Köpfe auf den Stellen, die bei „Bestand vorläufig fortschreiben“ (Listenreihenfolge) auf Abbau oder Übergang fallen: ein rechnerischer Anhaltswert, keine Auswahl von Personen"
               className={`${CHIP} ${summary.headsExceedFte ? 'bg-amber-100 text-amber-950 ring-amber-500' : 'bg-slate-50 text-slate-800 ring-slate-300'}`}
             >
               Betroffene Köpfe: {summary.cutHeads} im Abbau · {summary.transferHeads} im Übergang
@@ -531,7 +564,7 @@ export function TomDesigner({
                   {capabilityHeadcount && (capabilityHeadcount.cutHeads > 0 || capabilityHeadcount.transferHeads > 0) && (
                     <p
                       className={`${CHIP} w-fit ${capabilityHeadcount.headsExceedFte ? 'bg-amber-100 text-amber-950 ring-amber-500' : 'bg-slate-50 text-slate-700 ring-slate-300'}`}
-                      title="Köpfe auf den Stellen, die bei „Bestand erhalten“ auf Abbau oder Übergang fallen; das Arbeitsrecht zählt Köpfe, nicht FTE"
+                      title="Köpfe auf den Stellen, die bei „Bestand vorläufig fortschreiben“ (Listenreihenfolge) auf Abbau oder Übergang fallen: ein rechnerischer Anhaltswert, keine Auswahl von Personen; das Arbeitsrecht zählt Köpfe, nicht FTE"
                     >
                       Betroffen: {capabilityHeadcount.cutHeads} {capabilityHeadcount.cutHeads === 1 ? 'Kopf' : 'Köpfe'} im Abbau
                       · {capabilityHeadcount.transferHeads} im Übergang

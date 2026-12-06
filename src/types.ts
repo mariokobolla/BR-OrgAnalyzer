@@ -389,9 +389,9 @@ export interface TomSummary {
    * aus dem IST-Organigramm berechnet wurden (`capabilityHeads`): interne Personen auf den Stellen aller Funktionsblöcke
    */
   istHeads?: number
-  /** Köpfe auf Stellen, die bei „Bestand erhalten“ auf Abbau fallen */
+  /** Köpfe auf Stellen, die bei „Bestand vorläufig fortschreiben“ (Listenreihenfolge) auf Abbau fallen: ein Anhaltswert */
   cutHeads?: number
-  /** Köpfe auf Stellen, die bei „Bestand erhalten“ auf Übergang (§ 613a BGB) fallen */
+  /** Köpfe auf Stellen, die bei „Bestand vorläufig fortschreiben“ auf Übergang (§ 613a BGB) fallen: ein Anhaltswert */
   transferHeads?: number
   /** Von Abbau oder Übergang sind mehr Köpfe als FTE betroffen (Teilzeit) */
   headsExceedFte?: boolean
