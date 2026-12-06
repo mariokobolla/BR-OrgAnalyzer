@@ -3,24 +3,29 @@ import { MapPin, TriangleAlert, UserMinus, UserPlus, UsersRound } from 'lucide-r
 import type { PoolPerson } from '../types.ts'
 import { LOCATION_LABELS, isBrLocation, type ContinuedEmployment } from '../utils/betrvg.ts'
 import { formerPositionLabel } from '../utils/findingText.ts'
-import { formatFte } from '../utils/fte.ts'
+import { formatFte, formatPercent } from '../utils/fte.ts'
 import { POOL_TITLE } from '../utils/pool.ts'
 import { BUTTON_SMALL, TAG } from './ui.ts'
 
 interface PoolPanelProps {
   pool: readonly PoolPerson[]
-  /** Vakante Stellen im SOLL, auf die sich Personen aus dem Pool setzen lassen */
+  /** Stellen im SOLL mit freier Kapazität (vakant oder Teilvakanz), auf die sich Personen aus dem Pool setzen lassen */
   vacancies: number
   /** Prüfhinweis, wenn Personen im Pool und unbesetzte Stellen im SOLL zugleich bestehen */
   continuedEmployment: ContinuedEmployment | null
   /** Besetzte SOLL-Kachel, die gerade gezogen wird; nur sie lässt sich in den Pool legen. Sonst null. */
   releasableNodeId: string | null
+  /** Wird nur eine Person einer geteilten Stelle gezogen: ihre Position unter den Besetzungen und ihr Name; sonst null */
+  releasableOccupant: { index: number; name: string } | null
   /** Index der Person im Pool, die gerade gezogen wird; sonst null */
   draggedPerson: number | null
   onDragPerson: (index: number | null) => void
-  /** Eine besetzte SOLL-Kachel wurde auf den Pool abgelegt: Person von der Stelle lösen, Stelle wird vakant */
-  onDropNode: (nodeId: string) => void
-  /** Schaltfläche „Stelle zuweisen“: Vakanz im Dialog wählen (ohne Drag & Drop) */
+  /**
+   * Eine besetzte SOLL-Kachel oder eine ihrer Personen wurde auf den Pool abgelegt: Person von der Stelle lösen, die
+   * Stelle wird vakant bzw. der Anteil frei (Teilvakanz)
+   */
+  onDropNode: (nodeId: string, occupantIndex?: number) => void
+  /** Schaltfläche „Stelle zuweisen“: Stelle im Dialog wählen (ohne Drag & Drop) */
   onAssign: (index: number) => void
   /** Schaltfläche „Als ausgeschieden entfernen“ */
   onDismiss: (index: number) => void
@@ -29,13 +34,14 @@ interface PoolPanelProps {
 /**
  * Mitarbeiter-Pool unter dem SOLL-Baum: Personen ohne Planstelle, Verbleib ungeklärt. Der Bereich erscheint, sobald
  * Personen im Pool liegen oder eine besetzte Kachel gezogen wird (als Ablageziel). Die Kacheln lassen sich auf eine
- * vakante SOLL-Stelle ziehen; für Tastatur und Touch gibt es „Stelle zuweisen“.
+ * Stelle mit freier Kapazität ziehen; für Tastatur und Touch gibt es „Stelle zuweisen“.
  */
 export function PoolPanel({
   pool,
   vacancies,
   continuedEmployment,
   releasableNodeId,
+  releasableOccupant,
   draggedPerson,
   onDragPerson,
   onDropNode,
@@ -60,7 +66,7 @@ export function PoolPanel({
           onDrop: (event: DragEvent<HTMLElement>) => {
             event.preventDefault()
             setOver(false)
-            onDropNode(releasableNodeId)
+            onDropNode(releasableNodeId, releasableOccupant?.index)
           },
         }
 
@@ -100,8 +106,10 @@ export function PoolPanel({
 
       {releasableNodeId !== null && (
         <p className="mt-2 text-xs font-semibold text-slate-800">
-          {over ? 'Loslassen: ' : 'Hier ablegen: '}Person von Stelle {releasableNodeId} lösen – die Stelle wird vakant, die
-          Person kommt in den Pool.
+          {over ? 'Loslassen: ' : 'Hier ablegen: '}
+          {releasableOccupant
+            ? `${releasableOccupant.name} von Stelle ${releasableNodeId} lösen – die andere Besetzung bleibt, der Stellenanteil wird Teilvakanz, die Person kommt in den Pool.`
+            : `Person von Stelle ${releasableNodeId} lösen – die Stelle wird vakant, die Person kommt in den Pool.`}
         </p>
       )}
 
@@ -137,8 +145,8 @@ export function PoolPanel({
                       </span>
                     )}
                     {person.fte !== undefined && (
-                      <span className="font-mono text-[11px] text-slate-500" title="Stellenanteil in FTE (1,0 = Vollzeit)">
-                        [{formatFte(person.fte)} FTE]
+                      <span className="font-mono text-[11px] text-slate-500" title="Arbeitszeitanteil in FTE (1,0 = Vollzeit)">
+                        [{formatPercent(person.fte)} · {formatFte(person.fte)} FTE]
                       </span>
                     )}
                     <span
@@ -174,7 +182,11 @@ export function PoolPanel({
                       className={BUTTON_SMALL}
                       onClick={() => onAssign(index)}
                       disabled={vacancies === 0}
-                      title={vacancies === 0 ? 'Im SOLL gibt es keine vakante Stelle.' : 'Einer vakanten Stelle zuweisen'}
+                      title={
+                        vacancies === 0
+                          ? 'Im SOLL gibt es keine Stelle mit freier Kapazität.'
+                          : 'Einer vakanten Stelle oder Teilvakanz zuweisen'
+                      }
                       aria-label={`${name} einer vakanten Stelle zuweisen`}
                     >
                       <UserPlus size={13} aria-hidden />
@@ -196,8 +208,8 @@ export function PoolPanel({
             })}
           </ul>
           <p className="mt-2 text-xs text-slate-600">
-            Person auf eine vakante SOLL-Stelle ziehen oder „Stelle zuweisen“ wählen. Wer als ausgeschieden entfernt wird,
-            gilt im Vergleich als gewöhnlicher Wegfall.
+            Person auf eine vakante SOLL-Stelle oder eine Stelle mit freiem Anteil (Teilvakanz) ziehen oder „Stelle
+            zuweisen“ wählen. Wer als ausgeschieden entfernt wird, gilt im Vergleich als gewöhnlicher Wegfall.
           </p>
         </>
       )}

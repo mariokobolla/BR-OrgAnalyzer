@@ -25,6 +25,7 @@ import {
 } from './betrvg.ts'
 import {
   describeFinding,
+  findingPerson,
   formatLocation,
   managerLabel,
   nodeLabel,
@@ -40,9 +41,10 @@ import {
   type ObsConflict,
 } from './governance.ts'
 import { checkGovernance, countSeverities } from './governanceCheck.ts'
-import { formatFte } from './fte.ts'
+import { formatFte, formatPercent } from './fte.ts'
+import { occupancyOf, occupantName } from './occupancy.ts'
 import { POOL_TITLE } from './pool.ts'
-import { capabilityDifference, summarizeTom, tomAlert } from './tom.ts'
+import { capabilityDifference, capabilityHeads, summarizeTom, tomAlert, type CapabilityHeads } from './tom.ts'
 import { effectiveDepartments, flattenTree, indexTree } from './tree.ts'
 
 export interface DocumentOptions {
@@ -135,6 +137,8 @@ export interface TomSection {
   /** Summenzeile */
   total: TomRow
   summary: TomSummary
+  /** Köpfe im IST, wenn sie für alle Funktionsblöcke mit IST-Volumen bekannt sind (siehe `capabilityHeads`) */
+  istHeads?: number
   /** Hinweis zu Betriebsänderung und Sozialplan bei Abbau oder Übergang; `null` ohne Anlass */
   alert: { title: string; detail: string } | null
   /** Funktionsblöcke, deren Verbleib, Übergang und Abbau nicht dem IST-Volumen entsprechen */
@@ -394,8 +398,9 @@ function count(amount: number, singular: string, plural: string): string {
   return `${amount} ${amount === 1 ? singular : plural}`
 }
 
-function positionRef(node: EmployeeNode): PositionRef {
+function positionRef(node: EmployeeNode, person = ''): PositionRef {
   const title = node.title || 'ohne Bezeichnung'
+  if (person !== '') return { id: node.id, description: `${person}, ${title}` }
   return { id: node.id, description: isVacant(node) ? `${title} (vakant)` : `${displayName(node)}, ${title}` }
 }
 
@@ -413,9 +418,16 @@ function jurisdictionText(node: EmployeeNode, oldById: NodeIndex): string {
     : formatLocation(node.location)
 }
 
-function toHint({ finding, node, text }: DocumentEntry, oldById: NodeIndex): Hint {
+/** Name der Stelle mit der Person, wenn der Befund nur eine von mehreren Personen auf der Stelle betrifft (n:1). */
+function entryLabel({ finding, node }: DocumentEntry): string {
+  const person = findingPerson(finding)
+  return person === '' ? nodeLabel(node) : `${node.id} ${person} (${node.title.trim() || 'ohne Bezeichnung'})`
+}
+
+function toHint(entry: DocumentEntry, oldById: NodeIndex): Hint {
+  const { finding, node, text } = entry
   return {
-    label: nodeLabel(node),
+    label: entryLabel(entry),
     location: node.location,
     measure: text.measure,
     before: text.before,
@@ -455,7 +467,13 @@ function poolText(persons: number, continued: ContinuedEmployment | null, transf
     transfers > 0 ? ` (davon ${count(transfers, 'Person', 'Personen')} mit vorgesehenem Übergang nach § 613a BGB)` : ''
   const text = `${count(persons, 'Person', 'Personen')} ohne Planstelle, Verbleib ungeklärt${transferPart} – siehe Abschnitt 5`
   if (!continued) return text
-  return `${text}; Weiterbeschäftigung prüfen: ${count(continued.vacancies, 'unbesetzte Vakanz', 'unbesetzte Vakanzen')} im SOLL`
+  const open = [
+    continued.vacancies > 0 ? count(continued.vacancies, 'unbesetzte Vakanz', 'unbesetzte Vakanzen') : '',
+    continued.partialVacancies ? count(continued.partialVacancies, 'Teilvakanz', 'Teilvakanzen') : '',
+  ]
+    .filter(Boolean)
+    .join(' und ')
+  return `${text}; Weiterbeschäftigung prüfen: ${open} im SOLL`
 }
 
 /** Zähler der Befunde zur Kompetenzordnung mit Verweis auf den Abschnitt der Beschlussvorlage. */
@@ -466,28 +484,45 @@ function governanceText({ total, warnings }: { total: number; warnings: number }
 }
 
 /** TOM- und FTE-Bilanz in der Management Summary, mit Verweis auf Abschnitt 7. */
-function tomText(summary: TomSummary): string {
+function tomText(summary: TomSummary, istHeads: number | undefined): string {
   const parts = [
     `Verbleib Bank SE ${formatFte(summary.keepFte)}`,
     `Übergang § 613a ${formatFte(summary.transferFte)}`,
     `Abbau ${formatFte(summary.cutFte)}`,
     ...(summary.newFte > 0 ? [`Aufbau ${formatFte(summary.newFte)}`] : []),
   ]
-  return `IST ${formatFte(summary.istFte)} FTE → ${parts.join(', ')} – siehe Abschnitt 7`
+  const heads = istHeads === undefined || istHeads === summary.istFte ? '' : ` (${count(istHeads, 'Kopf', 'Köpfe')})`
+  return `IST ${formatFte(summary.istFte)} FTE${heads} → ${parts.join(', ')} – siehe Abschnitt 7`
 }
 
-/** Abschnitt „TOM- und FTE-Bilanz“; `null` ohne Funktionsblöcke. */
-function buildTomSection(capabilities: readonly TomCapability[] | undefined): TomSection | null {
+/**
+ * IST-Volumen mit den Köpfen, wenn sie von den FTE abweichen (Teilzeit): „4,0 (5 Köpfe)“. Ohne Teilzeit steht nur die
+ * Zahl, damit Vorlagen ohne Teilzeit unverändert bleiben.
+ */
+function istText(fte: number, heads: number | undefined): string {
+  const text = formatFte(fte)
+  return heads === undefined || heads === fte ? text : `${text} (${count(heads, 'Kopf', 'Köpfe')})`
+}
+
+/** Abschnitt „TOM- und FTE-Bilanz“; `null` ohne Funktionsblöcke. Mit `ist` werden die IST-Köpfe mitgerechnet. */
+function buildTomSection(capabilities: readonly TomCapability[] | undefined, ist: OrgTree): TomSection | null {
   if (!capabilities || capabilities.length === 0) return null
-  const summary = summarizeTom(capabilities)
+  const heads = capabilityHeads(ist, capabilities)
+  const summary = summarizeTom(capabilities, heads)
   const alert = tomAlert(summary)
+  const headsOf = (capability: TomCapability): CapabilityHeads | undefined =>
+    capability.sourceNodeIds.length === 0 ? undefined : heads.get(capability.id)
+  // Die Köpfe eines von Hand angelegten Funktionsblocks mit IST-Volumen sind unbekannt: Dann gibt es keine Gesamtzahl.
+  const istHeads = capabilities.every((capability) => capability.sourceNodeIds.length > 0 || capability.istFte === 0)
+    ? summary.istHeads
+    : undefined
   return {
     capabilities,
     rows: capabilities.map((capability) => {
       const scope = [capability.department, capability.location].filter(Boolean).join(', ')
       return {
         name: scope === '' ? capability.name : `${capability.name} (${scope})`,
-        istFte: formatFte(capability.istFte),
+        istFte: istText(capability.istFte, headsOf(capability)?.istHeads),
         keepFte: formatFte(capability.sollKeepFte),
         transferFte: formatFte(capability.sollTransferFte),
         cutFte: formatFte(capability.sollCutFte),
@@ -497,7 +532,7 @@ function buildTomSection(capabilities: readonly TomCapability[] | undefined): To
     }),
     total: {
       name: DOCUMENT_TEXT.tomTotal,
-      istFte: formatFte(summary.istFte),
+      istFte: istText(summary.istFte, istHeads),
       keepFte: formatFte(summary.keepFte),
       transferFte: formatFte(summary.transferFte),
       cutFte: formatFte(summary.cutFte),
@@ -505,6 +540,7 @@ function buildTomSection(capabilities: readonly TomCapability[] | undefined): To
       rationale: '',
     },
     summary,
+    ...(istHeads === undefined ? {} : { istHeads }),
     alert: alert ? { title: alert.title, detail: alert.detail } : null,
     unbalanced: capabilities.filter((capability) => capabilityDifference(capability) !== 0).map(({ name }) => name),
   }
@@ -569,7 +605,7 @@ function summarize(
     },
     // Nur mit TOM: Wer kein TOM pflegt, sieht keine zusätzliche Zeile.
     ...(amounts.tom
-      ? [{ label: 'TOM- und FTE-Bilanz (Makro-Übersicht)', value: tomText(amounts.tom.summary) }]
+      ? [{ label: 'TOM- und FTE-Bilanz (Makro-Übersicht)', value: tomText(amounts.tom.summary, amounts.tom.istHeads) }]
       : []),
     {
       label: 'Prüfung interne Bank-Governance (Kompetenzordnung, nicht blockierend)',
@@ -628,12 +664,25 @@ function treeHints(findings: readonly DiffFinding[]): string[] {
         break
     }
   }
-  return hints
+  // Bei Stellen mit mehreren Personen (n:1) nennt jede Person denselben Hinweis; im Organigramm genügt er einmal.
+  return [...new Set(hints)]
+}
+
+/**
+ * Besetzung einer Stelle im Organigramm: der Name, bei mehreren Personen (n:1) oder freiem Stellenanteil mit den
+ * Anteilen, z. B. „Laura Hoffmann 60 % / Jonas Richter 40 %“ bzw. „Laura Hoffmann 60 % · TEILVAKANZ 40 %“.
+ */
+function occupationText(node: EmployeeNode): string {
+  const { occupants, partiallyVacant, remainingFte } = occupancyOf(node)
+  if (occupants.length === 0) return 'VAKANT'
+  if (occupants.length === 1 && !partiallyVacant) return displayName(node)
+  const names = occupants.map((person) => `${occupantName(person)} ${formatPercent(person.fte)}`).join(' / ')
+  return partiallyVacant ? `${names} · TEILVAKANZ ${formatPercent(remainingFte)}` : names
 }
 
 function treeLine(node: EmployeeNode, marker: string, hints: string[]): string {
   const tags = `[${node.location}][${node.isInternal ? 'INT' : 'EXT'}]${node.grade === null ? '' : `[G${node.grade}]`}`
-  const text = `${marker}${node.id} ${tags} ${node.title || 'ohne Bezeichnung'} – ${isVacant(node) ? 'VAKANT' : displayName(node)}`
+  const text = `${marker}${node.id} ${tags} ${node.title || 'ohne Bezeichnung'} – ${occupationText(node)}`
   const line = hints.length > 0 ? `${text} (${hints.join(', ')})` : text
   return line.replace(/\s*\r?\n\s*/g, ' ').replace(/`/g, "'")
 }
@@ -699,7 +748,7 @@ export function buildMeetingDocument(
   const continuedEmployment = checkContinuedEmployment(diff.findings, newTree)
   const governance = checkGovernance(oldTree, newTree).filter((finding) => finding.brRelevant)
   const obsConflicts = analyzeObsConflicts(newTree)
-  const tom = buildTomSection(options.tom)
+  const tom = buildTomSection(options.tom, oldTree)
 
   const spans: SpanRow[] = []
   for (const { finding, node } of relevant) {
@@ -746,8 +795,8 @@ export function buildMeetingDocument(
     }),
     consent: consent.map((entry, index) => ({
       number: index + 1,
-      position: positionRef(entry.node),
-      label: nodeLabel(entry.node),
+      position: positionRef(entry.node, findingPerson(entry.finding)),
+      label: entryLabel(entry),
       location: locationCell(entry),
       jurisdiction: jurisdictionText(entry.node, oldById),
       measure: entry.text.measure,

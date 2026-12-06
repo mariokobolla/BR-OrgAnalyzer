@@ -58,3 +58,28 @@ export function formatFte(value: number): string {
   const text = roundFte(value).toFixed(2)
   return (text.endsWith('0') ? text.slice(0, -1) : text).replace('.', ',')
 }
+
+/** Arbeitszeitanteil als Prozent: 0.6 → „60 %“, 0.25 → „25 %“. */
+export function formatPercent(value: number): string {
+  return `${Math.round(value * 100)} %`
+}
+
+/** Einheit, in der ein Anteil im Dialog eingegeben wird: Prozent (10–100) oder FTE (0,1–1,0). */
+export type ShareUnit = 'percent' | 'fte'
+
+/**
+ * Liest einen Anteil in der gewählten Einheit: „60“ oder „60 %“ in Prozent, „0,6“ in FTE. `undefined`, wenn die Angabe
+ * leer, keine Zahl oder außerhalb von 0,1 bis 1,0 FTE (10 bis 100 %) ist.
+ */
+export function parseShareInput(text: string, unit: ShareUnit): number | undefined {
+  const raw = text.trim().replace(/\s*%$/, '')
+  if (!/^\d+(?:[.,]\d+)?$/.test(raw)) return undefined
+  const number = Number(raw.replace(',', '.'))
+  const value = unit === 'percent' ? number / 100 : number
+  return isValidFte(value) ? roundFte(value) : undefined
+}
+
+/** Anteil als Eingabetext in der gewählten Einheit: 0.6 → „60“ (Prozent) bzw. „0.6“ (FTE). */
+export function formatShareInput(fte: number, unit: ShareUnit): string {
+  return unit === 'percent' ? String(Math.round(fte * 100)) : String(roundFte(fte))
+}

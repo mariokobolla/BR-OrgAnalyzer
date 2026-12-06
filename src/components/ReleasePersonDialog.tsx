@@ -9,12 +9,30 @@ interface ReleasePersonDialogProps {
   reports: number
   /** Externe zählen weder bei Verbleibsanfragen noch beim Personalabbau */
   external: boolean
+  /** Personen auf der Stelle; mehr als eine bei einer geteilten Stelle (n:1) */
+  persons?: number
+  /**
+   * Nur diese Person einer geteilten Stelle (Name, ggf. mit Personalnummer) soll sich lösen; ohne Angabe betrifft es die
+   * Stelle mit allen Personen darauf. Streichen der Stelle steht dann nicht zur Wahl.
+   */
+  person?: string
+  /** Personen, die bei `person` auf der Stelle bleiben */
+  sharedWith?: string
   onConfirm: (mode: ReleaseMode) => void
   onClose: () => void
 }
 
 /** Rückfrage beim Entfernen einer besetzten Stelle im SOLL: Was geschieht mit Stelle und Person? */
-export function ReleasePersonDialog({ positionLabel, reports, external, onConfirm, onClose }: ReleasePersonDialogProps) {
+export function ReleasePersonDialog({
+  positionLabel,
+  reports,
+  external,
+  persons = 1,
+  person,
+  sharedWith,
+  onConfirm,
+  onClose,
+}: ReleasePersonDialogProps) {
   const dialogRef = useRef<HTMLDialogElement>(null)
   const id = useId()
   const [mode, setMode] = useState<ReleaseMode>('VACATE')
@@ -33,6 +51,9 @@ export function ReleasePersonDialog({ positionLabel, reports, external, onConfir
     reports > 0
       ? `${reports} unterstellte ${reports === 1 ? 'Stelle rückt' : 'Stellen rücken'} zur nächsthöheren Führungskraft auf.`
       : ''
+  const many = persons > 1
+  const everyone = many ? 'alle Personen' : 'Person'
+  const single = person !== undefined
 
   return (
     <dialog
@@ -43,13 +64,18 @@ export function ReleasePersonDialog({ positionLabel, reports, external, onConfir
     >
       <form onSubmit={submit}>
         <h2 id={`${id}-heading`} className="border-b border-slate-200 px-5 py-3 text-base font-bold">
-          Besetzte Stelle entfernen
+          {single ? 'Person von geteilter Stelle lösen' : 'Besetzte Stelle entfernen'}
         </h2>
 
         <div className="space-y-4 px-5 py-4">
           <p className="text-sm text-slate-700">
             Stelle: <strong>{positionLabel}</strong>
           </p>
+          {single && (
+            <p className="text-sm text-slate-700">
+              Person: <strong>{person}</strong>
+            </p>
+          )}
 
           <fieldset className="space-y-2">
             <legend className={LABEL}>Was soll geschehen?</legend>
@@ -62,29 +88,34 @@ export function ReleasePersonDialog({ positionLabel, reports, external, onConfir
                 onChange={() => setMode('VACATE')}
               />
               <span className="font-semibold">
-                Nur Person von Stelle lösen (Stelle wird vakant)
+                {single
+                  ? 'Nur diese Person von der Stelle lösen (Teilvakanz)'
+                  : `Nur ${many ? 'Personen' : 'Person'} von Stelle lösen (Stelle wird vakant)`}
                 <span className={HINT_TEXT}>
-                  Die Kachel bleibt als vakante Stelle im Baum und wird zur Ausschreibung (§ 93) vorgemerkt. Die Person
-                  wandert in den Mitarbeiter-Pool (Verbleib ungeklärt).
+                  {single
+                    ? `Die Stelle bleibt mit ${sharedWith} besetzt; der frei gewordene Anteil ist eine Teilvakanz (Ausschreibung § 93 BetrVG, Aufstockung § 9 TzBfG). Die Person wandert in den Mitarbeiter-Pool (Verbleib ungeklärt).`
+                    : `Die Kachel bleibt als vakante Stelle im Baum und wird zur Ausschreibung (§ 93) vorgemerkt. ${many ? 'Alle Personen wandern' : 'Die Person wandert'} in den Mitarbeiter-Pool (Verbleib ungeklärt).`}
                 </span>
               </span>
             </label>
-            <label className={RADIO_OPTION}>
-              <input
-                type="radio"
-                name={`${id}-mode`}
-                className="mt-1"
-                checked={mode === 'DISSOLVE'}
-                onChange={() => setMode('DISSOLVE')}
-              />
-              <span className="font-semibold">
-                Stelle streichen, Person in den Pool verschieben
-                <span className={HINT_TEXT}>
-                  Die Kachel wird gelöscht{promotion ? `; ${promotion}` : '.'} Die Person wandert in den
-                  Mitarbeiter-Pool (Verbleib ungeklärt).
+            {!single && (
+              <label className={RADIO_OPTION}>
+                <input
+                  type="radio"
+                  name={`${id}-mode`}
+                  className="mt-1"
+                  checked={mode === 'DISSOLVE'}
+                  onChange={() => setMode('DISSOLVE')}
+                />
+                <span className="font-semibold">
+                  Stelle streichen, {everyone} in den Pool verschieben
+                  <span className={HINT_TEXT}>
+                    Die Kachel wird gelöscht{promotion ? `; ${promotion}` : '.'} {many ? 'Alle Personen wandern' : 'Die Person wandert'}{' '}
+                    in den Mitarbeiter-Pool (Verbleib ungeklärt).
+                  </span>
                 </span>
-              </span>
-            </label>
+              </label>
+            )}
             <label className={RADIO_OPTION}>
               <input
                 type="radio"
@@ -94,10 +125,13 @@ export function ReleasePersonDialog({ positionLabel, reports, external, onConfir
                 onChange={() => setMode('REMOVE')}
               />
               <span className="font-semibold">
-                Stelle und Person komplett entfernen (z. B. Austritt/Rente)
+                {single
+                  ? 'Diese Person komplett entfernen (z. B. Austritt/Rente)'
+                  : `Stelle und ${many ? 'alle Personen' : 'Person'} komplett entfernen (z. B. Austritt/Rente)`}
                 <span className={HINT_TEXT}>
-                  Wie bisheriges Löschen: Die Kachel wird gelöscht{promotion ? `; ${promotion}` : '.'} Die Person kommt
-                  nicht in den Pool; im Vergleich gilt das als Wegfall.
+                  {single
+                    ? `Die Person kommt nicht in den Pool; die Stelle bleibt mit ${sharedWith} besetzt, der Anteil ist Teilvakanz. Im Vergleich gilt das als Wegfall.`
+                    : `Wie bisheriges Löschen: Die Kachel wird gelöscht${promotion ? `; ${promotion}` : '.'} ${many ? 'Die Personen kommen' : 'Die Person kommt'} nicht in den Pool; im Vergleich gilt das als Wegfall.`}
                 </span>
               </span>
             </label>
@@ -105,7 +139,8 @@ export function ReleasePersonDialog({ positionLabel, reports, external, onConfir
 
           {external && (
             <p className="rounded-md bg-slate-100 px-3 py-2 text-xs text-slate-700">
-              Die Person ist extern: Externe zählen weder bei Verbleibsanfragen noch beim Personalabbau (§ 111 BetrVG).
+              {single ? 'Die Person ist extern' : many ? 'Die Stelle ist extern besetzt' : 'Die Person ist extern'}: Externe zählen
+              weder bei Verbleibsanfragen noch beim Personalabbau (§ 111 BetrVG).
             </p>
           )}
         </div>

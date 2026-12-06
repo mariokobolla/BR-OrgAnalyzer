@@ -1,7 +1,8 @@
-import type { EmployeeNode, MeetingMeta, OrgTree, PoolPerson, TomCapability } from '../types.ts'
+import type { EmployeeNode, MeetingMeta, OrgTree, PoolPerson, PositionOccupant, TomCapability } from '../types.ts'
 import { isVacant, normalizeLocation } from './betrvg.ts'
 import { FTE_MAX, FTE_MIN, formatFte, isValidFte, normalizeFte, roundFte } from './fte.ts'
 import { EMPTY_META, ISO_DATE, fileNameSlug, todayIso } from './meetingDocument.ts'
+import { hasOccupantIdentity } from './occupancy.ts'
 import { STRUCTURE_ROLES, parseStructureRole } from './structureRole.ts'
 import { buildTree, type NodeRecord } from './treeEdit.ts'
 
@@ -22,8 +23,9 @@ import { buildTree, type NodeRecord } from './treeEdit.ts'
  * ```
  *
  * Die Unterstellung ergibt sich aus der Schachtelung der `node`-Elemente. Optionale Angaben stehen nur, wenn sie gesetzt
- * sind (Personalnummer, Strukturrolle, Stellenanteil unter 1,0, Hinweis, Übergang); ältere Dateien ohne `tom` oder
- * `sollPool` öffnen mit leerem TOM bzw. Pool.
+ * sind (Personalnummer, Strukturrolle, Stellenanteil unter 1,0, Stellenkapazität, Hinweis, Übergang). Teilen sich
+ * mehrere Personen eine Stelle (n:1), stehen sie als `<occupant name="…" fte="0.6" …/>` unter dem `node`; bei einer
+ * Person bleibt das kompakte Format. Ältere Dateien ohne `tom` oder `sollPool` öffnen mit leerem TOM bzw. Pool.
  */
 
 /** Version des XML-Formats (die Markdown-Vorlage trägt ihre eigene `format_version`). */
@@ -94,8 +96,20 @@ function nodeElement(doc: XMLDocument, node: EmployeeNode): Element {
     department: node.department,
     isInternal: node.isInternal,
     fte: node.fte,
+    positionCapacity: node.positionCapacity,
     structureRole: node.structureRole,
   })
+  // Mehrere Personen auf einer Stelle (n:1): je eine Besetzung; bei einer Person bleibt das kompakte Format.
+  for (const person of node.occupants ?? []) {
+    created.appendChild(
+      element(doc, 'occupant', {
+        personnelNumber: person.personnelNumber,
+        name: person.name,
+        fte: person.fte,
+        isInternal: person.isInternal,
+      }),
+    )
+  }
   for (const child of node.children) created.appendChild(nodeElement(doc, child))
   return created
 }
@@ -226,6 +240,34 @@ function readFte(value: string, where: string): number | undefined {
   return normalizeFte(number)
 }
 
+/** Ausdrücklicher Anteil von 0,1 bis 1,0, auch 1,0; `fallback` bei fehlender Angabe. */
+function readShare(value: string, where: string, name: string, fallback?: number): number | undefined {
+  if (value === '') return fallback
+  const number = /^\d+(?:\.\d+)?$/.test(value) ? Number(value) : Number.NaN
+  if (!isValidFte(number)) {
+    throw new Error(`${where}: „${name}“ muss eine Zahl von ${formatFte(FTE_MIN)} bis ${formatFte(FTE_MAX)} sein.`)
+  }
+  return roundFte(number)
+}
+
+/** Besetzungen einer Stelle (n:1); ältere Dateien kennen sie nicht (`undefined`). */
+function readOccupants(item: Element, where: string): PositionOccupant[] | undefined {
+  const occupants = childElements(item, 'occupant')
+  if (occupants.length === 0) return undefined
+  return occupants.map((occupant, index): PositionOccupant => {
+    const label = `${where}, Besetzung ${index + 1}`
+    const name = attribute(occupant, 'name')
+    const personnelNumber = attribute(occupant, 'personnelNumber')
+    if (!hasOccupantIdentity({ name, personnelNumber })) throw new Error(`${label}: Name oder Personalnummer fehlt.`)
+    return {
+      name,
+      ...(personnelNumber === '' ? {} : { personnelNumber }),
+      fte: readShare(attribute(occupant, 'fte'), label, 'fte', FTE_MAX)!,
+      isInternal: readBoolean(attribute(occupant, 'isInternal'), true, label, 'isInternal'),
+    }
+  })
+}
+
 /** Stellenvolumen eines Funktionsblocks: 0 oder mehr, auf zwei Nachkommastellen gerundet; fehlende Angabe = 0. */
 function readAmount(value: string, where: string, name: string): number {
   if (value === '') return 0
@@ -249,6 +291,8 @@ function readOrg(section: Element | undefined, key: string): OrgTree {
         throw new Error(`${where}: „structureRole“ muss leer oder eine der Rollen ${STRUCTURE_ROLES.join(', ')} sein.`)
       }
       const fte = readFte(attribute(item, 'fte'), where)
+      const positionCapacity = readShare(attribute(item, 'positionCapacity'), where, 'positionCapacity')
+      const occupants = readOccupants(item, where)
       const personnelNumber = attribute(item, 'personnelNumber')
       records.push({
         id,
@@ -257,6 +301,8 @@ function readOrg(section: Element | undefined, key: string): OrgTree {
         title: attribute(item, 'title'),
         ...(role === null ? {} : { structureRole: role }),
         ...(fte === undefined ? {} : { fte }),
+        ...(positionCapacity === undefined ? {} : { positionCapacity }),
+        ...(occupants === undefined ? {} : { occupants }),
         grade: readGrade(attribute(item, 'grade'), where, 'grade'),
         location: attribute(item, 'location'),
         department: attribute(item, 'department'),

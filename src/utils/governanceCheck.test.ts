@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { GovernanceRuleId, OrgTree } from '../types.ts'
+import type { GovernanceRuleId, OrgTree, PositionOccupant } from '../types.ts'
 import {
   GOVERNANCE_RULES,
   LEVEL_MISFIT_NOTICE,
@@ -850,5 +850,126 @@ P001; Anna; Bereichsleitung; FRA; 14; PWM
     const byNode = groupGovernanceByNode(findings)
     expect(byNode.get('P004')?.map((finding) => finding.rule)).toEqual(['LEITUNGSSPANNE_GERING', 'FUEHRUNGSEBENEN'])
     expect(byNode.has('P001')).toBe(false)
+  })
+})
+
+describe('checkGovernance: Teilzeit und mehrere Besetzungen je Stelle (n:1)', () => {
+  const HEADER = 'ID;Name;Personalnummer;Titel;Standort;Grade;Teilzeitquote;Manager'
+  /** Führungskraft P001 mit `positions` Vollzeit-Stellen S0 … */
+  const team = (positions: number) =>
+    tree(
+      [
+        HEADER,
+        'P001;Anna;b1;Bereichsleitung;FRA;14;100%;',
+        ...Array.from(
+          { length: positions },
+          (_, index) => `S${index};Person ${index};b1${index};Sachbearbeiter;FRA;8;100%;P001`,
+        ),
+      ].join('\n'),
+    )
+  const occupant = (name: string, fte: number, personnelNumber: string): PositionOccupant => ({
+    name,
+    personnelNumber,
+    fte,
+    isInternal: true,
+  })
+  /** Job-Sharing 60 % + 40 % auf der Stelle `id`. */
+  const jobSharing = (soll: OrgTree, id: string) =>
+    updateNode(soll, id, { occupants: [occupant(`${id} Erste`, 0.6, `${id}a`), occupant(`${id} Zweite`, 0.4, `${id}b`)] })
+  const LAURA = occupant('Laura Hoffmann', 0.8, 'b20004')
+  const JONAS = occupant('Jonas Richter', 0.6, 'b20011')
+
+  describe('Leitungsspanne zählt Köpfe (Ziff. 5.2.3)', () => {
+    it('zählt Teilzeitkräfte einer geteilten Stelle voll und nennt die FTE im Text', () => {
+      // Weiterhin 14 Stellen und 14,0 FTE – aber 17 Köpfe, drei Stellen sind im Job-Sharing.
+      const ist = team(14)
+      const soll = ['S0', 'S1', 'S2'].reduce(jobSharing, ist)
+
+      expect(soll[0].children).toHaveLength(14)
+      expect(findingsOf(ist, soll, 'LEITUNGSSPANNE_KRITISCH')).toEqual([
+        {
+          rule: 'LEITUNGSSPANNE_KRITISCH',
+          severity: 'warning',
+          nodeIds: ['P001'],
+          brRelevant: true,
+          text:
+            'Kritische Leitungsspanne: P001 Anna (Bereichsleitung) führt 17 Mitarbeitende (14,0 FTE) ' +
+            '(Zulässige Höchstspanne für ausführende Einheiten beträgt max. 15) [Ziff. 5.2.3 Kompetenzordnung].',
+          source: 'Ziff. 5.2.3 Kompetenzordnung',
+        },
+      ])
+      // Ohne Teilzeit bleiben die Köpfe gleich der Zahl der Stellen und der Text unverändert.
+      expect(findingsOf(ist, team(16), 'LEITUNGSSPANNE_KRITISCH')[0].text).toContain('führt 16 Mitarbeiter (Zulässige')
+    })
+
+    it('zählt für die geringe Leitungsspanne ebenfalls Köpfe und nennt die FTE', () => {
+      const ist = team(8)
+      const three = ['S3', 'S4', 'S5', 'S6', 'S7'].reduce(removeNode, ist)
+      expect(findingsOf(ist, three, 'LEITUNGSSPANNE_GERING')[0].text).toContain('führt nur 3 Mitarbeiter (Mindestspanne')
+
+      // Zwei der drei Stellen im Job-Sharing: fünf Köpfe erreichen die Mindestspanne.
+      expect(findingsOf(ist, jobSharing(jobSharing(three, 'S0'), 'S1'), 'LEITUNGSSPANNE_GERING')).toEqual([])
+      // Vier Köpfe liegen darunter; die Aufteilung ist an den 3,0 FTE zu erkennen.
+      expect(findingsOf(ist, jobSharing(three, 'S0'), 'LEITUNGSSPANNE_GERING')[0].text).toContain(
+        'führt nur 4 Mitarbeitende (3,0 FTE) (Mindestspanne',
+      )
+    })
+
+    it('zählt eine externe Teilzeitkraft nicht mit', () => {
+      const ist = team(14)
+      const external = { ...occupant('Ext Person', 0.4, 'x1'), isInternal: false }
+      const soll = ['S0', 'S1', 'S2'].reduce(
+        (result, id) => updateNode(result, id, { occupants: [occupant(`${id} Erste`, 0.6, `${id}a`), { ...external, personnelNumber: `x${id}` }] }),
+        ist,
+      )
+      expect(findingsOf(ist, soll, 'LEITUNGSSPANNE_KRITISCH')).toEqual([])
+    })
+  })
+
+  describe('Stellenkapazität (Ziff. 6)', () => {
+    it('warnt bei Überbelegung über 1,0 FTE und nennt Belegung und Fundstelle', () => {
+      const ist = team(3)
+      const soll = updateNode(ist, 'S0', { occupants: [LAURA, JONAS] })
+
+      expect(findingsOf(ist, soll, 'STELLENKAPAZITAET')).toEqual([
+        {
+          rule: 'STELLENKAPAZITAET',
+          severity: 'warning',
+          nodeIds: ['S0'],
+          brRelevant: true,
+          text:
+            'Stellenkapazität überschritten: S0 Laura Hoffmann / Jonas Richter (Sachbearbeiter) ist mit 1,4 FTE ' +
+            '(140 %) belegt. Max. Kapazität beträgt 1,0 FTE [Ziff. 6 Kompetenzordnung].',
+          source: 'Ziff. 6 Kompetenzordnung',
+        },
+      ])
+    })
+
+    it('lässt genau 1,0 FTE zu und meldet eine schon im IST bestehende Überbelegung nicht, erst eine größere', () => {
+      const ist = team(3)
+      expect(findingsOf(ist, jobSharing(ist, 'S0'), 'STELLENKAPAZITAET')).toEqual([])
+
+      const overbooked = updateNode(ist, 'S0', { occupants: [LAURA, JONAS] })
+      expect(findingsOf(overbooked, structuredClone(overbooked), 'STELLENKAPAZITAET')).toEqual([])
+      const worse = updateNode(overbooked, 'S0', { occupants: [LAURA, JONAS, occupant('Mia Weber', 0.2, 'b20012')] })
+      expect(findingsOf(overbooked, worse, 'STELLENKAPAZITAET')[0].text).toContain('mit 1,6 FTE (160 %) belegt')
+    })
+
+    it('misst die Belegung an der Kapazität der Stelle, wenn sie unter 1,0 liegt', () => {
+      const ist = team(3)
+      const soll = updateNode(ist, 'S1', { fte: 0.8, positionCapacity: 0.5 })
+      expect(findingsOf(ist, soll, 'STELLENKAPAZITAET')[0].text).toBe(
+        'Stellenkapazität überschritten: S1 Person 1 (Sachbearbeiter) ist mit 0,8 FTE (80 %) belegt. ' +
+          'Max. Kapazität beträgt 0,5 FTE [Ziff. 6 Kompetenzordnung].',
+      )
+      // Eine Teilvakanz (60 % auf einer 1,0-Stelle) ist keine Überbelegung.
+      expect(findingsOf(ist, updateNode(ist, 'S1', { fte: 0.6, positionCapacity: 1 }), 'STELLENKAPAZITAET')).toEqual([])
+    })
+
+    it('kennzeichnet Überbelegungen außerhalb der BR-Zuständigkeit', () => {
+      const ist = team(2)
+      const soll = addNode(ist, 'P001', 'S100', { ...POSITION, location: 'PAR', occupants: [LAURA, JONAS] })
+      expect(findingsOf(ist, soll, 'STELLENKAPAZITAET')).toMatchObject([{ nodeIds: ['S100'], brRelevant: false }])
+    })
   })
 })

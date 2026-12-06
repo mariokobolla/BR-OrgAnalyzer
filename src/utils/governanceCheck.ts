@@ -7,6 +7,8 @@ import type {
   StructureRole,
 } from '../types.ts'
 import { nodeLabel, positionName } from './findingText.ts'
+import { formatFte, formatPercent, sumFte } from './fte.ts'
+import { getNodeOccupants, occupancyOf, positionCapacityOf } from './occupancy.ts'
 import { LEADERSHIP_LEVELS, STRUCTURE_ROLE_LABELS, structureRoleOf } from './structureRole.ts'
 import { effectiveDepartments, flattenTree, indexTree } from './tree.ts'
 
@@ -20,7 +22,9 @@ import { effectiveDepartments, flattenTree, indexTree } from './tree.ts'
  * Version, Stand und Seitenzahlen des internen Dokuments gehören nicht in dieses öffentliche Repository.
  *
  * Leitungsspanne, Führungsebenen und Berichtslinien melden nur, was die Reorganisation herbeiführt oder verschlechtert;
- * Abweichungen, die schon im IST bestanden, bleiben außen vor. Führungsebenen und Berichtslinien richten sich nach der
+ * Abweichungen, die schon im IST bestanden, bleiben außen vor. Die Leitungsspanne zählt Köpfe, nicht Kacheln und nicht
+ * FTE: Eine Teilzeitkraft ist ein ganzer Mitarbeiter. Die Stellenkapazität (Ziff. 6: höchstens 1,0 FTE je Stelle) meldet
+ * eine Überbelegung, die die Reorganisation herbeiführt oder vergrößert. Führungsebenen und Berichtslinien richten sich nach der
  * Strukturrolle der Stellen (Bereichs-, Abteilungs-, Gruppen-, Team-/Sachgebietsleitung, Fachstruktur, Vorstand): Sie
  * steht im Datensatz oder wird aus der Stellenbezeichnung erkannt (siehe structureRole.ts). Ist sie unbekannt, bleibt es
  * bei Näherungen: Die oberste Ebene des Organigramms gilt als Bereichsleitung, die Stufe ergibt sich aus dem Grade,
@@ -56,6 +60,7 @@ export const GOVERNANCE_RULES: Readonly<Record<GovernanceRuleId, { severity: Gov
   BERICHTSLINIE_FACHSTRUKTUR: { severity: 'warning', source: 'Ziff. 5.2.4 Kompetenzordnung' },
   BERICHTSLINIE_REIHENFOLGE: { severity: 'warning', source: 'Ziff. 5.2.1 Kompetenzordnung' },
   BERICHTSLINIE_EBENE: { severity: 'warning', source: 'Ziff. 5.2.1 Kompetenzordnung' },
+  STELLENKAPAZITAET: { severity: 'warning', source: 'Ziff. 6 Kompetenzordnung' },
   GRADING_COMMITTEE: { severity: 'info', source: 'Ziff. 5.1 Abs. 10 Kompetenzordnung & BV Grading' },
   PLANSTELLENMEHRUNG: { severity: 'info', source: 'Ziff. 5.1 Abs. 3 Kompetenzordnung' },
   MARISK: { severity: 'info', source: 'Ziff. 5.1 Abs. 5 Kompetenzordnung' },
@@ -104,9 +109,38 @@ function roleLabel(node: EmployeeNode): string {
   return role === undefined ? 'Stelle' : STRUCTURE_ROLE_LABELS[role]
 }
 
-/** Interne Stellen unter einer Führungskraft, vakante eingeschlossen; Externe zählen nicht. */
+/** Interne Köpfe einer Stelle: eine vakante interne Stelle zählt als einer, sonst jede interne Person. */
+function internalHeads(node: EmployeeNode): number {
+  const occupants = getNodeOccupants(node)
+  if (occupants.length === 0) return node.isInternal ? 1 : 0
+  return occupants.filter((occupant) => occupant.isInternal).length
+}
+
+/**
+ * Interne Mitarbeitende (Köpfe) unter einer Führungskraft, vakante Stellen eingeschlossen; Externe zählen nicht. Die
+ * Leitungsspanne (Ziff. 5.2.3) zählt Köpfe: Auch eine Teilzeitkraft ist ein ganzer Mitarbeiter, nicht ein Bruchteil FTE.
+ */
 function span(node: EmployeeNode | undefined): number {
-  return node ? node.children.filter((child) => child.isInternal).length : 0
+  return node ? node.children.reduce((sum, child) => sum + internalHeads(child), 0) : 0
+}
+
+/** Arbeitszeitanteile der Mitarbeitenden aus `span` in FTE; eine vakante Stelle zählt mit ihrer Kapazität. */
+function spanFte(node: EmployeeNode): number {
+  return sumFte(
+    node.children.flatMap((child) => {
+      const occupants = getNodeOccupants(child)
+      if (occupants.length === 0) return child.isInternal ? [positionCapacityOf(child)] : []
+      return occupants.filter((occupant) => occupant.isInternal).map((occupant) => occupant.fte)
+    }),
+  )
+}
+
+/**
+ * Umfang der Leitungsspanne im Befundtext: „16 Mitarbeiter“; ist Teilzeit im Spiel, zusätzlich die FTE:
+ * „16 Mitarbeitende (12,4 FTE)“.
+ */
+function staffText(heads: number, fte: number): string {
+  return fte === heads ? `${heads} Mitarbeiter` : `${heads} Mitarbeitende (${formatFte(fte)} FTE)`
 }
 
 function involvesBr(...nodes: readonly (EmployeeNode | undefined)[]): boolean {
@@ -174,6 +208,7 @@ function checkSpans(
     const shrankOrNew = previous === undefined || current < previous
     const involved = involvesBr(node, old)
     const label = nodeLabel(node)
+    const staff = staffText(current, spanFte(node))
     const unit = `${node.title} ${departments.get(node.id) ?? ''}`
 
     if (current > SPAN.maximum) {
@@ -181,7 +216,7 @@ function checkSpans(
         critical.push(
           createFinding(
             'LEITUNGSSPANNE_KRITISCH',
-            `Kritische Leitungsspanne: ${label} führt ${current} Mitarbeiter ` +
+            `Kritische Leitungsspanne: ${label} führt ${staff} ` +
               `(Zulässige Höchstspanne für ausführende Einheiten beträgt max. ${SPAN.maximum})`,
             [node.id],
             involved,
@@ -193,7 +228,7 @@ function checkSpans(
         elevated.push(
           createFinding(
             'LEITUNGSSPANNE_ERHOEHT',
-            `Leitungsspanne erhöht: ${label} führt ${current} Mitarbeiter ` +
+            `Leitungsspanne erhöht: ${label} führt ${staff} ` +
               `(Regelspanne beträgt ${SPAN.regular}, in Stäben/Zentralbereichen ${SPAN.minimum} bis ${SPAN.regular})`,
             [node.id],
             involved,
@@ -205,7 +240,7 @@ function checkSpans(
         low.push(
           createFinding(
             'LEITUNGSSPANNE_GERING',
-            `Geringe Leitungsspanne: ${label} führt nur ${current} Mitarbeiter ` +
+            `Geringe Leitungsspanne: ${label} führt nur ${staff} ` +
               `(Mindestspanne in der Regel ${SPAN.minimum} Mitarbeiter, außer Spezialisten-/Stabseinheiten)`,
             [node.id],
             involved,
@@ -362,6 +397,32 @@ function skippedLevelText(node: EmployeeNode, manager: EmployeeNode): string | u
   )
 }
 
+/**
+ * Ziff. 6: Die Kapazität einer Stelle beträgt höchstens 1,0 FTE (Zuordnung von Mitarbeitern zur Stelle n:1). Gemeldet
+ * wird die Überbelegung, die die Reorganisation herbeiführt oder vergrößert, z. B. 80 % + 60 % = 1,4 FTE.
+ */
+function checkCapacity(
+  newNodes: readonly EmployeeNode[],
+  oldById: ReadonlyMap<string, EmployeeNode>,
+): GovernanceFinding[] {
+  const found: GovernanceFinding[] = []
+  for (const node of newNodes) {
+    const { capacity, occupiedFte, overbookedFte } = occupancyOf(node)
+    const old = oldById.get(node.id)
+    if (overbookedFte === 0 || (old !== undefined && occupancyOf(old).overbookedFte >= overbookedFte)) continue
+    found.push(
+      createFinding(
+        'STELLENKAPAZITAET',
+        `Stellenkapazität überschritten: ${nodeLabel(node)} ist mit ${formatFte(occupiedFte)} FTE ` +
+          `(${formatPercent(occupiedFte)}) belegt. Max. Kapazität beträgt ${formatFte(capacity)} FTE`,
+        [node.id],
+        involvesBr(node, old),
+      ),
+    )
+  }
+  return found
+}
+
 /** Ziff. 5.1 Abs. 10: neue AT-Stelle oder geänderter Grade einer AT-Stelle (vorher oder nachher AT). */
 function checkGrading(
   newNodes: readonly EmployeeNode[],
@@ -443,8 +504,8 @@ function checkMaRisk(
 /**
  * Prüft das SOLL (und dessen Änderungen gegenüber dem IST) gegen die Kompetenzordnung. Die Befunde stehen in der
  * Reihenfolge der Regeln: Leitungsspanne (kritisch, erhöht, gering), Führungsebenen, Berichtslinien (Team-/Sachgebiets-
- * leitung, gleiche Führungsstufe, Fachstruktur, Hierarchiereihenfolge, unpassende Hierarchiestufe), Grading-Committee,
- * Planstellenmehrung, MaRisk. Befunde außerhalb der BR-Zuständigkeit tragen `brRelevant: false`.
+ * leitung, gleiche Führungsstufe, Fachstruktur, Hierarchiereihenfolge, unpassende Hierarchiestufe), Stellenkapazität,
+ * Grading-Committee, Planstellenmehrung, MaRisk. Befunde außerhalb der BR-Zuständigkeit tragen `brRelevant: false`.
  */
 export function checkGovernance(oldTree: OrgTree, newTree: OrgTree): GovernanceFinding[] {
   const oldNodes = flattenTree(oldTree)
@@ -498,6 +559,7 @@ export function checkGovernance(oldTree: OrgTree, newTree: OrgTree): GovernanceF
       oldById,
       newById,
     ),
+    ...checkCapacity(newNodes, oldById),
     ...checkGrading(newNodes, oldById),
     ...checkPositionIncrease(oldNodes, newNodes, oldById),
     ...checkMaRisk(oldNodes, newNodes, oldById, newById),

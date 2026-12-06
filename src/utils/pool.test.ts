@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { EmployeeNode, OrgTree, PoolPerson } from '../types.ts'
-import { isVacant } from './betrvg.ts'
+import { analyzeDiff, checkContinuedEmployment, isVacant } from './betrvg.ts'
 import { assignPoolPerson, dismissPoolPerson, reconcilePool, releasePerson, type PlanState } from './pool.ts'
 import { parseQuickInput } from './quickInput.ts'
 import { flattenTree } from './tree.ts'
@@ -223,5 +223,139 @@ P001; Anna; Leitung; FRA
   it('unterscheidet Personen mit verschiedener Personalnummer trotz gleichen Namens', () => {
     const typed = updateNode(pooled.soll, 'P006', { name: 'Carla', personnelNumber: 'x999' })
     expect(reconcilePool(typed, pooled.sollPool)).toBe(pooled.sollPool)
+  })
+})
+
+describe('Pool bei mehreren Besetzungen je Stelle (n:1)', () => {
+  // P003 im Job-Sharing (60 % + 40 %), P004 voll besetzt, P005 vakant.
+  const SHARED = tree(
+    [
+      'ID;Name;Personalnummer;Titel;Standort;Grade;Teilzeitquote;Manager',
+      'P001;Anna;b1;Bereichsleitung;FRA;14;100%;',
+      'P003;Laura Hoffmann;b20004;Sachbearbeitung;FRA;9;60%;P001',
+      'P003;Jonas Richter;b20011;Sachbearbeitung;FRA;9;40%;P001',
+      'P004;Carla;b4;Sachbearbeitung;FRA;9;100%;P001',
+      'P005;N.N.;;Sachbearbeitung;FRA;9;100%;P001',
+    ].join('\n'),
+  )
+  const LAURA_POOL: PoolPerson = {
+    oldNodeId: 'P003',
+    name: 'Laura Hoffmann',
+    personnelNumber: 'b20004',
+    oldTitle: 'Sachbearbeitung',
+    oldGrade: 9,
+    oldLocation: 'FRA',
+    oldDepartment: '',
+    isInternal: true,
+    fte: 0.6,
+  }
+  const shares = (from: OrgTree, id: string) =>
+    (node(from, id).occupants ?? []).map((person) => [person.name, person.fte])
+
+  it('löst nur eine Teilzeitkraft von der Stelle: Die andere bleibt, der Anteil der gelösten ist eine Teilvakanz', () => {
+    const next = releasePerson(start(SHARED), 'P003', 'VACATE', SHARED, 0)
+
+    expect(node(next.soll, 'P003')).toMatchObject({
+      name: 'Jonas Richter',
+      personnelNumber: 'b20011',
+      fte: 0.4,
+      positionCapacity: 1,
+    })
+    expect(next.sollPool).toEqual([LAURA_POOL])
+    // Der Ausgangsbaum bleibt unberührt.
+    expect(shares(SHARED, 'P003')).toEqual([
+      ['Laura Hoffmann', 0.6],
+      ['Jonas Richter', 0.4],
+    ])
+  })
+
+  it('löst ohne Angabe der Person alle: Die Stelle wird vakant, beide liegen mit ihrem Anteil im Pool', () => {
+    const next = releasePerson(start(SHARED), 'P003', 'VACATE', SHARED)
+
+    expect(isVacant(node(next.soll, 'P003'))).toBe(true)
+    expect(node(next.soll, 'P003')).toMatchObject({ name: '' })
+    expect(node(next.soll, 'P003')).not.toHaveProperty('occupants')
+    expect(next.sollPool.map((person) => [person.name, person.fte])).toEqual([
+      ['Laura Hoffmann', 0.6],
+      ['Jonas Richter', 0.4],
+    ])
+  })
+
+  it('streicht beim Auflösen die ganze Stelle; alle Personen darauf liegen im Pool', () => {
+    // Auch mit Angabe einer Person: Die Stelle entfällt als Ganzes.
+    for (const index of [undefined, 1]) {
+      const next = releasePerson(start(SHARED), 'P003', 'DISSOLVE', SHARED, index)
+      expect(node(next.soll, 'P003')).toBeUndefined()
+      expect(next.sollPool.map((person) => person.name)).toEqual(['Laura Hoffmann', 'Jonas Richter'])
+    }
+  })
+
+  it('entfernt beim Austritt nur die gewählte Person; die Stelle bleibt, der Pool bleibt unberührt', () => {
+    const pool = [LAURA_POOL]
+    const next = releasePerson(start(SHARED, pool), 'P003', 'REMOVE', SHARED, 1)
+
+    expect(node(next.soll, 'P003')).toMatchObject({ name: 'Laura Hoffmann', fte: 0.6, positionCapacity: 1 })
+    expect(next.sollPool).toBe(pool)
+    // Ohne Angabe der Person entfällt die ganze Stelle.
+    expect(node(releasePerson(start(SHARED), 'P003', 'REMOVE', SHARED).soll, 'P003')).toBeUndefined()
+  })
+
+  it('lässt den Stand bei einer unbekannten Person der Stelle unverändert', () => {
+    const initial = start(SHARED)
+    for (const index of [2, -1, 0.5]) {
+      expect(releasePerson(initial, 'P003', 'VACATE', SHARED, index)).toBe(initial)
+      expect(releasePerson(initial, 'P003', 'REMOVE', SHARED, index)).toBe(initial)
+    }
+  })
+
+  it('besetzt eine Teilvakanz aus dem Pool mit dem eigenen Anteil, höchstens bis zur freien Kapazität', () => {
+    const released = releasePerson(start(SHARED), 'P003', 'VACATE', SHARED, 0)
+
+    // Laura (60 %) auf die vakante Stelle P005: eigener Anteil, 40 % bleiben als Teilvakanz offen.
+    const vacancy = assignPoolPerson(released, 0, 'P005')
+    expect(node(vacancy.soll, 'P005')).toMatchObject({ name: 'Laura Hoffmann', fte: 0.6, positionCapacity: 1 })
+    expect(vacancy.sollPool).toEqual([])
+
+    // Carla (100 %) wechselt in den Pool und wird zur Teilvakanz von P003 gesetzt: Sie bekommt nur die freien 60 %.
+    const carla = releasePerson(released, 'P004', 'VACATE', SHARED)
+    const index = carla.sollPool.findIndex((person) => person.name === 'Carla')
+    const filled = assignPoolPerson(carla, index, 'P003')
+    expect(shares(filled.soll, 'P003')).toEqual([
+      ['Jonas Richter', 0.4],
+      ['Carla', 0.6],
+    ])
+    expect(filled.sollPool.map((person) => person.name)).toEqual(['Laura Hoffmann'])
+  })
+
+  it('lässt den Stand unverändert, wenn die Stelle voll besetzt ist', () => {
+    const released = releasePerson(start(SHARED), 'P003', 'VACATE', SHARED, 0)
+    expect(assignPoolPerson(released, 0, 'P004')).toBe(released)
+    // 60 % + 40 % sind die volle Kapazität der Stelle.
+    const full = start(SHARED, [LAURA_POOL])
+    expect(assignPoolPerson(full, 0, 'P003')).toBe(full)
+  })
+
+  it('führt den ganzen Lebenszyklus: Anteil räumen, Pool, andere Vakanz besetzen, Rest im Pool', () => {
+    // 1. Laura (60 %) wird von der geteilten Stelle gelöst, Jonas bleibt.
+    const step1 = releasePerson(start(SHARED), 'P003', 'VACATE', SHARED, 0)
+    // 2. Carla wird von ihrer Stelle gelöst: zwei Personen im Pool, P004 und P005 sind vakant, P003 hat 60 % frei.
+    const step2 = releasePerson(step1, 'P004', 'VACATE', SHARED)
+    expect(step2.sollPool.map((person) => person.name)).toEqual(['Laura Hoffmann', 'Carla'])
+    // 3. Laura besetzt die andere Vakanz P005 – mit 60 %, der Rest von P005 bleibt offen.
+    const step3 = assignPoolPerson(step2, 0, 'P005')
+    expect(node(step3.soll, 'P005')).toMatchObject({ name: 'Laura Hoffmann', fte: 0.6 })
+    // 4. Rest im Pool: Carla bleibt ohne Planstelle.
+    expect(step3.sollPool.map((person) => person.name)).toEqual(['Carla'])
+
+    // Der Vergleich zeigt die Person im Pool, die zwei Teilvakanzen und die Versetzung von Laura.
+    const { findings } = analyzeDiff(SHARED, step3.soll, step3.sollPool)
+    const brief = findings.map((finding) => `${finding.nodeId}:${finding.kind}`)
+    expect(brief).toEqual(expect.arrayContaining(['P003:NEUE_STELLE_93', 'P004:NEUE_STELLE_93', 'P005:VERSETZUNG_99', 'P004:VERBLEIB_POOL']))
+    const partial = findings.find((finding) => finding.kind === 'NEUE_STELLE_93' && finding.nodeId === 'P003')
+    expect(partial).toMatchObject({ origin: 'TEILVAKANZ', openFte: 0.6, movedToNodeId: 'P005' })
+    // Weiterbeschäftigung prüfen: Carla im Pool, eine Vakanz (P004) und zwei Teilvakanzen (P003, P005).
+    expect(checkContinuedEmployment(findings, step3.soll)?.detail).toBe(
+      '1 Mitarbeitende ohne Planstelle im Pool gegenüber 1 unbesetzten Vakanz und 2 Teilvakanzen (freier Stellenanteil) im SOLL.',
+    )
   })
 })

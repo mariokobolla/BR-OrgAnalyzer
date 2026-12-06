@@ -7,6 +7,7 @@ import {
   type PlanState,
   type ReleaseMode,
 } from './pool.ts'
+import { sameOccupants } from './occupancy.ts'
 import { applyTomToSoll, type TomApplyOptions, type TomApplyResult } from './tom.ts'
 import { buildTree, toRecords, type BuildIssue, type BuildResult, type NodeRecord } from './treeEdit.ts'
 
@@ -43,8 +44,15 @@ const MERGE_FIELDS = [
   'isInternal',
 ] as const
 
+/**
+ * Kapazität und Besetzungen einer Stelle mit mehreren Personen (n:1). Sie hängen mit Name, Personalnummer, Status und
+ * Stellenanteil zusammen und werden daher nur als Ganzes übernommen: wenn das SOLL die Besetzung der Stelle nicht selbst
+ * verändert hat.
+ */
+const OCCUPANCY_FIELDS = ['name', 'personnelNumber', 'isInternal', 'fte', 'positionCapacity', 'occupants'] as const
+
 /** Alle Angaben, in denen sich zwei Stände einer Stelle unterscheiden können. */
-const COMPARED_FIELDS = [...MERGE_FIELDS, 'managerId'] as const
+const COMPARED_FIELDS = [...MERGE_FIELDS, 'positionCapacity', 'occupants', 'managerId'] as const
 
 export function createBoard(
   ist: OrgTree,
@@ -59,8 +67,12 @@ function snapshot({ ist, soll, sollPool, tom }: Board): Snapshot {
   return { ist, soll, sollPool, tom }
 }
 
+function sameField(a: NodeRecord, b: NodeRecord, field: (typeof COMPARED_FIELDS)[number]): boolean {
+  return field === 'occupants' ? sameOccupants(a.occupants, b.occupants) : a[field] === b[field]
+}
+
 function sameRecord(a: NodeRecord, b: NodeRecord): boolean {
-  return COMPARED_FIELDS.every((field) => a[field] === b[field])
+  return COMPARED_FIELDS.every((field) => sameField(a, b, field))
 }
 
 /** Gleiche Stellen mit gleichen Angaben und gleicher Unterstellung; die Reihenfolge innerhalb einer Ebene zählt nicht. */
@@ -104,8 +116,16 @@ export function mergeBaseline(base: OrgTree, next: OrgTree, soll: OrgTree): Buil
     const before = baseRecords.get(record.id)
     const after = nextById.get(record.id)
     if (!before || !after) continue
+    // Vor dem feldweisen Übernehmen prüfen: Danach unterscheidet sich der Datensatz bereits vom alten IST.
+    const occupancyUntouched = OCCUPANCY_FIELDS.every((field) => sameField(before, record, field))
     for (const field of MERGE_FIELDS) {
       if (before[field] === record[field]) copyField(record, after, field)
+    }
+    if (occupancyUntouched) {
+      if (after.positionCapacity === undefined) delete record.positionCapacity
+      else record.positionCapacity = after.positionCapacity
+      if (after.occupants === undefined) delete record.occupants
+      else record.occupants = after.occupants.map((person) => ({ ...person }))
     }
     if (before.managerId === record.managerId) record.managerId = after.managerId
   }
@@ -243,13 +263,14 @@ function applyPlan(board: Board, next: PlanState): Board {
 
 /**
  * Entfernt die Besetzung einer Stelle im SOLL: die Person kommt in den Pool und die Stelle bleibt vakant (`VACATE`) oder
- * entfällt (`DISSOLVE`), oder beides entfällt ohne Pool (`REMOVE`). Siehe `releasePerson`.
+ * entfällt (`DISSOLVE`), oder beides entfällt ohne Pool (`REMOVE`). Siehe `releasePerson`; mit `occupantIndex` betrifft es
+ * bei einer geteilten Stelle nur diese Person.
  */
-export function releaseSollPerson(board: Board, nodeId: string, mode: ReleaseMode): Board {
-  return applyPlan(board, releasePerson(board, nodeId, mode, board.ist))
+export function releaseSollPerson(board: Board, nodeId: string, mode: ReleaseMode, occupantIndex?: number): Board {
+  return applyPlan(board, releasePerson(board, nodeId, mode, board.ist, occupantIndex))
 }
 
-/** Besetzt die Vakanz `targetId` mit der Person `poolIndex` aus dem Pool. Siehe `assignPoolPerson`. */
+/** Besetzt die Stelle `targetId` (vakant oder mit freier Kapazität) mit der Person `poolIndex` aus dem Pool. Siehe `assignPoolPerson`. */
 export function assignFromPool(board: Board, poolIndex: number, targetId: string): Board {
   return applyPlan(board, assignPoolPerson(board, poolIndex, targetId))
 }

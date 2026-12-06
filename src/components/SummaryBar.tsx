@@ -95,6 +95,8 @@ export function SummaryBar({ diff, staffReduction, continuedEmployment, obsConfl
             <TriangleAlert size={13} aria-hidden />
             Weiterbeschäftigung prüfen: {continuedEmployment.poolPersons} im Pool · {continuedEmployment.vacancies}{' '}
             {continuedEmployment.vacancies === 1 ? 'Vakanz' : 'Vakanzen'}
+            {continuedEmployment.partialVacancies !== undefined &&
+              ` · ${continuedEmployment.partialVacancies} ${continuedEmployment.partialVacancies === 1 ? 'Teilvakanz' : 'Teilvakanzen'}`}
           </li>
         )}
         {staffReduction > 0 && (

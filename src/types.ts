@@ -16,11 +16,28 @@ export type StructureRole =
   | 'teamleitung'
   | 'fachstruktur'
 
+/**
+ * Eine Person auf einer Planstelle. Mehrere Personen können sich eine Stelle teilen (n:1, z. B. Job-Sharing mit 60 % und
+ * 40 %): Die Kapazität einer Stelle beträgt höchstens 1,0 FTE, die Arbeitszeitanteile der Personen füllen sie.
+ */
+export interface PositionOccupant {
+  /** Eindeutige Kennung der Person, siehe EmployeeNode.personnelNumber; optional */
+  personnelNumber?: string
+  /** Name; leer, wenn nur die Personalnummer bekannt ist */
+  name: string
+  /** Arbeitszeitanteil der Person in FTE (0,1 bis 1,0) */
+  fte: number
+  isInternal: boolean
+}
+
 /** Eine Stelle im Organigramm (besetzt oder vakant). */
 export interface EmployeeNode {
   /** Eindeutige Kennung der Planstelle, z. B. 'P003' – unabhängig von der Person, die sie besetzt */
   id: string
-  /** Stelleninhaber/in; leer oder eine Vakanz-Kennzeichnung („vakant“, „N.N.“) = vakante Stelle, siehe isVacant */
+  /**
+   * Stelleninhaber/in; leer oder eine Vakanz-Kennzeichnung („vakant“, „N.N.“) = vakante Stelle, siehe isVacant. Bei
+   * mehreren Besetzungen (`occupants`) stehen hier alle Namen, getrennt durch „ / “.
+   */
   name: string
   /**
    * Eindeutige Kennung der Person (Personalnummer oder Benutzerkennung, z. B. 'b10003'); optional.
@@ -37,9 +54,24 @@ export interface EmployeeNode {
   structureRole?: StructureRole
   /**
    * Stellenanteil in FTE (0,1 bis 1,0); optional. Fehlt er, gilt 1,0 (Vollzeit). Nur ein von 1,0 abweichender Wert wird
-   * gespeichert, siehe utils/fte.ts. Grundlage der FTE-Bilanz im TOM-Designer.
+   * gespeichert, siehe utils/fte.ts. Bei einer einzelnen Besetzung ist er der Arbeitszeitanteil der Person und – ohne
+   * `positionCapacity` – zugleich die Kapazität der Stelle; bei einer Vakanz ist er die Kapazität; bei mehreren
+   * Besetzungen steht er nicht am Knoten, sondern in `occupants`.
    */
   fte?: number
+  /**
+   * Kapazität der Planstelle in FTE (0,1 bis 1,0); optional. Sie wird nur gespeichert, wenn sie vom Standard abweicht:
+   * Standard ist bei mehreren Besetzungen 1,0, sonst der Stellenanteil `fte` (bzw. 1,0). So behalten ältere Stände mit
+   * einer Person je Stelle ihre Bedeutung, und eine einzelne 60-%-Kraft auf einer 1,0-Stelle (Teilvakanz von 0,4 FTE)
+   * ist ausdrücklich darstellbar. Siehe utils/occupancy.ts.
+   */
+  positionCapacity?: number
+  /**
+   * Besetzungen einer Stelle mit mehreren Personen (n:1); nur gesetzt, wenn mehr als eine Person die Stelle besetzt.
+   * Die Person einer einzelnen Besetzung steht in `name`, `personnelNumber`, `fte` und `isInternal`. Maßgeblich für alle
+   * Auswertungen ist `getNodeOccupants` in utils/occupancy.ts.
+   */
+  occupants?: PositionOccupant[]
   /** Eingruppierung; null = keine Angabe (z. B. AT) */
   grade: number | null
   location: LocationCode
@@ -99,6 +131,8 @@ interface FindingBase {
 export interface TransferFinding extends FindingBase {
   kind: 'VERSETZUNG_99'
   reasons: TransferReason[]
+  /** Betroffene Person; nur gesetzt, wenn sich mehrere Personen die Stelle teilen (n:1) */
+  personName?: string
   /** Stelle der Person im IST, wenn sie auf eine andere Stelle wechselt (Grund STELLEN_WECHSEL); `nodeId` ist die neue Stelle */
   fromNodeId?: string
   oldManagerId: string | null
@@ -112,17 +146,25 @@ export interface TransferFinding extends FindingBase {
 /** Ein-/Umgruppierung (§ 99 BetrVG); EINGRUPPIERUNG = Richtung nicht bestimmbar */
 export interface RegradeFinding extends FindingBase {
   kind: 'HOEHERGRUPPIERUNG' | 'RUECKGRUPPIERUNG' | 'EINGRUPPIERUNG'
+  /** Betroffene Person; nur gesetzt, wenn sich mehrere Personen die Stelle teilen (n:1) */
+  personName?: string
   oldGrade: number | null
   newGrade: number | null
 }
 
-/** Unbesetzte Stelle – interne Ausschreibung prüfen (§ 93 BetrVG) */
+/** Unbesetzte Stelle oder freie Teilkapazität – interne Ausschreibung prüfen (§ 93 BetrVG) */
 export interface VacancyFinding extends FindingBase {
   kind: 'NEUE_STELLE_93'
-  /** NEU = neu geschaffen; FREI_GEWORDEN = bisher besetzt; GEAENDERT = schon im IST vakant, aber verändert */
-  origin: 'NEU' | 'FREI_GEWORDEN' | 'GEAENDERT'
-  /** Bisherige Besetzung bei FREI_GEWORDEN, sonst leer */
+  /**
+   * NEU = neu geschaffen; FREI_GEWORDEN = bisher besetzt; GEAENDERT = schon im IST vakant, aber verändert;
+   * TEILVAKANZ = die Stelle bleibt besetzt, aber ein Teil ihrer Kapazität ist neu frei (z. B. 40 % nach dem Weggang einer
+   * Teilzeitkraft, auch § 9 TzBfG)
+   */
+  origin: 'NEU' | 'FREI_GEWORDEN' | 'GEAENDERT' | 'TEILVAKANZ'
+  /** Bisherige Besetzung bei FREI_GEWORDEN bzw. die ausgeschiedene Besetzung bei TEILVAKANZ, sonst leer */
   previousPersonName: string
+  /** Freie Kapazität in FTE (nur bei TEILVAKANZ) */
+  openFte?: number
   /** Stelle im SOLL, auf die die bisherige Besetzung wechselt (nur bei FREI_GEWORDEN) */
   movedToNodeId?: string
   /** Die bisherige Besetzung liegt im Mitarbeiter-Pool (nur bei FREI_GEWORDEN), siehe PoolFinding */
@@ -142,8 +184,12 @@ export interface ArrivalFinding extends FindingBase {
   kind: 'ZUGANG_99'
   isNewPosition: boolean
   personName: string
+  /** Status der Person; nur gesetzt, wenn sich mehrere Personen die Stelle teilen (n:1), sonst gilt der der Stelle */
+  personIsInternal?: boolean
   /** Bisherige Besetzung der Stelle; leer = vakant bzw. Stelle neu */
   previousPersonName: string
+  /** Personen, die weiter auf der Stelle stehen: Die Person kommt zu einer teilweise besetzten Stelle hinzu (n:1) */
+  sharedWith?: string
 }
 
 export interface DepartureFinding extends FindingBase {
@@ -152,6 +198,8 @@ export interface DepartureFinding extends FindingBase {
   positionRemoved: boolean
   /** Bisherige Besetzung; leer = Stelle war vakant */
   personName: string
+  /** Status der Person; nur gesetzt, wenn sich mehrere Personen die Stelle teilten (n:1), sonst gilt der der Stelle */
+  personIsInternal?: boolean
   /** Stelle im SOLL, auf der die bisherige Besetzung künftig geführt wird (Stelle entfällt, Person wechselt) */
   movedToNodeId?: string
   /**
@@ -198,13 +246,20 @@ export interface ExternalStaffFinding extends FindingBase {
   previousPersonName: string
 }
 
-/** Geänderte Stellenbezeichnung oder geänderter Status intern/extern bei gleicher Person */
+/**
+ * Geänderte Stellenbezeichnung, geänderter Status intern/extern oder geänderter Arbeitszeitanteil bei gleicher Person
+ */
 export interface PositionChangeFinding extends FindingBase {
   kind: 'STELLENAENDERUNG'
+  /** Betroffene Person; nur gesetzt, wenn sich mehrere Personen die Stelle teilen (n:1) */
+  personName?: string
   oldTitle: string
   newTitle: string
   oldIsInternal: boolean
   newIsInternal: boolean
+  /** Arbeitszeitanteil der Person im IST und im SOLL in FTE; nur gesetzt, wenn er sich ändert */
+  oldFte?: number
+  newFte?: number
 }
 
 export type DiffFinding =
@@ -250,6 +305,7 @@ export type GovernanceRuleId =
   | 'BERICHTSLINIE_FACHSTRUKTUR'
   | 'BERICHTSLINIE_REIHENFOLGE'
   | 'BERICHTSLINIE_EBENE'
+  | 'STELLENKAPAZITAET'
   | 'GRADING_COMMITTEE'
   | 'PLANSTELLENMEHRUNG'
   | 'MARISK'
@@ -296,7 +352,7 @@ export interface TomCapability {
   location: LocationCode
   /** Grade für neu geschaffene Stellen des Funktionsblocks; null = keine Angabe */
   targetGrade: number | null
-  /** Stellenvolumen im IST: Summe der FTE der zugeordneten Stellen (`sourceNodeIds`), vakante eingeschlossen */
+  /** Stellenvolumen im IST: Summe der Kapazität der zugeordneten Stellen (`sourceNodeIds`), vakante eingeschlossen */
   istFte: number
   /** SOLL: bleibt in der Bank SE (Alt-AG) */
   sollKeepFte: number
@@ -328,4 +384,15 @@ export interface TomSummary {
   unbalancedIds: string[]
   /** Betriebsänderung bzw. Sozialplan prüfen: Abbau, Übergang oder weniger Stellenvolumen in der Bank SE als im IST */
   socialPlanAlert: boolean
+  /**
+   * Köpfe (Personen), nicht FTE: Das Arbeitsrecht (§ 111 BetrVG, § 17 KSchG) zählt Köpfe. Nur gesetzt, wenn die Zahlen
+   * aus dem IST-Organigramm berechnet wurden (`capabilityHeads`): interne Personen auf den Stellen aller Funktionsblöcke
+   */
+  istHeads?: number
+  /** Köpfe auf Stellen, die bei „Bestand erhalten“ auf Abbau fallen */
+  cutHeads?: number
+  /** Köpfe auf Stellen, die bei „Bestand erhalten“ auf Übergang (§ 613a BGB) fallen */
+  transferHeads?: number
+  /** Von Abbau oder Übergang sind mehr Köpfe als FTE betroffen (Teilzeit) */
+  headsExceedFte?: boolean
 }

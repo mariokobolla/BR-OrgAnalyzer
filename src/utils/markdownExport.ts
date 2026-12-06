@@ -1,9 +1,18 @@
 import { Document, isMap, isSeq, parse } from 'yaml'
-import type { DiffResult, EmployeeNode, MeetingMeta, OrgTree, PoolPerson, TomCapability } from '../types.ts'
+import type {
+  DiffResult,
+  EmployeeNode,
+  MeetingMeta,
+  OrgTree,
+  PoolPerson,
+  PositionOccupant,
+  TomCapability,
+} from '../types.ts'
 import { displayName, isVacant, normalizeLocation } from './betrvg.ts'
 import { managerLabel, type NodeIndex } from './findingText.ts'
 import { FTE_MAX, FTE_MIN, formatFte, isValidFte, normalizeFte, roundFte } from './fte.ts'
 import { SEVERITY_LABELS } from './governanceCheck.ts'
+import { hasOccupantIdentity } from './occupancy.ts'
 import {
   CASE_FIELDS,
   CONSENT_COLUMNS,
@@ -47,6 +56,15 @@ function tableRow(cells: readonly (string | number)[]): string {
   return `| ${cells.join(' | ')} |`
 }
 
+function occupantToYaml(person: PositionOccupant) {
+  return {
+    name: person.name,
+    ...(person.personnelNumber ? { personalnummer: person.personnelNumber } : {}),
+    fte: person.fte,
+    intern: person.isInternal,
+  }
+}
+
 function recordToYaml(record: NodeRecord) {
   return {
     id: record.id,
@@ -58,11 +76,15 @@ function recordToYaml(record: NodeRecord) {
     ...(record.structureRole ? { strukturrolle: record.structureRole } : {}),
     // Ebenso der Stellenanteil: Er steht nur bei Teilzeitstellen im Frontmatter.
     ...(record.fte !== undefined ? { fte: record.fte } : {}),
+    // Die Kapazität der Stelle steht nur, wenn sie vom Anteil der einen Person bzw. vom Standard 1,0 abweicht.
+    ...(record.positionCapacity !== undefined ? { kapazitaet: record.positionCapacity } : {}),
     grade: record.grade,
     standort: record.location,
     abteilung: record.department,
     intern: record.isInternal,
     manager: record.managerId,
+    // Mehrere Personen auf einer Stelle (n:1) stehen unter „besetzungen“; bei einer Person bleibt das kompakte Format.
+    ...(record.occupants ? { besetzungen: record.occupants.map(occupantToYaml) } : {}),
   }
 }
 
@@ -397,6 +419,34 @@ function readFte(value: unknown, where: string): number | undefined {
   return normalizeFte(value)
 }
 
+/** Liest einen ausdrücklichen Anteil von 0,1 bis 1,0, auch 1,0; `fallback` bei fehlender Angabe. */
+function readShare(value: unknown, where: string, field: string, fallback?: number): number | undefined {
+  if (value === undefined || value === null || value === '') return fallback
+  if (!isValidFte(value)) {
+    throw new Error(`${where}: „${field}“ muss eine Zahl von ${formatFte(FTE_MIN)} bis ${formatFte(FTE_MAX)} sein.`)
+  }
+  return roundFte(value)
+}
+
+/** Liest die Besetzungen einer Stelle (n:1); ältere Dateien kennen sie nicht (`undefined`). */
+function readOccupants(value: unknown, where: string): PositionOccupant[] | undefined {
+  if (value === undefined || value === null) return undefined
+  if (!Array.isArray(value)) throw new Error(`${where}: „besetzungen“ muss eine Liste sein.`)
+  return value.map((item, index): PositionOccupant => {
+    const label = `${where}, Besetzung ${index + 1}`
+    if (!isRecord(item)) throw new Error(`${label}: kein gültiger Datensatz.`)
+    const name = readString(item.name).trim()
+    const personnelNumber = readString(item.personalnummer).trim()
+    if (!hasOccupantIdentity({ name, personnelNumber })) throw new Error(`${label}: Name oder Personalnummer fehlt.`)
+    return {
+      name,
+      ...(personnelNumber === '' ? {} : { personnelNumber }),
+      fte: readShare(item.fte, label, 'fte', FTE_MAX)!,
+      isInternal: item.intern !== false,
+    }
+  })
+}
+
 function readTree(value: unknown, key: string): OrgTree {
   if (!Array.isArray(value)) throw new Error(`Im Frontmatter fehlt der Abschnitt „${key}“.`)
   const records = value.map((item, index): NodeRecord => {
@@ -416,6 +466,8 @@ function readTree(value: unknown, key: string): OrgTree {
       )
     }
     const fte = readFte(item.fte, `Abschnitt „${key}“, Eintrag ${index + 1}`)
+    const positionCapacity = readShare(item.kapazitaet, `Abschnitt „${key}“, Eintrag ${index + 1}`, 'kapazitaet')
+    const occupants = readOccupants(item.besetzungen, `Abschnitt „${key}“, Eintrag ${index + 1}`)
     return {
       id: readString(item.id),
       name: readString(item.name),
@@ -423,6 +475,8 @@ function readTree(value: unknown, key: string): OrgTree {
       title: readString(item.titel),
       ...(structureRole === null ? {} : { structureRole }),
       ...(fte === undefined ? {} : { fte }),
+      ...(positionCapacity === undefined ? {} : { positionCapacity }),
+      ...(occupants === undefined ? {} : { occupants }),
       grade,
       location: readString(item.standort),
       department: readString(item.abteilung),

@@ -1,6 +1,7 @@
-import type { OrgTree } from '../types.ts'
-import { isKnownLocation, isVacancyMarker, normalizeLocation, normalizePersonnelNumber } from './betrvg.ts'
-import { FTE_MAX, FTE_MIN, formatFte, parseFteText } from './fte.ts'
+import type { OrgTree, PositionOccupant } from '../types.ts'
+import { isKnownLocation, isSamePerson, isVacancyMarker, normalizeLocation, normalizePersonnelNumber } from './betrvg.ts'
+import { FTE_MAX, FTE_MIN, formatFte, parseFteText, sumFte } from './fte.ts'
+import { getNodeOccupants, hasOccupantIdentity } from './occupancy.ts'
 import { parseStructureRole } from './structureRole.ts'
 import { buildTree, type NodeRecord } from './treeEdit.ts'
 
@@ -31,6 +32,7 @@ type Column =
   | 'personnelNumber'
   | 'structureRole'
   | 'fte'
+  | 'positionCapacity'
 
 /** Spaltenreihenfolge, wenn die Eingabe keine Kopfzeile hat. */
 const DEFAULT_COLUMNS: Column[] = [
@@ -94,7 +96,29 @@ const HEADER_ALIASES: Record<Column, string[]> = {
     'benutzerkennung',
   ],
   structureRole: ['strukturrolle', 'ohbstrukturrolle', 'strukturebene', 'structurerole'],
-  fte: ['fte', 'kapazität', 'kapazitaet', 'stellenanteil', 'capacity', 'beschäftigungsgrad', 'beschaeftigungsgrad'],
+  // Arbeitszeitanteil der Person: Dezimalwert („0,6“) oder Prozent („60 %“)
+  fte: [
+    'fte',
+    'kapazität',
+    'kapazitaet',
+    'stellenanteil',
+    'capacity',
+    'beschäftigungsgrad',
+    'beschaeftigungsgrad',
+    'teilzeit',
+    'teilzeitquote',
+    'arbeitszeitanteil',
+    'prozent',
+  ],
+  // Kapazität der Planstelle (höchstens 1,0), nur nötig, wenn sie vom Standard abweicht; siehe utils/occupancy.ts
+  positionCapacity: [
+    'stellenkapazität',
+    'stellenkapazitaet',
+    'planstellenkapazität',
+    'planstellenkapazitaet',
+    'stellenvolumen',
+    'positioncapacity',
+  ],
 }
 
 /** Tabulatoren (Excel-Kopie per Strg+C) haben Vorrang vor Semikolon und Komma, weil Zellen diese enthalten können. */
@@ -156,12 +180,19 @@ function nameKey(name: string): string {
     .join(' ')
 }
 
-/** Ordnet die IDs der Datensätze einem Schlüssel zu; Datensätze ohne Schlüssel bleiben außen vor. */
-function idsByKey(records: readonly NodeRecord[], key: (record: NodeRecord) => string): Map<string, string[]> {
+/**
+ * Ordnet die IDs der Datensätze einem Schlüssel zu; Datensätze ohne Schlüssel bleiben außen vor. Bei einer Stelle mit
+ * mehreren Besetzungen zählt jede Person.
+ */
+function idsByKey(records: readonly NodeRecord[], keys: (occupant: PositionOccupant) => string): Map<string, string[]> {
   const result = new Map<string, string[]>()
   for (const record of records) {
-    const value = key(record)
-    if (value !== '') result.set(value, [...(result.get(value) ?? []), record.id])
+    for (const occupant of getNodeOccupants(record)) {
+      const value = keys(occupant)
+      if (value === '') continue
+      const ids = result.get(value) ?? []
+      if (!ids.includes(record.id)) result.set(value, [...ids, record.id])
+    }
   }
   return result
 }
@@ -188,6 +219,12 @@ function describeLines(lines: readonly number[]): string {
     : `den Zeilen ${lines.slice(0, 5).join(', ')}${lines.length > 5 ? ' u. a.' : ''}`
 }
 
+/** Führungskraft nach der Einrückung, ohne die Zeile in den Stapel aufzunehmen: die nächste weniger eingerückte darüber. */
+function peekIndentManager(stack: readonly { indent: number; id: string }[], indent: number): string {
+  for (let index = stack.length - 1; index >= 0; index--) if (stack[index].indent < indent) return stack[index].id
+  return ''
+}
+
 /**
  * Liest die Schnelleingabe bzw. eine CSV-Datei oder Excel-Kopie: eine Stelle je Zeile, Spalten getrennt durch
  * Tabulator (hat Vorrang, weil Zellen Semikolon und Komma enthalten können), Semikolon oder Komma. Ohne
@@ -201,8 +238,16 @@ function describeLines(lines: readonly number[]): string {
  * Vorstand) legt die Rolle nach der Kompetenzordnung fest; ohne Angabe wird sie aus dem Titel abgeleitet. Eine
  * unbekannte Angabe führt zu einem Hinweis und gilt als nicht gesetzt.
  *
- * Die optionale Spalte FTE (auch Kapazität, Stellenanteil, Capacity) nennt den Stellenanteil von 0,1 bis 1,0 – „0,5“,
- * „0.5“ oder „50 %“; ohne Angabe gilt 1,0. Eine ungültige Angabe führt zu einem Hinweis und gilt als 1,0.
+ * Die optionale Spalte FTE (auch Kapazität, Stellenanteil, Beschäftigungsgrad, Teilzeit, Teilzeitquote,
+ * Arbeitszeitanteil, Prozent) nennt den Arbeitszeitanteil der Person von 0,1 bis 1,0 – „0,5“, „0.5“, „50 %“ oder „60,0 %“;
+ * ohne Angabe gilt 1,0. Eine ungültige Angabe führt zu einem Hinweis und gilt als 1,0. Die optionale Spalte
+ * Stellenkapazität (nur mit Kopfzeile) nennt die Kapazität der Planstelle, wenn sie vom Standard abweicht (siehe
+ * utils/occupancy.ts).
+ *
+ * Mehrere Zeilen mit derselben Stellen-ID, gleichen Stellenangaben (Titel, Grade, Standort, Abteilung, Strukturrolle,
+ * Führungskraft) und verschiedenen Personen sind Besetzungen derselben Stelle (n:1, z. B. Job-Sharing 60 % + 40 % in einem
+ * HR-Export); sie werden zu einer Stelle mit mehreren Besetzungen zusammengefasst. Bei abweichenden Stellenangaben oder
+ * derselben Person bleibt es beim Fehler „ID doppelt vergeben“.
  *
  * Die Führungskraft ergibt sich aus der Spalte Manager-ID oder – wenn diese leer ist – aus der Einrückung: Eine
  * eingerückte Zeile ist der nächsten weniger eingerückten Zeile darüber unterstellt. In der Spalte steht eine
@@ -265,6 +310,12 @@ export function parseQuickInput(text: string): QuickInputResult {
   const unknownRoles = new Map<string, { label: string; lines: number[] }>()
   /** Ungültige Angaben in der Spalte FTE, ebenfalls eine Warnung je Angabe. */
   const invalidFte = new Map<string, { label: string; lines: number[] }>()
+  /** Ungültige Angaben in der Spalte Stellenkapazität */
+  const invalidCapacity = new Map<string, { label: string; lines: number[] }>()
+  /** Position der Datensätze je Stellen-ID; Zeilen mit derselben ID können sich eine Stelle teilen (n:1) */
+  const recordIndexById = new Map<string, number>()
+  /** Stellen, die aus mehreren Zeilen zusammengeführt wurden, mit allen Zeilen (die erste zuerst) */
+  const sharedLines = new Map<string, number[]>()
   /** Inhalt der Spalte Manager-ID je Datensatz; wird erst aufgelöst, wenn alle Stellen bekannt sind. */
   const managerReferences: string[] = []
   const indentManagers: string[] = []
@@ -301,26 +352,78 @@ export function parseQuickInput(text: string): QuickInputResult {
       invalidFte.set(rawFte.toLowerCase(), entry)
     }
 
+    const rawCapacity = cell('positionCapacity')
+    const capacity = parseFteText(rawCapacity)
+    if (capacity === undefined) {
+      const entry = invalidCapacity.get(rawCapacity.toLowerCase()) ?? { label: rawCapacity, lines: [] }
+      entry.lines.push(line)
+      invalidCapacity.set(rawCapacity.toLowerCase(), entry)
+    }
+
+    // Platzhalter wie „-“ in der Spalte Personalnummer (Excel-Export vakanter Stellen) bedeuten: keine Angabe.
+    const personnelNumber = isVacancyMarker(cell('personnelNumber')) ? '' : cell('personnelNumber')
+    // Vakanz-Kennzeichnungen („vakant“, „N.N.“) erkennt buildTree und verwirft dann auch die Personalnummer.
+    const occupant: PositionOccupant = {
+      name: cell('name'),
+      ...(personnelNumber === '' ? {} : { personnelNumber }),
+      // Vollzeit (1,0) speichert buildTree nicht; eine ungültige Angabe (undefined) gilt als nicht gesetzt.
+      fte: typeof fte === 'number' ? fte : FTE_MAX,
+      isInternal: isInternal ?? true,
+    }
+
+    // Dieselbe Stellen-ID in mehreren Zeilen mit gleichen Stellenangaben, aber verschiedenen Personen (Job-Sharing in
+    // einem HR-Export): eine Stelle mit mehreren Besetzungen statt eines Duplikatfehlers. Weichen die Stellenangaben ab
+    // oder ist es dieselbe Person, bleibt es beim Duplikatfehler.
+    const firstIndex = recordIndexById.get(id)
+    if (firstIndex !== undefined) {
+      const first = records[firstIndex]
+      const sameManager =
+        cell('manager') === managerReferences[firstIndex] &&
+        (cell('manager') !== '' || peekIndentManager(indentStack, indent) === indentManagers[firstIndex])
+      const samePosition =
+        cell('title').trim().toLowerCase() === first.title.trim().toLowerCase() &&
+        (grade ?? null) === first.grade &&
+        location === first.location &&
+        cell('department').trim() === first.department.trim() &&
+        (structureRole || undefined) === first.structureRole &&
+        (typeof capacity === 'number' ? capacity : undefined) === first.positionCapacity &&
+        sameManager
+      const known = getNodeOccupants(first)
+      if (
+        samePosition &&
+        known.length > 0 &&
+        hasOccupantIdentity(occupant) &&
+        !known.some((other) => isSamePerson(other, occupant))
+      ) {
+        if (!first.occupants) {
+          first.occupants = known
+          delete first.fte
+          delete first.personnelNumber
+        }
+        first.occupants.push(occupant)
+        sharedLines.set(id, [...(sharedLines.get(id) ?? [recordLines[firstIndex]]), line])
+        continue
+      }
+    }
+
     while (indentStack.length > 0 && indentStack[indentStack.length - 1].indent >= indent) indentStack.pop()
     indentManagers.push(indentStack.length > 0 ? indentStack[indentStack.length - 1].id : '')
     indentStack.push({ indent, id })
 
-    // Platzhalter wie „-“ in der Spalte Personalnummer (Excel-Export vakanter Stellen) bedeuten: keine Angabe.
-    const personnelNumber = isVacancyMarker(cell('personnelNumber')) ? '' : cell('personnelNumber')
     managerReferences.push(cell('manager'))
+    if (firstIndex === undefined) recordIndexById.set(id, records.length)
     records.push({
       id,
-      // Vakanz-Kennzeichnungen („vakant“, „N.N.“) erkennt buildTree und verwirft dann auch die Personalnummer.
-      name: cell('name'),
-      ...(personnelNumber === '' ? {} : { personnelNumber }),
+      name: occupant.name,
+      ...(occupant.personnelNumber ? { personnelNumber: occupant.personnelNumber } : {}),
       title: cell('title'),
       ...(structureRole ? { structureRole } : {}),
-      // Vollzeit (1,0) speichert buildTree nicht; eine ungültige Angabe (undefined) gilt als nicht gesetzt.
       ...(typeof fte === 'number' ? { fte } : {}),
+      ...(typeof capacity === 'number' ? { positionCapacity: capacity } : {}),
       grade: grade ?? null,
       location,
       department: cell('department'),
-      isInternal: isInternal ?? true,
+      isInternal: occupant.isInternal,
       managerId: null,
     })
     recordLines.push(line)
@@ -345,6 +448,38 @@ export function parseQuickInput(text: string): QuickInputResult {
         `FTE „${label}“ in ${describeLines(lines)} ist ungültig (zulässig: ${formatFte(FTE_MIN)} bis ${formatFte(FTE_MAX)}, ` +
         'z. B. „0,5“ oder „50 %“) und wird als 1,0 gewertet.',
     })
+  }
+  for (const { label, lines } of invalidCapacity.values()) {
+    warnings.push({
+      line: lines[0],
+      message:
+        `Stellenkapazität „${label}“ in ${describeLines(lines)} ist ungültig (zulässig: ${formatFte(FTE_MIN)} bis ` +
+        `${formatFte(FTE_MAX)}) und wird ignoriert.`,
+    })
+  }
+  if (sharedLines.size > 0) {
+    const listed = [...sharedLines].slice(0, 5).map(([id, lines]) => `${id} (Zeilen ${lines.join(', ')})`)
+    warnings.push({
+      line: [...sharedLines.values()][0][0],
+      message:
+        'Zeilen mit derselben Stellen-ID und gleichen Stellenangaben, aber verschiedenen Personen wurden zu einer Stelle ' +
+        `mit mehreren Besetzungen (n:1) zusammengefasst: ${listed.join(', ')}${sharedLines.size > 5 ? ' u. a.' : ''}.`,
+    })
+    // Fehlt der Arbeitszeitanteil, ergeben mehrere Vollzeit-Besetzungen mehr als die Kapazität der Stelle.
+    for (const [id, lines] of sharedLines) {
+      const shared = records[recordIndexById.get(id)!]
+      const occupied = sumFte(shared.occupants!.map((entry) => entry.fte))
+      const capacity = shared.positionCapacity ?? FTE_MAX
+      if (occupied > capacity) {
+        warnings.push({
+          line: lines[0],
+          message:
+            `Stelle „${id}“ (Zeilen ${lines.join(', ')}): Die Besetzungen ergeben zusammen ${formatFte(occupied)} FTE ` +
+            `und überschreiten die Kapazität von ${formatFte(capacity)} FTE. Bitte die Spalte FTE bzw. den ` +
+            'Arbeitszeitanteil prüfen.',
+        })
+      }
+    }
   }
 
   if (records.length === 0) {

@@ -10,6 +10,15 @@ import type {
   TransferReason,
 } from '../types.ts'
 import { effectiveDepartments, flattenTree } from './tree.ts'
+import {
+  directReportHeads,
+  displayName,
+  getNodeOccupants,
+  isVacant,
+  normalizePersonnelNumber,
+  occupancyOf,
+  occupantName,
+} from './occupancy.ts'
 
 /**
  * Standorte, für die der Betriebsrat Frankfurt zuständig ist (Wahlausschreiben 2026).
@@ -111,53 +120,21 @@ export function isObsLocation(location: string): boolean {
   return normalizeLocation(location) === OBS_LOCATION
 }
 
-/** Kennzeichnungen im Namensfeld, die eine unbesetzte Stelle ausdrücken. */
-const VACANCY_MARKER = /^(vakant|vacant|unbesetzt|offen|n\.?\s?n\.?|tbd|-|–)$/i
-
-/** Ausdrückliche Vakanz-Kennzeichnung wie „vakant“ oder „N.N.“ (ein leerer Name zählt nicht dazu). */
-export function isVacancyMarker(name: string): boolean {
-  return VACANCY_MARKER.test(name.trim())
-}
-
-/** Name leer oder ausdrückliche Vakanz-Kennzeichnung. */
-export function isVacantName(name: string): boolean {
-  return name.trim() === '' || isVacancyMarker(name)
-}
-
-/** Personalnummer in der Form, in der sie verglichen wird: ohne Leerraum, ohne Unterscheidung der Schreibweise. */
-export function normalizePersonnelNumber(value: string | undefined): string {
-  return (value ?? '').trim().toUpperCase()
-}
-
-/**
- * Eine Stelle ist vakant, wenn niemand auf ihr geführt wird: Der Name trägt eine Vakanz-Kennzeichnung
- * („vakant“, „N.N.“ …), oder Name und Personalnummer fehlen. Eine Personalnummer allein belegt die Stelle
- * (z. B. bei anonymisierten Namen), ein Name ohne Personalnummer ebenso (Personalnummern sind optional).
- */
-export function isVacant(node: Pick<EmployeeNode, 'name' | 'personnelNumber'>): boolean {
-  if (isVacancyMarker(node.name)) return true
-  return node.name.trim() === '' && normalizePersonnelNumber(node.personnelNumber) === ''
-}
-
-/** Name der Person für Oberfläche und Beschlussvorlage; ohne Namen die Personalnummer, bei Vakanz leer. */
-export function displayName(node: Pick<EmployeeNode, 'name' | 'personnelNumber'>): string {
-  if (isVacant(node)) return ''
-  return node.name.trim() || (node.personnelNumber ?? '').trim()
-}
+export { displayName, isVacancyMarker, isVacant, isVacantName, normalizePersonnelNumber } from './occupancy.ts'
 
 function nameKey(name: string): string {
   return name.trim().replace(/\s+/g, ' ').toLocaleLowerCase('de')
 }
 
-/** Gruppiert Stellen nach einem Schlüssel; Stellen mit leerem Schlüssel entfallen. */
-function groupBy(nodes: readonly EmployeeNode[], key: (node: EmployeeNode) => string): Map<string, EmployeeNode[]> {
-  const groups = new Map<string, EmployeeNode[]>()
-  for (const node of nodes) {
-    const value = key(node)
+/** Gruppiert nach einem Schlüssel; Einträge mit leerem Schlüssel entfallen. */
+function groupBy<T>(items: readonly T[], key: (item: T) => string): Map<string, T[]> {
+  const groups = new Map<string, T[]>()
+  for (const item of items) {
+    const value = key(item)
     if (value === '') continue
     const group = groups.get(value)
-    if (group) group.push(node)
-    else groups.set(value, [node])
+    if (group) group.push(item)
+    else groups.set(value, [item])
   }
   return groups
 }
@@ -189,7 +166,9 @@ export function isSamePerson(a: PersonKey, b: PersonKey): boolean {
  * gleichnamigen Personen ohne Personalnummer – mehrere in Frage kommen. `preferredId` entscheidet dann, wenn sie dabei ist.
  */
 export function findPersonPosition(tree: OrgTree, person: PersonKey, preferredId?: string): EmployeeNode | undefined {
-  const matches = flattenTree(tree).filter((node) => !isVacant(node) && isSamePerson(node, person))
+  const matches = flattenTree(tree).filter((node) =>
+    getNodeOccupants(node).some((occupant) => isSamePerson(occupant, person)),
+  )
   if (matches.length <= 1) return matches[0]
   return matches.find((node) => node.id === preferredId)
 }
@@ -216,50 +195,78 @@ export function poolPersonNode(person: PoolPerson, index: number): EmployeeNode 
 }
 
 /**
- * Ordnet die Personen im SOLL den Stellen zu, auf denen sie im IST standen (Schlüssel: Stellen-ID im SOLL).
+ * Eine Person auf einer Stelle: die Einheit des Personenabgleichs. Auf einer Stelle können mehrere Personen stehen
+ * (n:1, z. B. Job-Sharing); jede wird für sich zwischen IST und SOLL verglichen.
+ */
+interface Seat {
+  /** Eindeutig je Person und Stand: die Stellen-ID, bei mehreren Besetzungen mit laufender Nummer */
+  key: string
+  positionId: string
+  position: EmployeeNode
+  name: string
+  personnelNumber?: string
+  isInternal: boolean
+  /** Arbeitszeitanteil der Person in FTE */
+  fte: number
+}
+
+function seatsOf(nodes: readonly EmployeeNode[]): Seat[] {
+  return nodes.flatMap((node) => {
+    const occupants = getNodeOccupants(node)
+    return occupants.map(
+      (occupant, index): Seat => ({
+        key: occupants.length > 1 ? `${node.id}#${index}` : node.id,
+        positionId: node.id,
+        position: node,
+        name: occupant.name,
+        ...(occupant.personnelNumber ? { personnelNumber: occupant.personnelNumber } : {}),
+        isInternal: occupant.isInternal,
+        fte: occupant.fte,
+      }),
+    )
+  })
+}
+
+/**
+ * Ordnet die Personen im SOLL den Personen im IST zu (Schlüssel: Person im SOLL, siehe `Seat.key`).
  * Die Zuordnung erfolgt in dieser Reihenfolge:
  * 1. Personalnummer, sofern sie im IST und im SOLL genau einmal vorkommt;
  * 2. normalisierter Name, sofern er unter den übrigen Personen in beiden Ständen genau einmal vorkommt und sich
  *    die Personalnummern nicht widersprechen (gleicher Name mit anderer Personalnummer ist eine andere Person);
- * 3. Stellen-ID: dieselbe Stelle mit demselben Namen, wenn der Name nicht eindeutig ist. `positionOf` nennt die
- *    Stelle im IST, auf die sich eine Person im SOLL bezieht; Standard ist ihre eigene ID.
+ * 3. Stelle: dieselbe Stelle mit demselben Namen, wenn der Name nicht eindeutig ist.
  * Personen ohne Zuordnung sind Zugänge bzw. – im IST – Abgänge.
  */
-function matchPersons(
-  oldNodes: readonly EmployeeNode[],
-  newNodes: readonly EmployeeNode[],
-  positionOf: (node: EmployeeNode) => string = (node) => node.id,
-): Map<string, EmployeeNode> {
-  const pairs = new Map<string, EmployeeNode>()
+function matchPersons(oldSeats: readonly Seat[], newSeats: readonly Seat[]): Map<string, Seat> {
+  const pairs = new Map<string, Seat>()
   const takenOld = new Set<string>()
-  const pair = (node: EmployeeNode, old: EmployeeNode) => {
-    pairs.set(node.id, old)
-    takenOld.add(old.id)
+  const pair = (seat: Seat, old: Seat) => {
+    pairs.set(seat.key, old)
+    takenOld.add(old.key)
   }
-  const number = (node: EmployeeNode) => normalizePersonnelNumber(node.personnelNumber)
-  const name = (node: EmployeeNode) => nameKey(node.name)
-  const oldPeople = oldNodes.filter((node) => !isVacant(node))
-  const newPeople = newNodes.filter((node) => !isVacant(node))
+  const number = (seat: Seat) => normalizePersonnelNumber(seat.personnelNumber)
+  const name = (seat: Seat) => nameKey(seat.name)
 
-  const oldByNumber = groupBy(oldPeople, number)
-  for (const [key, news] of groupBy(newPeople, number)) {
+  const oldByNumber = groupBy(oldSeats, number)
+  for (const [key, news] of groupBy(newSeats, number)) {
     const olds = oldByNumber.get(key)
     if (news.length === 1 && olds?.length === 1) pair(news[0], olds[0])
   }
 
-  const freeOld = oldPeople.filter((node) => !takenOld.has(node.id))
-  const freeNew = newPeople.filter((node) => !pairs.has(node.id))
+  const freeOld = oldSeats.filter((seat) => !takenOld.has(seat.key))
+  const freeNew = newSeats.filter((seat) => !pairs.has(seat.key))
   const oldByName = groupBy(freeOld, name)
   for (const [key, news] of groupBy(freeNew, name)) {
     const olds = oldByName.get(key)
     if (news.length === 1 && olds?.length === 1 && numbersCompatible(news[0], olds[0])) pair(news[0], olds[0])
   }
 
-  const oldById = new Map(oldNodes.map((node) => [node.id, node]))
-  for (const node of freeNew) {
-    const old = oldById.get(positionOf(node))
-    if (pairs.has(node.id) || !old || takenOld.has(old.id) || isVacant(old)) continue
-    if (name(node) !== '' && name(node) === name(old) && numbersCompatible(node, old)) pair(node, old)
+  const oldAt = groupBy(oldSeats, (seat) => seat.positionId)
+  for (const seat of freeNew) {
+    if (pairs.has(seat.key) || name(seat) === '') continue
+    const old = (oldAt.get(seat.positionId) ?? []).find(
+      (candidate) => !takenOld.has(candidate.key) && name(seat) === name(candidate) && numbersCompatible(seat, candidate),
+    )
+    if (old) pair(seat, old)
   }
   return pairs
 }
@@ -272,9 +279,9 @@ function classifyGradeChange(oldGrade: number | null, newGrade: number | null): 
 
 /** Anlass der Fremdpersonal-Meldung für eine extern besetzte Stelle im SOLL; null, wenn nichts zu melden ist. */
 function externalStaffOrigin(
-  person: EmployeeNode | undefined,
+  person: Pick<Seat, 'isInternal'> | undefined,
   position: EmployeeNode | undefined,
-  previousOccupant: EmployeeNode | undefined,
+  previousOccupant: Pick<Seat, 'isInternal'> | undefined,
 ): ExternalStaffFinding['origin'] | null {
   // Dieselbe Person: nur der Wechsel von intern zu extern ist neu, bleibende Externe bleiben ohne Meldung.
   if (person) return person.isInternal ? 'STATUSWECHSEL' : null
@@ -314,19 +321,29 @@ export function analyzeDiff(oldTree: OrgTree, newTree: OrgTree, pool: readonly P
   const newDepartments = effectiveDepartments(newTree)
   const findings: DiffFinding[] = []
 
-  // Stelle einer Person im IST je Stelle im SOLL und – umgekehrt – Stelle im SOLL je Stelle im IST
-  const previousPosition = matchPersons(oldNodes, newNodes)
-  const nextPosition = new Map<string, EmployeeNode>()
-  for (const [newId, old] of previousPosition) nextPosition.set(old.id, newById.get(newId)!)
+  // Personen – nicht Stellen – sind die Einheit des Abgleichs: Auf einer Stelle können mehrere Personen stehen (n:1).
+  const oldSeats = seatsOf(oldNodes)
+  const newSeats = seatsOf(newNodes)
+  const oldSeatsAt = groupBy(oldSeats, (seat) => seat.positionId)
+  const newSeatsAt = groupBy(newSeats, (seat) => seat.positionId)
+
+  // Person im IST je Person im SOLL und – umgekehrt – Person im SOLL je Person im IST
+  const previousSeat = matchPersons(oldSeats, newSeats)
+  const nextSeat = new Map<string, Seat>()
+  for (const seat of newSeats) {
+    const old = previousSeat.get(seat.key)
+    if (old) nextSeat.set(old.key, seat)
+  }
 
   // Personen im Mitarbeiter-Pool werden wie Personen im SOLL den Personen im IST zugeordnet; ihre bisherige Stelle
   // (oldNodeId) entscheidet bei mehrdeutigen Namen.
   const poolNodes = pool.map(poolPersonNode)
-  const poolPositions = new Map(poolNodes.map((node, index) => [node.id, pool[index].oldNodeId]))
-  const pooledOld = new Set(
-    [...matchPersons(oldNodes, poolNodes, (node) => poolPositions.get(node.id) ?? '').values()].map((old) => old.id),
+  const poolSeats = poolNodes.flatMap((node, index) =>
+    seatsOf([node]).map((seat): Seat => ({ ...seat, positionId: pool[index].oldNodeId })),
   )
-  const pooled = (old: EmployeeNode | undefined) => old !== undefined && pooledOld.has(old.id)
+  const pooledOld = new Set([...matchPersons(oldSeats, poolSeats).values()].map((old) => old.key))
+  const pooled = (old: Seat | undefined) => old !== undefined && pooledOld.has(old.key)
+  const names = (seats: readonly Seat[]) => seats.map(occupantName).join(' / ')
 
   /** Unterschiede zwischen einer Stelle im IST und einer im SOLL – auch beim Stellenwechsel einer Person. */
   const compare = (old: EmployeeNode, node: EmployeeNode) => {
@@ -350,93 +367,110 @@ export function analyzeDiff(oldTree: OrgTree, newTree: OrgTree, pool: readonly P
     }
   }
 
+  /** Bei Stellen mit mehreren Personen nennt ein Befund die betroffene Person. */
+  const forPerson = (seat: Seat, multi: boolean) => (multi ? { personName: occupantName(seat) } : {})
+
+  /** Wer die Stelle verlassen hat und wohin: auf eine gemeinsame andere Stelle oder in den Mitarbeiter-Pool. */
+  const successors = (leaving: readonly Seat[]) => {
+    const movedTo = leaving.map((seat) => nextSeat.get(seat.key)?.positionId)
+    const unmoved = leaving.filter((seat) => !nextSeat.has(seat.key))
+    return {
+      previousPersonName: names(leaving),
+      ...(movedTo[0] !== undefined && movedTo.every((id) => id === movedTo[0]) ? { movedToNodeId: movedTo[0] } : {}),
+      ...(unmoved.length > 0 && unmoved.every(pooled) ? { personInPool: true } : {}),
+    }
+  }
+
   for (const node of newNodes) {
     const position = oldById.get(node.id)
-    const person = previousPosition.get(node.id)
+    const before = oldSeatsAt.get(node.id) ?? []
+    const here = newSeatsAt.get(node.id) ?? []
+    const multi = before.length > 1 || here.length > 1
     const base = { nodeId: node.id, brRelevant: node.isBrRelevant || (position?.isBrRelevant ?? false) }
-    // Bisherige Besetzung der Stelle; ihr Weggang ist nur dann ein Wegfall, wenn sie nicht anderswo weitergeführt wird.
-    const previousOccupant = position && !isVacant(position) ? position : undefined
-    const occupantMovesOn = previousOccupant ? nextPosition.get(previousOccupant.id) : undefined
+    // Bisherige Besetzungen, die nicht mehr auf der Stelle stehen; ihr Weggang ist nur dann ein Wegfall, wenn sie nicht
+    // anderswo weitergeführt werden.
+    const leaving = before.filter((seat) => nextSeat.get(seat.key)?.positionId !== node.id)
+    for (const seat of leaving) {
+      if (nextSeat.has(seat.key)) continue
+      findings.push({
+        ...base,
+        kind: 'WEGFALL',
+        positionRemoved: false,
+        personName: occupantName(seat),
+        ...(multi ? { personIsInternal: seat.isInternal } : {}),
+        ...(pooled(seat) ? { personInPool: true } : {}),
+      })
+    }
 
-    if (isVacant(node)) {
+    if (here.length === 0) {
       // Ohne Stelleninhaber/in gibt es keine personelle Einzelmaßnahme, wohl aber eine zu besetzende Stelle.
       if (!position) {
         findings.push({ ...base, kind: 'NEUE_STELLE_93', origin: 'NEU', previousPersonName: '' })
-      } else if (previousOccupant) {
-        const previousPersonName = displayName(previousOccupant)
-        const inPool = !occupantMovesOn && pooled(previousOccupant)
-        if (!occupantMovesOn) {
-          findings.push({
-            ...base,
-            kind: 'WEGFALL',
-            positionRemoved: false,
-            personName: previousPersonName,
-            ...(inPool ? { personInPool: true } : {}),
-          })
-        }
-        findings.push({
-          ...base,
-          kind: 'NEUE_STELLE_93',
-          origin: 'FREI_GEWORDEN',
-          previousPersonName,
-          ...(occupantMovesOn ? { movedToNodeId: occupantMovesOn.id } : {}),
-          ...(inPool ? { personInPool: true } : {}),
-        })
+      } else if (leaving.length > 0) {
+        findings.push({ ...base, kind: 'NEUE_STELLE_93', origin: 'FREI_GEWORDEN', ...successors(leaving) })
       } else {
         const change = compare(position, node)
         if (change.reasons.length > 0 || change.gradeChange || change.titleChanged || change.statusChanged) {
           findings.push({ ...base, kind: 'NEUE_STELLE_93', origin: 'GEAENDERT', previousPersonName: '' })
         }
       }
-    } else if (person && person === position) {
-      const change = compare(person, node)
-      if (change.reasons.length > 0) {
-        findings.push({
-          ...base,
-          kind: 'VERSETZUNG_99',
-          reasons: change.reasons,
-          oldManagerId: person.managerId,
-          newManagerId: node.managerId,
-          oldDepartment: change.oldDepartment,
-          newDepartment: change.newDepartment,
-          oldLocation: change.oldLocation,
-          newLocation: change.newLocation,
-        })
-      }
-      if (change.gradeChange) {
-        findings.push({ ...base, kind: change.gradeChange, oldGrade: person.grade, newGrade: node.grade })
-      }
-      if (change.titleChanged || change.statusChanged) {
-        findings.push({
-          ...base,
-          kind: 'STELLENAENDERUNG',
-          oldTitle: person.title.trim(),
-          newTitle: node.title.trim(),
-          oldIsInternal: person.isInternal,
-          newIsInternal: node.isInternal,
-        })
-      }
-    } else {
-      // Andere oder neue Person auf der Stelle: Die Besetzung selbst ist die zu prüfende Maßnahme.
-      if (previousOccupant && !occupantMovesOn) {
-        findings.push({
-          ...base,
-          kind: 'WEGFALL',
-          positionRemoved: false,
-          personName: displayName(previousOccupant),
-          ...(pooled(previousOccupant) ? { personInPool: true } : {}),
-        })
-      }
-      if (person) {
+    }
+
+    for (const seat of here) {
+      const person = previousSeat.get(seat.key)
+      if (person && person.positionId === node.id) {
+        const change = compare(person.position, node)
+        const who = forPerson(seat, multi)
+        if (change.reasons.length > 0) {
+          findings.push({
+            ...base,
+            kind: 'VERSETZUNG_99',
+            reasons: change.reasons,
+            ...who,
+            oldManagerId: person.position.managerId,
+            newManagerId: node.managerId,
+            oldDepartment: change.oldDepartment,
+            newDepartment: change.newDepartment,
+            oldLocation: change.oldLocation,
+            newLocation: change.newLocation,
+          })
+        }
+        if (change.gradeChange) {
+          findings.push({
+            ...base,
+            kind: change.gradeChange,
+            ...who,
+            oldGrade: person.position.grade,
+            newGrade: node.grade,
+          })
+        }
+        // Ändert sich nur der Arbeitszeitanteil der Person (z. B. 80 % → 60 %), ist das ein Hinweis auf eine geänderte Stelle.
+        const fteChanged = Math.round(person.fte * 100) !== Math.round(seat.fte * 100)
+        const statusChanged = person.isInternal !== seat.isInternal
+        if (change.titleChanged || statusChanged || fteChanged) {
+          findings.push({
+            ...base,
+            kind: 'STELLENAENDERUNG',
+            ...who,
+            oldTitle: person.position.title.trim(),
+            newTitle: node.title.trim(),
+            oldIsInternal: person.isInternal,
+            newIsInternal: seat.isInternal,
+            ...(fteChanged ? { oldFte: person.fte, newFte: seat.fte } : {}),
+          })
+        }
+      } else if (person) {
         // Die Person stand im IST auf einer anderen Stelle: Stellenwechsel statt Wegfall und Zugang.
-        const change = compare(person, node)
-        const moveBase = { nodeId: node.id, brRelevant: node.isBrRelevant || person.isBrRelevant }
+        const change = compare(person.position, node)
+        const moveBase = { nodeId: node.id, brRelevant: node.isBrRelevant || person.position.isBrRelevant }
+        const who = forPerson(seat, multi)
         findings.push({
           ...moveBase,
           kind: 'VERSETZUNG_99',
           reasons: ['STELLEN_WECHSEL', ...change.reasons],
-          fromNodeId: person.id,
-          oldManagerId: person.managerId,
+          ...who,
+          fromNodeId: person.positionId,
+          oldManagerId: person.position.managerId,
           newManagerId: node.managerId,
           oldDepartment: change.oldDepartment,
           newDepartment: change.newDepartment,
@@ -444,55 +478,88 @@ export function analyzeDiff(oldTree: OrgTree, newTree: OrgTree, pool: readonly P
           newLocation: change.newLocation,
         })
         if (change.gradeChange) {
-          findings.push({ ...moveBase, kind: change.gradeChange, oldGrade: person.grade, newGrade: node.grade })
+          findings.push({
+            ...moveBase,
+            kind: change.gradeChange,
+            ...who,
+            oldGrade: person.position.grade,
+            newGrade: node.grade,
+          })
         }
       } else {
+        // Andere oder neue Person auf der Stelle: Die Besetzung selbst ist die zu prüfende Maßnahme.
+        const staying = before.filter((old) => nextSeat.get(old.key)?.positionId === node.id)
         findings.push({
           ...base,
           kind: 'ZUGANG_99',
           isNewPosition: !position,
-          personName: displayName(node),
-          previousPersonName: previousOccupant ? displayName(previousOccupant) : '',
+          personName: occupantName(seat),
+          ...(multi ? { personIsInternal: seat.isInternal } : {}),
+          previousPersonName: names(leaving),
+          ...(staying.length > 0 ? { sharedWith: names(staying) } : {}),
         })
       }
     }
 
     // Fremdpersonal: externe Besetzung, die neu hinzukommt, Eigenpersonal ersetzt oder bisher intern geführt wurde.
     // Vakante externe Stellen und bleibende Externe sind kein Anlass.
-    const origin = !isVacant(node) && !node.isInternal ? externalStaffOrigin(person, position, previousOccupant) : null
-    if (origin) {
+    const replaced = leaving.length > 0 ? { isInternal: leaving.some((old) => old.isInternal) } : undefined
+    for (const seat of here) {
+      if (seat.isInternal) continue
+      const person = previousSeat.get(seat.key)
+      const origin = externalStaffOrigin(person, position, replaced)
+      if (!origin) continue
       findings.push({
         nodeId: node.id,
-        brRelevant: base.brRelevant || (person?.isBrRelevant ?? false),
+        brRelevant: base.brRelevant || (person?.position.isBrRelevant ?? false),
         kind: 'FREMDPERSONAL_92',
         origin,
-        personName: displayName(node),
-        previousPersonName: !person && previousOccupant ? displayName(previousOccupant) : '',
+        personName: occupantName(seat),
+        previousPersonName: !person && replaced ? names(leaving) : '',
       })
     }
 
-    if (node.children.length > MAX_DIRECT_REPORTS) {
+    // Teilvakanz: Die Stelle bleibt besetzt, aber ein Teil ihrer Kapazität ist neu frei (z. B. 40 % nach dem Weggang einer
+    // Teilzeitkraft). Das ist eine zu besetzende Stelle (§ 93 BetrVG), auch mit Blick auf § 9 TzBfG.
+    const openFte = occupancyOf(node).remainingFte
+    if (here.length > 0 && openFte > (position ? occupancyOf(position).remainingFte : 0)) {
+      findings.push({
+        ...base,
+        kind: 'NEUE_STELLE_93',
+        origin: 'TEILVAKANZ',
+        openFte,
+        ...(leaving.length > 0 ? successors(leaving) : { previousPersonName: '' }),
+      })
+    }
+
+    const reports = directReportHeads(node)
+    if (reports > MAX_DIRECT_REPORTS) {
       findings.push({
         nodeId: node.id,
         brRelevant: node.isBrRelevant || node.children.some((child) => child.isBrRelevant),
         kind: 'FUEHRUNGSSPANNE',
-        directReports: node.children.length,
-        previousDirectReports: position ? position.children.length : null,
+        directReports: reports,
+        previousDirectReports: position ? directReportHeads(position) : null,
       })
     }
   }
 
   for (const old of oldNodes) {
     if (newById.has(old.id)) continue
-    const movesOn = nextPosition.get(old.id)
-    findings.push({
-      nodeId: old.id,
-      brRelevant: old.isBrRelevant,
-      kind: 'WEGFALL',
-      positionRemoved: true,
-      personName: displayName(old),
-      ...(movesOn ? { movedToNodeId: movesOn.id } : pooled(old) ? { personInPool: true } : {}),
-    })
+    // Eine vakante Stelle entfällt als Ganzes, sonst entfällt jede Person für sich (und wechselt vielleicht weiter).
+    const seats = oldSeatsAt.get(old.id) ?? []
+    for (const seat of seats.length > 0 ? seats : [undefined]) {
+      const movesOn = seat ? nextSeat.get(seat.key) : undefined
+      findings.push({
+        nodeId: old.id,
+        brRelevant: old.isBrRelevant,
+        kind: 'WEGFALL',
+        positionRemoved: true,
+        personName: seat ? occupantName(seat) : '',
+        ...(seat && seats.length > 1 ? { personIsInternal: seat.isInternal } : {}),
+        ...(movesOn ? { movedToNodeId: movesOn.positionId } : pooled(seat) ? { personInPool: true } : {}),
+      })
+    }
   }
 
   poolNodes.forEach((node, index) => {
@@ -554,7 +621,7 @@ export function isStaffReduction(finding: DiffFinding, oldById: ReadonlyMap<stri
     !finding.personInPool &&
     finding.personName !== '' &&
     finding.movedToNodeId === undefined &&
-    oldById.get(finding.nodeId)?.isInternal !== false
+    (finding.personIsInternal ?? oldById.get(finding.nodeId)?.isInternal) !== false
   )
 }
 
@@ -576,9 +643,11 @@ export interface ContinuedEmployment {
   poolPersons: number
   /** Unbesetzte interne Stellen im SOLL, auch außerhalb des Zuständigkeitsbereichs */
   vacancies: number
+  /** Interne Stellen im SOLL, die besetzt sind, aber freie Kapazität haben (Teilvakanz); nur gesetzt, wenn es welche gibt */
+  partialVacancies?: number
   /** Überschrift des Hinweises, siehe CONTINUED_EMPLOYMENT_TITLE */
   title: string
-  /** Aussage des Hinweises: die beiden Zahlen */
+  /** Aussage des Hinweises: die Zahlen */
   detail: string
   /** Vollständiger Hinweis: Überschrift, Doppelpunkt und Aussage */
   text: string
@@ -588,8 +657,9 @@ export interface ContinuedEmployment {
  * Prüfhinweis zur Weiterbeschäftigung: Liegen Personen ohne Planstelle im Mitarbeiter-Pool, während im SOLL interne
  * Stellen unbesetzt sind, spricht das dafür, die Weiterbeschäftigung auf einer freien Stelle zu prüfen (Widerspruch
  * gegen eine Kündigung, § 102 Abs. 3 Nr. 3 BetrVG; Kündigung als letztes Mittel, § 1 Abs. 2 KSchG). Eine freie Stelle
- * kommt auch außerhalb des Zuständigkeitsbereichs in Betracht, deshalb zählen alle internen Vakanzen. Externe zählen
- * auf keiner Seite. `null`, wenn eine der beiden Seiten leer ist.
+ * kommt auch außerhalb des Zuständigkeitsbereichs in Betracht, deshalb zählen alle internen Vakanzen; ebenso ein freier
+ * Stellenanteil auf einer teilweise besetzten Stelle (Teilvakanz). Externe zählen auf keiner Seite. `null`, wenn eine
+ * der beiden Seiten leer ist.
  * @param findings Befunde des Vergleichs, der mit dem Pool durchgeführt wurde
  * @param newTree SOLL-Zustand
  */
@@ -598,15 +668,24 @@ export function checkContinuedEmployment(findings: readonly DiffFinding[], newTr
     (finding) =>
       finding.kind === 'VERBLEIB_POOL' && finding.brRelevant && finding.isInternal && finding.transfer !== true,
   ).length
-  const vacancies = flattenTree(newTree).filter((node) => isVacant(node) && node.isInternal).length
-  if (poolPersons === 0 || vacancies === 0) return null
+  const nodes = flattenTree(newTree)
+  const vacancies = nodes.filter((node) => isVacant(node) && node.isInternal).length
+  const partialVacancies = nodes.filter((node) => node.isInternal && occupancyOf(node).partiallyVacant).length
+  if (poolPersons === 0 || vacancies + partialVacancies === 0) return null
 
-  const detail =
-    `${poolPersons} Mitarbeitende ohne Planstelle im Pool gegenüber ` +
-    `${vacancies} ${vacancies === 1 ? 'unbesetzten Vakanz' : 'unbesetzten Vakanzen'} im SOLL.`
+  const open = [
+    vacancies > 0 ? `${vacancies} ${vacancies === 1 ? 'unbesetzten Vakanz' : 'unbesetzten Vakanzen'}` : '',
+    partialVacancies > 0
+      ? `${partialVacancies} ${partialVacancies === 1 ? 'Teilvakanz' : 'Teilvakanzen'} (freier Stellenanteil)`
+      : '',
+  ]
+    .filter(Boolean)
+    .join(' und ')
+  const detail = `${poolPersons} Mitarbeitende ohne Planstelle im Pool gegenüber ${open} im SOLL.`
   return {
     poolPersons,
     vacancies,
+    ...(partialVacancies > 0 ? { partialVacancies } : {}),
     title: CONTINUED_EMPLOYMENT_TITLE,
     detail,
     text: `${CONTINUED_EMPLOYMENT_TITLE}: ${detail}`,

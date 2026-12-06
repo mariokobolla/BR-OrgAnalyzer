@@ -1,6 +1,15 @@
-import type { EmployeeNode, OrgTree } from '../types.ts'
-import { isBrLocation, isVacancyMarker, isVacant, normalizeLocation, normalizePersonnelNumber } from './betrvg.ts'
-import { normalizeFte } from './fte.ts'
+import type { EmployeeNode, OrgTree, PositionOccupant } from '../types.ts'
+import { isBrLocation, normalizeLocation } from './betrvg.ts'
+import { roundFte } from './fte.ts'
+import {
+  getNodeOccupants,
+  isVacant,
+  normalizeOccupancy,
+  normalizePersonnelNumber,
+  occupancyOf,
+  positionCapacityOf,
+  setOccupants,
+} from './occupancy.ts'
 import { isStructureRole } from './structureRole.ts'
 import { flattenTree, isInSubtree } from './tree.ts'
 
@@ -10,7 +19,17 @@ export type NodeRecord = Omit<EmployeeNode, 'children' | 'isBrRelevant'>
 /** Bearbeitbare fachliche Attribute einer Stelle. */
 export type NodeAttributes = Pick<
   EmployeeNode,
-  'name' | 'personnelNumber' | 'title' | 'structureRole' | 'fte' | 'grade' | 'location' | 'department' | 'isInternal'
+  | 'name'
+  | 'personnelNumber'
+  | 'title'
+  | 'structureRole'
+  | 'fte'
+  | 'positionCapacity'
+  | 'occupants'
+  | 'grade'
+  | 'location'
+  | 'department'
+  | 'isInternal'
 >
 
 export interface BuildIssue {
@@ -30,21 +49,12 @@ function normalizeTree(tree: OrgTree): OrgTree {
   const walk = (nodes: EmployeeNode[], managerId: string | null, inheritedDepartment: string) => {
     for (const node of nodes) {
       node.managerId = managerId
-      node.name = node.name.trim()
-      const personnelNumber = (node.personnelNumber ?? '').trim()
-      if (isVacancyMarker(node.name)) {
-        // „vakant“ oder „N.N.“ im Namensfeld gilt überall als unbesetzte Stelle – auch ohne Personalnummer.
-        node.name = ''
-        delete node.personnelNumber
-      } else if (personnelNumber === '') delete node.personnelNumber
-      else node.personnelNumber = personnelNumber
+      // Besetzung der Stelle: Name, Personalnummer, Stellenanteil, Kapazität und Besetzungen (siehe occupancy.ts).
+      // „vakant“ oder „N.N.“ im Namensfeld gilt überall als unbesetzte Stelle – auch ohne Personalnummer.
+      normalizeOccupancy(node)
       node.title = node.title.trim()
       // Ohne gültige Strukturrolle gilt „automatisch aus dem Titel ableiten“: Das Feld fehlt dann ganz.
       if (!isStructureRole(node.structureRole)) delete node.structureRole
-      // Ebenso der Stellenanteil: Nur ein gültiger, von 1,0 abweichender Wert wird gespeichert.
-      const fte = normalizeFte(node.fte)
-      if (fte === undefined) delete node.fte
-      else node.fte = fte
       node.location = normalizeLocation(node.location)
       node.isBrRelevant = isBrLocation(node.location)
       const department = node.department.trim()
@@ -91,16 +101,23 @@ export function buildTree(records: readonly NodeRecord[]): BuildResult {
     else if (indexById.has(record.id)) issues.push({ index, message: `ID „${record.id}“ ist doppelt vergeben.` })
     else indexById.set(record.id, index)
 
-    // Eine Vakanz-Kennzeichnung im Namen verwirft die Personalnummer, sie zählt hier nicht.
-    const personnelNumber = isVacancyMarker(record.name) ? '' : normalizePersonnelNumber(record.personnelNumber)
-    if (personnelNumber === '') return
-    const first = indexByPersonnelNumber.get(personnelNumber)
-    if (first === undefined) indexByPersonnelNumber.set(personnelNumber, index)
-    else {
-      issues.push({
-        index,
-        message: `Personalnummer „${record.personnelNumber?.trim()}“ ist doppelt vergeben (auch bei „${records[first].id}“).`,
-      })
+    // Eine Vakanz-Kennzeichnung im Namen verwirft die Personalnummer, sie zählt hier nicht. Bei mehreren Besetzungen
+    // zählt die Personalnummer jeder Person; auch innerhalb einer Stelle darf sie nur einmal vorkommen.
+    for (const occupant of getNodeOccupants(record)) {
+      const personnelNumber = normalizePersonnelNumber(occupant.personnelNumber)
+      if (personnelNumber === '') continue
+      const first = indexByPersonnelNumber.get(personnelNumber)
+      if (first === undefined) indexByPersonnelNumber.set(personnelNumber, index)
+      else {
+        const label = occupant.personnelNumber?.trim()
+        issues.push({
+          index,
+          message:
+            first === index
+              ? `Personalnummer „${label}“ steht mehrfach auf derselben Stelle.`
+              : `Personalnummer „${label}“ ist doppelt vergeben (auch bei „${records[first].id}“).`,
+        })
+      }
     }
   })
 
@@ -158,6 +175,9 @@ export function toRecords(tree: OrgTree): NodeRecord[] {
     ...(node.structureRole ? { structureRole: node.structureRole } : {}),
     // Ebenso der Stellenanteil: Er steht nur bei Teilzeitstellen im Datensatz.
     ...(node.fte !== undefined ? { fte: node.fte } : {}),
+    // Kapazität und Besetzungen nur, wenn sie vom Standard abweichen bzw. mehrere Personen die Stelle teilen.
+    ...(node.positionCapacity !== undefined ? { positionCapacity: node.positionCapacity } : {}),
+    ...(node.occupants ? { occupants: node.occupants.map((occupant) => ({ ...occupant })) } : {}),
     grade: node.grade,
     location: node.location,
     department: node.department,
@@ -176,8 +196,25 @@ export function findPersonnelNumberOwner(
   if (wanted === '') return undefined
   return flattenTree(tree).find(
     (node) =>
-      node.id !== exceptId && !isVacancyMarker(node.name) && normalizePersonnelNumber(node.personnelNumber) === wanted,
+      node.id !== exceptId &&
+      getNodeOccupants(node).some((occupant) => normalizePersonnelNumber(occupant.personnelNumber) === wanted),
   )
+}
+
+/**
+ * Personalnummern, die die Angaben zu einer Stelle nennen: die der Besetzungen, sonst die der einzelnen Person.
+ * `duplicate` ist true, wenn eine davon mehrfach vorkommt.
+ */
+function personnelNumbersOf(attributes: {
+  occupants?: readonly PositionOccupant[]
+  personnelNumber?: string
+}): { numbers: string[]; duplicate: boolean } {
+  const raw =
+    attributes.occupants !== undefined
+      ? getNodeOccupants({ name: '', occupants: attributes.occupants }).map((occupant) => occupant.personnelNumber)
+      : [attributes.personnelNumber]
+  const numbers = raw.map(normalizePersonnelNumber).filter((number) => number !== '')
+  return { numbers, duplicate: new Set(numbers).size < numbers.length }
 }
 
 /** Eine Stelle kann weder sich selbst noch einer ihr unterstellten Stelle zugeordnet werden. */
@@ -203,7 +240,10 @@ export function moveNode(tree: OrgTree, nodeId: string, newManagerId: string | n
 export function addNode(tree: OrgTree, managerId: string | null, id: string, attributes: NodeAttributes): OrgTree {
   const next = structuredClone(tree)
   const target = managerId === null ? next : locate(next, managerId)?.node.children
-  if (!target || locate(next, id) || findPersonnelNumberOwner(next, attributes.personnelNumber)) return tree
+  const { numbers, duplicate } = personnelNumbersOf(attributes)
+  if (!target || locate(next, id) || duplicate || numbers.some((number) => findPersonnelNumberOwner(next, number))) {
+    return tree
+  }
   target.push({ ...attributes, id, managerId, isBrRelevant: false, children: [] })
   return normalizeTree(next)
 }
@@ -217,50 +257,105 @@ export function removeNode(tree: OrgTree, nodeId: string): OrgTree {
   return normalizeTree(next)
 }
 
-/** Ändert Attribute einer Stelle; eine bereits an anderer Stelle geführte Personalnummer lässt den Baum unverändert. */
+/** Angaben zur Person am Knoten; ohne `occupants` ersetzen sie die gesamte Besetzung der Stelle. */
+const PERSON_FIELDS = ['name', 'personnelNumber', 'isInternal', 'fte'] as const
+
+/**
+ * Ändert Attribute einer Stelle; eine bereits an anderer Stelle geführte Personalnummer lässt den Baum unverändert.
+ * Enthält `patch` die Besetzungen (`occupants`), sind sie maßgeblich. Ändert `patch` nur Angaben zu einer einzelnen Person
+ * (Name, Personalnummer, Status, Stellenanteil), ersetzt diese Person die bisherige Besetzung der Stelle.
+ */
 export function updateNode(tree: OrgTree, nodeId: string, patch: Partial<NodeAttributes>): OrgTree {
   const next = structuredClone(tree)
   const found = locate(next, nodeId)
   if (!found) return tree
-  if (findPersonnelNumberOwner(next, patch.personnelNumber, nodeId)) return tree
+  const { numbers, duplicate } = personnelNumbersOf(patch)
+  if (duplicate || numbers.some((number) => findPersonnelNumberOwner(next, number, nodeId))) return tree
+  if (!('occupants' in patch) && PERSON_FIELDS.some((field) => field in patch)) delete found.node.occupants
   Object.assign(found.node, patch)
   return normalizeTree(next)
 }
 
-/** Eine besetzte Stelle kann eine andere, vakante Stelle besetzen: Die Person wechselt dorthin. */
-export function canFillVacancy(source: EmployeeNode | undefined, target: EmployeeNode | undefined): boolean {
+/**
+ * Setzt die Personen auf einer Stelle; die Kapazität der Stelle bleibt erhalten (siehe `setOccupants`). Eine doppelte
+ * oder bereits an anderer Stelle geführte Personalnummer lässt den Baum unverändert.
+ */
+export function setNodeOccupants(tree: OrgTree, nodeId: string, occupants: readonly PositionOccupant[]): OrgTree {
+  const next = structuredClone(tree)
+  const found = locate(next, nodeId)
+  if (!found) return tree
+  const { numbers, duplicate } = personnelNumbersOf({ occupants })
+  if (duplicate || numbers.some((number) => findPersonnelNumberOwner(next, number, nodeId))) return tree
+  setOccupants(found.node, occupants)
+  return normalizeTree(next)
+}
+
+/** Person, die von `source` wechselt: die einzige oder die mit `occupantIndex`; sonst `undefined`. */
+function movingOccupant(source: EmployeeNode, occupantIndex?: number): PositionOccupant | undefined {
+  const occupants = getNodeOccupants(source)
+  if (occupantIndex === undefined) return occupants.length === 1 ? occupants[0] : undefined
+  return occupants[occupantIndex]
+}
+
+/**
+ * Eine besetzte Stelle kann eine andere Stelle mit freier Kapazität besetzen: eine vakante oder eine teilweise besetzte
+ * (Teilvakanz). Bei mehreren Personen auf der Stelle wählt `occupantIndex` die Person, die wechselt.
+ */
+export function canFillVacancy(
+  source: EmployeeNode | undefined,
+  target: EmployeeNode | undefined,
+  occupantIndex?: number,
+): boolean {
   return (
-    source !== undefined && target !== undefined && source.id !== target.id && !isVacant(source) && isVacant(target)
+    source !== undefined &&
+    target !== undefined &&
+    source.id !== target.id &&
+    movingOccupant(source, occupantIndex) !== undefined &&
+    occupancyOf(target).remainingFte > 0
   )
 }
 
 export interface FillOptions {
   /** true: Die bisherige Stelle der Person bleibt als Vakanz bestehen (Nachbesetzung); false: sie entfällt */
   backfill: boolean
+  /** Welche Person der Quellstelle wechselt (Position unter `getNodeOccupants`); bei nur einer Person nicht nötig */
+  occupantIndex?: number
 }
 
 /**
- * Besetzt die vakante Stelle `targetId` mit der Person von `sourceId`. Name, Personalnummer und Status
- * intern/extern wechseln auf die Zielstelle; Titel, Strukturrolle, Grade, Abteilung, Standort und Führungskraft der
- * Zielstelle bleiben, denn das ist die ausgeschriebene Stelle. Die bisherige Stelle der Person bleibt als Vakanz bestehen
- * (`backfill`) oder entfällt; ihre Unterstellten rücken dann zur nächsthöheren Führungskraft auf.
+ * Besetzt die Stelle `targetId` mit der Person von `sourceId`. Name, Personalnummer und Status intern/extern wechseln
+ * auf die Zielstelle; Titel, Strukturrolle, Grade, Abteilung, Standort und Führungskraft der Zielstelle bleiben, denn das
+ * ist die ausgeschriebene Stelle. Die bisherige Stelle der Person bleibt als Vakanz bestehen (`backfill`) oder entfällt;
+ * ihre Unterstellten rücken dann zur nächsthöheren Führungskraft auf. Teilen sich mehrere Personen die bisherige
+ * Stelle, bleibt sie mit den übrigen bestehen.
+ *
+ * Arbeitszeitanteil der wechselnden Person: Füllte sie ihre bisherige Stelle ganz aus und die Zielstelle ist vakant,
+ * übernimmt sie den vollen Anteil der Zielstelle – die Stelle bestimmt den Anteil. Sonst behält sie ihren eigenen
+ * Anteil, höchstens die freie Kapazität der Zielstelle; ein Rest bleibt als Teilvakanz offen. Auf einer teilweise
+ * besetzten Zielstelle kommt die Person zu den übrigen hinzu.
+ *
  * Sind die Voraussetzungen nicht erfüllt (siehe `canFillVacancy`), bleibt der Baum unverändert.
  */
 export function fillVacancy(tree: OrgTree, sourceId: string, targetId: string, options: FillOptions): OrgTree {
   const next = structuredClone(tree)
   const source = locate(next, sourceId)?.node
   const target = locate(next, targetId)?.node
-  if (!source || !target || !canFillVacancy(source, target)) return tree
+  if (!source || !target || !canFillVacancy(source, target, options.occupantIndex)) return tree
 
-  target.name = source.name
-  target.isInternal = source.isInternal
-  if (source.personnelNumber) target.personnelNumber = source.personnelNumber
-  else delete target.personnelNumber
-  source.name = ''
-  delete source.personnelNumber
+  const sourceOccupants = getNodeOccupants(source)
+  const index = options.occupantIndex ?? 0
+  const person = sourceOccupants[index]
+  const free = occupancyOf(target)
+  const filledSource = sourceOccupants.length === 1 && person.fte === positionCapacityOf(source)
+  const share = free.headcount === 0 && filledSource ? free.remainingFte : roundFte(Math.min(person.fte, free.remainingFte))
 
+  setOccupants(target, [...getNodeOccupants(target), { ...person, fte: share }])
+  setOccupants(
+    source,
+    sourceOccupants.filter((_, position) => position !== index),
+  )
   normalizeTree(next)
-  return options.backfill ? next : removeNode(next, sourceId)
+  return options.backfill || !isVacant(source) ? next : removeNode(next, sourceId)
 }
 
 /**

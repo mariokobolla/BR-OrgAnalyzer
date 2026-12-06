@@ -277,6 +277,72 @@ describe('XML-Speicherung: Fehlerfälle', () => {
   })
 })
 
+describe('XML-Speicherung: mehrere Besetzungen je Stelle (n:1)', () => {
+  const LAURA = { name: 'Laura Hoffmann', personnelNumber: 'b20004', fte: 0.6, isInternal: true }
+  const JONAS = { name: 'Jonas Richter', personnelNumber: 'b20011', fte: 0.4, isInternal: false }
+  const shared = () =>
+    updateNode(updateNode(buildSoll(), 'P004', { occupants: [LAURA, JONAS] }), 'P003', { fte: 0.6, positionCapacity: 1 })
+  const roundTrip = (soll = shared()) =>
+    importFromXml(exportToXml({ meta: META, ist: IST, soll, sollPool: [], tom: [] }, { createdAt: CREATED }))
+
+  it('schreibt jede Besetzung als occupant unter die Stelle und stellt sie unverändert wieder her', () => {
+    const soll = shared()
+    const xml = exportToXml({ meta: META, ist: IST, soll, sollPool: [], tom: [] }, { createdAt: CREATED })
+
+    expect(xml).toContain('<occupant personnelNumber="b20004" name="Laura Hoffmann" fte="0.6" isInternal="true"/>')
+    expect(xml).toContain('<occupant personnelNumber="b20011" name="Jonas Richter" fte="0.4" isInternal="false"/>')
+    const imported = roundTrip(soll)
+    expect(imported.soll).toEqual(soll)
+    expect(flattenTree(imported.soll).find((node) => node.id === 'P004')?.occupants).toEqual([LAURA, JONAS])
+    // Die Kapazität einer 60-%-Kraft auf einer 1,0-Stelle bleibt erhalten.
+    expect(flattenTree(imported.soll).find((node) => node.id === 'P003')).toMatchObject({ fte: 0.6, positionCapacity: 1 })
+    expect(xml).toContain('positionCapacity="1"')
+  })
+
+  it('behält ohne mehrere Besetzungen das kompakte Format und schreibt weder occupant noch positionCapacity', () => {
+    const plain = exportToXml({ meta: META, ist: IST, soll: IST, sollPool: [], tom: [] }, { createdAt: CREATED })
+    expect(plain).not.toMatch(/occupant|positionCapacity/)
+    const single = updateNode(IST, 'P003', { occupants: [{ ...LAURA, fte: 1 }] })
+    expect(exportToXml({ meta: META, ist: IST, soll: single, sollPool: [], tom: [] })).not.toContain('occupant')
+  })
+
+  it('liest ältere Dateien ohne occupant und handgeschriebene Besetzungen nachsichtig', () => {
+    const read = (inner: string) =>
+      importFromXml(`<brOrgBoard><istOrg><node id="A" name="Anna" location="FRA">${inner}</node></istOrg><sollOrg/></brOrgBoard>`).ist[0]
+
+    expect(read('')).not.toHaveProperty('occupants')
+    expect(read('<occupant name="Anna"/><occupant name="Berta" personnelNumber=" b2 " fte="0.5" isInternal="false"/>').occupants).toEqual([
+      { name: 'Anna', fte: 1, isInternal: true },
+      { name: 'Berta', personnelNumber: 'b2', fte: 0.5, isInternal: false },
+    ])
+    // Genau eine Besetzung steht danach wieder kompakt am Knoten.
+    expect(read('<occupant name="Anna" fte="0.5"/>')).toMatchObject({ name: 'Anna', fte: 0.5 })
+    expect(read('<occupant name="Anna" fte="0.5"/>')).not.toHaveProperty('occupants')
+    // Unterstellte Stellen bleiben neben den Besetzungen an der Stelle.
+    const withChild = importFromXml(
+      '<brOrgBoard><istOrg><node id="A" location="FRA"><occupant name="X"/><occupant name="Y"/><node id="B" location="FRA"/></node></istOrg><sollOrg/></brOrgBoard>',
+    ).ist[0]
+    expect(withChild.children.map((child) => child.id)).toEqual(['B'])
+  })
+
+  it('weist fehlerhafte Besetzungen und Kapazitäten mit Abschnitt und Stelle ab', () => {
+    const org = (inner: string, attributes = '') =>
+      `<brOrgBoard><istOrg><node id="A" location="FRA" ${attributes}>${inner}</node></istOrg><sollOrg/></brOrgBoard>`
+
+    expect(() => importFromXml(org('<occupant fte="0.5"/>'))).toThrow('Abschnitt „istOrg“, Stelle 1, Besetzung 1: Name oder Personalnummer fehlt.')
+    expect(() => importFromXml(org('<occupant name="vakant"/>'))).toThrow('Besetzung 1: Name oder Personalnummer fehlt.')
+    expect(() => importFromXml(org('<occupant name="X"/><occupant name="Y" fte="1.2"/>'))).toThrow(
+      'Besetzung 2: „fte“ muss eine Zahl von 0,1 bis 1,0 sein.',
+    )
+    expect(() => importFromXml(org('<occupant name="X" isInternal="eventuell"/>'))).toThrow('Besetzung 1: „isInternal“ muss true oder false sein.')
+    expect(() => importFromXml(org('', 'positionCapacity="2"'))).toThrow('Stelle 1: „positionCapacity“ muss eine Zahl von 0,1 bis 1,0 sein.')
+    expect(() => importFromXml(org('<occupant name="X" personnelNumber="b1"/><occupant name="Y" personnelNumber="B1"/>'))).toThrow(
+      'steht mehrfach auf derselben Stelle',
+    )
+    expect(importFromXml(org('', 'positionCapacity="1" fte="0.6" name="X"')).ist[0]).toMatchObject({ fte: 0.6, positionCapacity: 1 })
+  })
+})
+
 describe('xmlFileName', () => {
   it('bildet BR-OrgBoard_<Titel>_<Datum>.xml mit Sitzungsdatum, sonst Erstellungsdatum', () => {
     expect(xmlFileName({ ...META, title: 'Reorg Geschäftsfeld Süd/West' }, '2026-12-05')).toBe(

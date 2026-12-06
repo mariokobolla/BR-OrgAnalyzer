@@ -1,21 +1,25 @@
 import { useState, type DragEvent } from 'react'
-import { BookOpen, ChevronDown, ChevronRight, MapPin, Pencil, Plus, Trash2, UserPlus } from 'lucide-react'
+import { BookOpen, ChevronDown, ChevronRight, MapPin, Pencil, Plus, Trash2, UserMinus, UserPlus } from 'lucide-react'
 import type { DiffFinding, EmployeeNode, GovernanceFinding, OrgTree } from '../types.ts'
-import { LOCATION_LABELS, displayName, isVacant } from '../utils/betrvg.ts'
+import { LOCATION_LABELS, displayName } from '../utils/betrvg.ts'
 import type { FindingText } from '../utils/findingText.ts'
-import { formatFte } from '../utils/fte.ts'
+import { formatFte, formatPercent } from '../utils/fte.ts'
 import { SEVERITY_LABELS } from '../utils/governanceCheck.ts'
+import { occupancyOf, occupantName } from '../utils/occupancy.ts'
 import { flattenTree } from '../utils/tree.ts'
 import { FINDING_STYLES, OUTSIDE_BADGE, tileStyle } from './findingStyles.ts'
 import { BUTTON_SMALL, ICON_BUTTON, TAG } from './ui.ts'
 
-/** Besetzen vakanter Stellen; nur im SOLL-Baum belegt. */
+/** Besetzen von Stellen mit freier Kapazität (vakant oder Teilvakanz); nur im SOLL-Baum belegt. */
 export interface VacancyFilling {
-  /** Eine besetzte Stelle darf die vakante besetzen (Quelle, Ziel) */
-  canFill: (sourceId: string, targetId: string) => boolean
-  /** Besetzte Stelle wurde auf eine Vakanz gezogen: nachfragen, ob sie besetzt oder unterstellt werden soll */
-  onDropOnVacancy: (sourceId: string, targetId: string) => void
-  /** Schaltfläche an der vakanten Stelle: Person im Dialog wählen (ohne Drag & Drop) */
+  /**
+   * Eine besetzte Stelle darf die Stelle mit freier Kapazität besetzen (Quelle, Ziel); bei mehreren Personen auf der
+   * Quelle gilt die Person mit `occupantIndex`
+   */
+  canFill: (sourceId: string, targetId: string, occupantIndex?: number) => boolean
+  /** Besetzte Stelle oder eine ihrer Personen wurde auf eine Vakanz gezogen: nachfragen, ob sie besetzt oder unterstellt werden soll */
+  onDropOnVacancy: (sourceId: string, targetId: string, occupantIndex?: number) => void
+  /** Schaltfläche an der Stelle mit freier Kapazität: Person im Dialog wählen (ohne Drag & Drop) */
   onFill: (targetId: string) => void
 }
 
@@ -23,12 +27,17 @@ export interface VacancyFilling {
 export interface PoolDropSupport {
   /** Index der Person im Pool, die gerade gezogen wird; sonst null */
   draggedPerson: number | null
-  /** Die gezogene Person darf die Stelle besetzen: nur vakante Stellen */
+  /** Die gezogene Person darf die Stelle besetzen: vakante Stellen und Stellen mit freier Kapazität */
   canAssign: (targetId: string) => boolean
-  /** Person aus dem Pool wurde auf eine Vakanz abgelegt */
+  /** Person aus dem Pool wurde auf eine Stelle mit freier Kapazität abgelegt */
   onDropPerson: (poolIndex: number, targetId: string) => void
-  /** Eine Kachel wird gezogen (ID) bzw. nicht mehr (null): Der Pool zeigt sich dann als Ablageziel */
-  onDragNode: (nodeId: string | null) => void
+  /**
+   * Eine Kachel (ID) oder eine Person darauf (Position unter den Besetzungen) wird gezogen bzw. nicht mehr (null): Der
+   * Pool zeigt sich dann als Ablageziel
+   */
+  onDragNode: (nodeId: string | null, occupantIndex?: number) => void
+  /** Schaltfläche „Aus der Stelle lösen“ bei einer Person auf einer geteilten Stelle: Rückfrage im Dialog */
+  onReleaseOccupant: (nodeId: string, occupantIndex: number) => void
 }
 
 export interface TreeEditing {
@@ -60,7 +69,7 @@ interface OrgTreeViewProps {
 const NO_FINDINGS: readonly DiffFinding[] = []
 const NO_GOVERNANCE: readonly GovernanceFinding[] = []
 
-/** Was beim Ablegen geschieht: umhängen, eine Vakanz besetzen (mit Rückfrage) oder eine Person aus dem Pool einsetzen. */
+/** Was beim Ablegen geschieht: umhängen, eine Stelle besetzen (mit Rückfrage) oder eine Person aus dem Pool einsetzen. */
 type DropMode = 'move' | 'fill' | 'pool'
 
 /** Dezentes Buch-Symbol: Befunde zur Kompetenzordnung an dieser Stelle. Der Tooltip nennt Befund und Fundstelle. */
@@ -81,6 +90,8 @@ function GovernanceMark({ findings }: { findings: readonly GovernanceFinding[] }
 export function OrgTreeView({ tree, departments, findingsByNode, describe, governanceByNode, editing, hint }: OrgTreeViewProps) {
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set())
   const [dragId, setDragId] = useState<string | null>(null)
+  /** Gezogene Person einer geteilten Stelle (Position unter den Besetzungen von `dragId`); null = ganze Kachel */
+  const [dragOccupant, setDragOccupant] = useState<number | null>(null)
   const [dropTarget, setDropTarget] = useState<{ managerId: string | null; mode: DropMode } | null>(null)
   const fill = editing?.fill
   const pool = editing?.pool
@@ -96,6 +107,7 @@ export function OrgTreeView({ tree, departments, findingsByNode, describe, gover
 
   const endDrag = () => {
     setDragId(null)
+    setDragOccupant(null)
     setDropTarget(null)
     pool?.onDragNode(null)
   }
@@ -103,9 +115,11 @@ export function OrgTreeView({ tree, departments, findingsByNode, describe, gover
   /** Ablagefläche für eine Stelle (managerId) bzw. die oberste Ebene (null). */
   const dropHandlers = (managerId: string | null) => {
     if (!editing) return undefined
-    /** Eine besetzte Kachel auf einer Vakanz wird nicht stillschweigend unterstellt, sondern besetzt oder erfragt. */
-    const fillsVacancy = (sourceId: string) => managerId !== null && fill?.canFill(sourceId, managerId) === true
-    /** Eine Person aus dem Pool lässt sich nur auf einer Vakanz ablegen, nie als Führungskraft oder an der Spitze. */
+    const occupantIndex = dragOccupant ?? undefined
+    /** Eine besetzte Kachel auf einer freien Kapazität wird nicht stillschweigend unterstellt, sondern besetzt oder erfragt. */
+    const fillsVacancy = (sourceId: string) =>
+      managerId !== null && fill?.canFill(sourceId, managerId, occupantIndex) === true
+    /** Eine Person aus dem Pool lässt sich nur auf einer Stelle mit freier Kapazität ablegen, nie als Führungskraft. */
     const assignsFromPool = managerId !== null && draggedPerson !== null && pool?.canAssign(managerId) === true
     const show = (mode: DropMode) => {
       if (dropTarget?.managerId !== managerId || dropTarget.mode !== mode) setDropTarget({ managerId, mode })
@@ -121,7 +135,8 @@ export function OrgTreeView({ tree, departments, findingsByNode, describe, gover
         }
         if (dragId === null) return
         const filling = fillsVacancy(dragId)
-        if (!filling && !editing.canMove(dragId, managerId)) return
+        // Eine einzelne Person lässt sich nur auf eine Stelle mit freier Kapazität setzen, nicht umhängen.
+        if (!filling && (occupantIndex !== undefined || !editing.canMove(dragId, managerId))) return
         event.preventDefault()
         event.dataTransfer.dropEffect = 'move'
         show(filling ? 'fill' : 'move')
@@ -135,8 +150,8 @@ export function OrgTreeView({ tree, departments, findingsByNode, describe, gover
         if (draggedPerson !== null) {
           if (assignsFromPool && managerId !== null) pool?.onDropPerson(draggedPerson, managerId)
         } else if (dragId !== null && managerId !== null && fillsVacancy(dragId)) {
-          fill?.onDropOnVacancy(dragId, managerId)
-        } else if (dragId !== null && editing.canMove(dragId, managerId)) {
+          fill?.onDropOnVacancy(dragId, managerId, occupantIndex)
+        } else if (dragId !== null && occupantIndex === undefined && editing.canMove(dragId, managerId)) {
           editing.onMove(dragId, managerId)
           if (managerId !== null) setExpanded(managerId, true)
         }
@@ -151,13 +166,24 @@ export function OrgTreeView({ tree, departments, findingsByNode, describe, gover
     const governance = governanceByNode?.get(node.id) ?? NO_GOVERNANCE
     const hasChildren = node.children.length > 0
     const isCollapsed = collapsed.has(node.id)
-    const vacant = isVacant(node)
+    const occupancy = occupancyOf(node)
+    const vacant = occupancy.headcount === 0
+    /** Mehrere Personen teilen sich die Stelle (n:1): Jede steht in einer eigenen Zeile. */
+    const shared = occupancy.headcount > 1
+    const freeCapacity = occupancy.remainingFte > 0
     const removed = findings.some((finding) => finding.kind === 'WEGFALL' && finding.positionRemoved)
     const department = departments.get(node.id) ?? ''
     const locationName = LOCATION_LABELS[node.location] ?? node.location
     // Personalnummer in den Tooltips der Prüfpunkte: „Emil Probe [b10003] – …“
     const personTag =
-      !vacant && node.personnelNumber ? `${node.name.trim() ? `${node.name.trim()} ` : ''}[${node.personnelNumber}] – ` : ''
+      !vacant && !shared && node.personnelNumber
+        ? `${node.name.trim() ? `${node.name.trim()} ` : ''}[${node.personnelNumber}] – `
+        : ''
+    // Beim Ziehen einer Person (aus dem Pool oder von einer geteilten Stelle) zeigen die Stellen mit freier Kapazität, wo sie sich ablegen lässt.
+    const acceptsPerson =
+      freeCapacity &&
+      (draggedPerson !== null || (dragOccupant !== null && dragId !== node.id)) &&
+      (draggedPerson !== null || fill?.canFill(dragId ?? '', node.id, dragOccupant ?? undefined) === true)
 
     return (
       <li key={node.id}>
@@ -170,6 +196,7 @@ export function OrgTreeView({ tree, departments, findingsByNode, describe, gover
               event.dataTransfer.setData('text/plain', node.id)
               event.dataTransfer.effectAllowed = 'move'
               setDragId(node.id)
+              setDragOccupant(null)
               pool?.onDragNode(node.id)
             })
           }
@@ -179,9 +206,9 @@ export function OrgTreeView({ tree, departments, findingsByNode, describe, gover
             'flex items-start gap-1.5 rounded-lg border px-2 py-1.5 shadow-sm',
             tileStyle(findings, node.isBrRelevant),
             editing ? 'cursor-grab active:cursor-grabbing' : '',
-            dragId === node.id ? 'opacity-50' : '',
-            // Beim Ziehen einer Person aus dem Pool zeigen die Vakanzen, wo sie sich ablegen lässt.
-            draggedPerson !== null && vacant ? 'outline-2 outline-dashed outline-emerald-600' : '',
+            dragId === node.id && dragOccupant === null ? 'opacity-50' : '',
+            acceptsPerson ? 'outline-2 outline-dashed outline-emerald-600' : '',
+            occupancy.overbookedFte > 0 ? 'border-red-500' : '',
             dropTarget?.managerId === node.id
               ? dropTarget.mode === 'move'
                 ? 'ring-2 ring-blue-600 ring-offset-1'
@@ -214,9 +241,9 @@ export function OrgTreeView({ tree, departments, findingsByNode, describe, gover
                   removed ? 'line-through' : '',
                 ].join(' ')}
               >
-                {vacant ? 'Vakant' : displayName(node)}
+                {vacant ? 'Vakant' : shared ? `Geteilte Stelle (${occupancy.headcount} Personen)` : displayName(node)}
               </span>
-              {!vacant && node.personnelNumber && node.name.trim() !== '' && (
+              {!vacant && !shared && node.personnelNumber && node.name.trim() !== '' && (
                 <span
                   className="font-mono text-[11px] text-slate-400"
                   title={`Personalnummer ${node.personnelNumber}`}
@@ -227,6 +254,14 @@ export function OrgTreeView({ tree, departments, findingsByNode, describe, gover
               {node.fte !== undefined && (
                 <span className="font-mono text-[11px] text-slate-500" title="Stellenanteil in FTE (1,0 = Vollzeit)">
                   [{formatFte(node.fte)} FTE]
+                </span>
+              )}
+              {(shared || node.positionCapacity !== undefined) && (
+                <span
+                  className="font-mono text-[11px] text-slate-500"
+                  title="Kapazität der Planstelle in FTE (höchstens 1,0); mehrere Personen können sich die Stelle teilen"
+                >
+                  [Kapazität {formatFte(occupancy.capacity)} FTE]
                 </span>
               )}
               <span
@@ -273,8 +308,84 @@ export function OrgTreeView({ tree, departments, findingsByNode, describe, gover
               )}
             </p>
 
+            {(shared || (!vacant && freeCapacity) || occupancy.overbookedFte > 0) && (
+              <ul className="mt-1 space-y-0.5" aria-label={`Besetzung von ${node.id}`}>
+                {shared &&
+                  occupancy.occupants.map((person, index) => {
+                    const name = occupantName(person)
+                    return (
+                      <li
+                        key={`${index}-${name}`}
+                        draggable={pool !== undefined}
+                        onDragStart={
+                          pool &&
+                          ((event) => {
+                            // Nur die Person wird gezogen, nicht die ganze Kachel.
+                            event.stopPropagation()
+                            event.dataTransfer.setData('text/plain', `${node.id}#${index}`)
+                            event.dataTransfer.effectAllowed = 'move'
+                            setDragId(node.id)
+                            setDragOccupant(index)
+                            pool.onDragNode(node.id, index)
+                          })
+                        }
+                        onDragEnd={
+                          pool &&
+                          ((event) => {
+                            event.stopPropagation()
+                            endDrag()
+                          })
+                        }
+                        className={[
+                          'flex flex-wrap items-center gap-x-1.5 gap-y-0.5 rounded px-1 text-xs text-slate-800',
+                          pool ? 'cursor-grab hover:bg-white/70 active:cursor-grabbing' : '',
+                          dragId === node.id && dragOccupant === index ? 'opacity-50' : '',
+                        ].join(' ')}
+                        title={pool ? 'Person per Drag & Drop auf eine Stelle mit freier Kapazität oder in den Pool ziehen' : undefined}
+                      >
+                        <span aria-hidden>•</span>
+                        <span className="font-semibold">{name}</span>
+                        {person.personnelNumber && person.name.trim() !== '' && (
+                          <span className="font-mono text-[11px] text-slate-400" title={`Personalnummer ${person.personnelNumber}`}>
+                            [{person.personnelNumber}]
+                          </span>
+                        )}
+                        <span>
+                          · {formatPercent(person.fte)} ({formatFte(person.fte)} FTE)
+                        </span>
+                        {!person.isInternal && <span className={`${TAG} bg-slate-700 text-white ring-slate-700`}>EXT</span>}
+                        {pool && (
+                          <button
+                            type="button"
+                            className={`${ICON_BUTTON} size-5`}
+                            onClick={() => pool.onReleaseOccupant(node.id, index)}
+                            aria-label={`${name} von Stelle ${node.id} lösen`}
+                            title="Person von der Stelle lösen (Pool oder Austritt); die andere Besetzung bleibt"
+                          >
+                            <UserMinus size={12} aria-hidden />
+                          </button>
+                        )}
+                      </li>
+                    )
+                  })}
+                {!vacant && freeCapacity && (
+                  <li className="text-xs font-semibold text-amber-800">
+                    • [Teilvakanz: {formatPercent(occupancy.remainingFte)} / {formatFte(occupancy.remainingFte)} FTE offen]
+                  </li>
+                )}
+                {occupancy.overbookedFte > 0 && (
+                  <li className="text-xs font-bold text-red-700" role="alert">
+                    ⚠ Überbelegung: {formatPercent(occupancy.occupiedFte)} ({formatFte(occupancy.occupiedFte)} FTE) bei einer
+                    Kapazität von {formatPercent(occupancy.capacity)} – Ziff. 6 Kompetenzordnung
+                  </li>
+                )}
+              </ul>
+            )}
+
             {dropTarget?.managerId === node.id && dropTarget.mode === 'fill' && (
-              <p className="mt-1 text-xs font-semibold text-emerald-800">Loslassen: Stelle besetzen oder unterstellen</p>
+              <p className="mt-1 text-xs font-semibold text-emerald-800">
+                {dragOccupant === null ? 'Loslassen: Stelle besetzen oder unterstellen' : 'Loslassen: Person auf diese Stelle setzen'}
+              </p>
             )}
             {dropTarget?.managerId === node.id && dropTarget.mode === 'pool' && (
               <p className="mt-1 text-xs font-semibold text-emerald-800">Loslassen: Person aus dem Pool auf diese Stelle setzen</p>
@@ -299,15 +410,19 @@ export function OrgTreeView({ tree, departments, findingsByNode, describe, gover
               </ul>
             )}
 
-            {vacant && fill && (
+            {freeCapacity && fill && (
               <button
                 type="button"
                 className={`${BUTTON_SMALL} mt-1.5`}
                 onClick={() => fill.onFill(node.id)}
-                aria-label={`Vakante Stelle ${node.id} mit vorhandener Person besetzen`}
+                aria-label={
+                  vacant
+                    ? `Vakante Stelle ${node.id} mit vorhandener Person besetzen`
+                    : `Teilvakanz der Stelle ${node.id} mit vorhandener Person besetzen`
+                }
               >
                 <UserPlus size={13} aria-hidden />
-                Mit vorhandener Person besetzen
+                {vacant ? 'Mit vorhandener Person besetzen' : 'Teilvakanz besetzen'}
               </button>
             )}
           </div>

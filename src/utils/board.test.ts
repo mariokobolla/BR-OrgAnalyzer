@@ -128,7 +128,9 @@ describe('editIst', () => {
     expect(result.sync).toBe('merged')
     expect(node(result.board.soll, 'P002').fte).toBe(0.5)
     expect(node(result.board.soll, 'P003').fte).toBe(0.6)
-    expect(findings(result.board)).toEqual([])
+    // Nur der geplante Wechsel 80 % → 50 % ist ein Hinweis; P003 wurde nur im IST berichtigt: kein Scheinbefund.
+    expect(findings(result.board)).toEqual(['P002:STELLENAENDERUNG'])
+    expect(analyzeDiff(result.board.ist, result.board.soll).findings[0]).toMatchObject({ oldFte: 0.8, newFte: 0.5 })
   })
 
   it('ergänzt eine neue IST-Stelle im SOLL, notfalls unter der nächsthöheren vorhandenen Führungskraft', () => {
@@ -215,6 +217,65 @@ describe('sameTree', () => {
     expect(sameTree(IST, updateNode(IST, 'P002', { fte: 0.5 }))).toBe(false)
     expect(sameTree(IST, updateNode(updateNode(IST, 'P002', { fte: 0.5 }), 'P002', { fte: 1 }))).toBe(true)
     expect(sameTree(IST, removeNode(IST, 'P005'))).toBe(false)
+  })
+
+  it('unterscheidet Besetzungen und Stellenkapazität (n:1)', () => {
+    const shared = updateNode(IST, 'P003', {
+      occupants: [
+        { name: 'Carla', personnelNumber: 'b3', fte: 0.6, isInternal: true },
+        { name: 'Jonas Richter', personnelNumber: 'b11', fte: 0.4, isInternal: true },
+      ],
+    })
+    expect(sameTree(shared, structuredClone(shared))).toBe(true)
+    expect(sameTree(IST, shared)).toBe(false)
+    const changedShare = updateNode(shared, 'P003', {
+      occupants: [
+        { name: 'Carla', personnelNumber: 'b3', fte: 0.6, isInternal: true },
+        { name: 'Jonas Richter', personnelNumber: 'b11', fte: 0.3, isInternal: true },
+      ],
+    })
+    expect(sameTree(shared, changedShare)).toBe(false)
+    expect(sameTree(shared, updateNode(shared, 'P003', { positionCapacity: 0.8 }))).toBe(false)
+  })
+})
+
+describe('Baseline-Abgleich bei mehreren Besetzungen je Stelle (n:1)', () => {
+  const CARLA = { name: 'Carla', personnelNumber: 'b3', fte: 0.6, isInternal: true }
+  const JONAS = { name: 'Jonas Richter', personnelNumber: 'b11', fte: 0.4, isInternal: true }
+
+  it('überträgt eine IST-Korrektur der Besetzung ins SOLL, solange das SOLL die Stelle nicht verändert hat', () => {
+    const planned = editSoll(createBoard(IST), (soll) => updateNode(soll, 'P004', { grade: 10 }))
+    const result = editIst(planned, (ist) => updateNode(ist, 'P003', { occupants: [CARLA, JONAS] }))
+
+    expect(result.sync).toBe('merged')
+    expect(node(result.board.soll, 'P003').occupants).toEqual([CARLA, JONAS])
+    expect(node(result.board.soll, 'P004').grade).toBe(10)
+    // Die Korrektur ist kein Scheinbefund; nur die geplante Höhergruppierung von P004 bleibt.
+    expect(findings(result.board)).toEqual(['P004:HOEHERGRUPPIERUNG'])
+  })
+
+  it('lässt eine im SOLL geplante Besetzung der Stelle unberührt', () => {
+    const base = editIst(createBoard(IST), (ist) => updateNode(ist, 'P003', { occupants: [CARLA, JONAS] })).board
+    const planned = editSoll(base, (soll) =>
+      updateNode(soll, 'P003', { occupants: [CARLA, { ...JONAS, fte: 0.2 }] }),
+    )
+    const result = editIst(planned, (ist) =>
+      updateNode(ist, 'P003', { occupants: [{ ...CARLA, fte: 0.5 }, JONAS], positionCapacity: 0.9 }),
+    )
+
+    expect(result.sync).toBe('merged')
+    expect(node(result.board.soll, 'P003').occupants).toEqual([CARLA, { ...JONAS, fte: 0.2 }])
+    expect(node(result.board.soll, 'P003')).not.toHaveProperty('positionCapacity')
+    // Beide Personen weichen vom korrigierten IST ab (Carla 0,5 → 0,6, Jonas 0,4 → 0,2); 20 % der Stelle sind frei.
+    expect(findings(result.board)).toEqual(['P003:STELLENAENDERUNG', 'P003:STELLENAENDERUNG', 'P003:NEUE_STELLE_93'])
+  })
+
+  it('übernimmt Korrekturen anderer Angaben der Stelle trotz geplanter Besetzung', () => {
+    const base = editIst(createBoard(IST), (ist) => updateNode(ist, 'P003', { occupants: [CARLA, JONAS] })).board
+    const planned = editSoll(base, (soll) => updateNode(soll, 'P003', { occupants: [CARLA] }))
+    const result = editIst(planned, (ist) => updateNode(ist, 'P003', { grade: 10 }))
+
+    expect(node(result.board.soll, 'P003')).toMatchObject({ name: 'Carla', fte: 0.6, grade: 10 })
   })
 })
 

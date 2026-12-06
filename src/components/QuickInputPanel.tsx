@@ -103,8 +103,12 @@ export function QuickInputPanel({
             Spaltenreihenfolge frei; fehlende IDs werden fortlaufend vergeben (P001, P002 …). Die optionale Spalte
             „Strukturrolle“ (Bereichs-, Abteilungs-, Gruppen-, Team-/Sachgebietsleitung, Fachstruktur oder Vorstand)
             steuert die Governance-Prüfung; ohne Angabe wird sie aus der Stellenbezeichnung abgeleitet. Die optionale
-            Spalte „FTE“ (auch „Kapazität“ oder „Stellenanteil“, z. B. 0,5 oder 50 %) nennt den Stellenanteil von 0,1
-            bis 1,0; ohne Angabe gilt 1,0. Zeilen aus Excel lassen
+            Spalte „FTE“ (auch „Teilzeitquote“, „Beschäftigungsgrad“, „Arbeitszeitanteil“, „Prozent“, „Kapazität“ oder
+            „Stellenanteil“, z. B. 0,6 oder 60 %) nennt den Arbeitszeitanteil der Person von 0,1 bis 1,0; ohne Angabe
+            gilt 1,0. Mehrere Zeilen mit derselben Stellen-ID und gleichen Stellenangaben, aber verschiedenen Personen
+            (Job-Sharing, z. B. 60 % + 40 %) werden zu einer Stelle mit mehreren Besetzungen zusammengefasst; die
+            Kapazität einer Stelle beträgt höchstens 1,0 FTE. Eine abweichende Planstellenkapazität nennt die
+            optionale Spalte „Stellenkapazität“. Zeilen aus Excel lassen
             sich samt Kopfzeile einfügen – mit Strg+V oder über den Button „Aus Zwischenablage einfügen“.
           </p>
 

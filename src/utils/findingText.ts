@@ -1,5 +1,7 @@
 import type { DiffFinding, EmployeeNode, PoolFinding, PoolPerson } from '../types.ts'
 import { LOCATION_LABELS, MAX_DIRECT_REPORTS, displayName, isStaffReduction, isVacant } from './betrvg.ts'
+import { formatFte, formatPercent } from './fte.ts'
+import { occupancyOf } from './occupancy.ts'
 import type { ReleaseMode } from './pool.ts'
 
 export type NodeIndex = ReadonlyMap<string, EmployeeNode>
@@ -97,6 +99,32 @@ const VACANCY_ASSESSMENT =
   'Zu besetzender Arbeitsplatz: Der Betriebsrat kann die interne Ausschreibung verlangen (§ 93 BetrVG). ' +
   'Unterbleibt eine erforderliche Ausschreibung, kann er die Zustimmung zur Besetzung verweigern (§ 99 Abs. 2 Nr. 5 BetrVG).'
 
+const PART_VACANCY_ASSESSMENT =
+  'Zu besetzender Stellenanteil: Der Betriebsrat kann die interne Ausschreibung verlangen (§ 93 BetrVG), auch als ' +
+  'Teilzeitarbeitsplatz (§ 7 Abs. 1 TzBfG). Teilzeitbeschäftigte, die ihre Arbeitszeit verlängern wollen, sind bei gleicher ' +
+  'Eignung bevorzugt zu berücksichtigen (§ 9 TzBfG) und über entsprechende freie Arbeitsplätze zu informieren (§ 7 Abs. 2 ' +
+  'TzBfG). Unterbleibt eine erforderliche Ausschreibung, kann der Betriebsrat die Zustimmung zur Besetzung verweigern ' +
+  '(§ 99 Abs. 2 Nr. 5 BetrVG).'
+
+const WORKING_TIME_ASSESSMENT =
+  'Geänderter Arbeitszeitanteil: Eine dauerhafte Änderung von Dauer oder Lage der Arbeitszeit setzt in der Regel das ' +
+  'Einverständnis der Person (Änderungsvertrag) oder eine Änderungskündigung voraus (Anhörung nach § 102 BetrVG). Je nach ' +
+  'Umfang kann sie als Einstellung oder Versetzung zustimmungspflichtig sein (§ 99 BetrVG); die Lage der Arbeitszeit ' +
+  'unterliegt der Mitbestimmung (§ 87 Abs. 1 Nr. 2 BetrVG). Im Einzelfall rechtlich würdigen.'
+
+/** Anteil als Prozent und FTE, z. B. „40 % (0,4 FTE)“. */
+function formatShare(fte: number): string {
+  return `${formatPercent(fte)} (${formatFte(fte)} FTE)`
+}
+
+/** Besetzung einer Stelle in Worten, z. B. „Laura Hoffmann: 60 % von 100 % besetzt, 40 % offen“. */
+function occupationLabel(node: EmployeeNode): string {
+  const { headcount, capacity, occupiedFte, remainingFte } = occupancyOf(node)
+  if (headcount === 0) return 'vakant'
+  const open = remainingFte > 0 ? `, ${formatPercent(remainingFte)} offen` : ''
+  return `${displayName(node)}: ${formatPercent(occupiedFte)} von ${formatPercent(capacity)} besetzt${open}`
+}
+
 const ARRIVAL_NOTICE =
   'Die Person ist im IST nicht auf dieser Stelle geführt: Einstellung – oder, wenn sie aus einem anderen, nicht erfassten ' +
   'Bereich des Unternehmens kommt, Versetzung (§ 95 Abs. 3 BetrVG). Beides ist zustimmungspflichtig nach § 99 BetrVG. ' +
@@ -164,11 +192,34 @@ const POOL_DEPARTURE_ASSESSMENT =
   'Die bisherige Besetzung ist ohne Planstelle im Mitarbeiter-Pool geführt. Die Verbleibsanfrage und die Zählung beim ' +
   'Personalabbau stehen beim Eintrag der Person im Pool.'
 
+/** Person, für die ein Befund bei einer Stelle mit mehreren Personen (n:1) gilt; sonst leer. */
+export function findingPerson(finding: DiffFinding): string {
+  switch (finding.kind) {
+    case 'VERSETZUNG_99':
+    case 'HOEHERGRUPPIERUNG':
+    case 'RUECKGRUPPIERUNG':
+    case 'EINGRUPPIERUNG':
+    case 'STELLENAENDERUNG':
+      return finding.personName ?? ''
+    case 'ZUGANG_99':
+      // Bei mehreren Personen auf der Stelle nennt `personIsInternal`, dass die Zugehende gemeint ist.
+      return finding.personIsInternal === undefined ? '' : finding.personName
+    default:
+      return ''
+  }
+}
+
 /**
  * @param oldById Stellen des IST-Zustands
  * @param newById Stellen des SOLL-Zustands
  */
 export function describeFinding(finding: DiffFinding, oldById: NodeIndex, newById: NodeIndex): FindingText {
+  const text = describeKind(finding, oldById, newById)
+  const person = finding.kind === 'ZUGANG_99' ? '' : findingPerson(finding)
+  return person ? { ...text, badge: `${person}: ${text.badge}`, reason: `${person}: ${text.reason}` } : text
+}
+
+function describeKind(finding: DiffFinding, oldById: NodeIndex, newById: NodeIndex): FindingText {
   switch (finding.kind) {
     case 'VERSETZUNG_99': {
       const badge: string[] = []
@@ -254,6 +305,21 @@ export function describeFinding(finding: DiffFinding, oldById: NodeIndex, newByI
           assessment: VACANCY_ASSESSMENT,
         }
       }
+      if (finding.origin === 'TEILVAKANZ') {
+        const old = oldById.get(finding.nodeId)
+        const node = newById.get(finding.nodeId)
+        const share = formatShare(finding.openFte ?? 0)
+        return {
+          measure: 'Teilvakanz (freier Stellenanteil)',
+          badge: `Teilvakanz ${share} – Ausschreibung § 93 / Aufstockung § 9 TzBfG prüfen`,
+          reason: finding.previousPersonName
+            ? `Freier Stellenanteil von ${share} auf der weiterhin besetzten Stelle (frei geworden durch den Weggang von ${finding.previousPersonName})`
+            : `Freier Stellenanteil von ${share} auf der weiterhin besetzten Stelle`,
+          before: old ? occupationLabel(old) : 'nicht vorhanden',
+          after: node ? occupationLabel(node) : 'teilweise besetzt',
+          assessment: PART_VACANCY_ASSESSMENT,
+        }
+      }
       if (finding.origin === 'FREI_GEWORDEN') {
         return {
           measure: 'Stelle wird frei',
@@ -294,23 +360,23 @@ export function describeFinding(finding: DiffFinding, oldById: NodeIndex, newByI
 
     case 'ZUGANG_99': {
       const node = newById.get(finding.nodeId)
-      const external = node?.isInternal === false
+      const external = (finding.personIsInternal ?? node?.isInternal) === false
       const person = finding.personName
+      const shared = finding.sharedWith
+      const previous = [shared, finding.previousPersonName].filter(Boolean).join(' / ')
       return {
         measure: 'Einstellung / Zugang',
-        badge: `§ 99 Einstellung${external ? '' : '/Eingruppierung'}: ${finding.isNewPosition ? 'neue Stelle besetzt' : 'neu besetzt'}`,
+        badge: `§ 99 Einstellung${external ? '' : '/Eingruppierung'}: ${finding.isNewPosition ? 'neue Stelle besetzt' : shared ? 'zusätzlich besetzt' : 'neu besetzt'}`,
         reason: finding.isNewPosition
           ? 'Neue Stelle mit Besetzung'
-          : finding.previousPersonName
-            ? `Stelle neu besetzt (bisher ${finding.previousPersonName})`
-            : 'Bisher vakante Stelle wird besetzt',
-        before: finding.isNewPosition
-          ? 'nicht vorhanden'
-          : finding.previousPersonName
-            ? `besetzt mit ${finding.previousPersonName}`
-            : 'vakant',
+          : shared
+            ? `Person kommt zur teilbesetzten Stelle hinzu (weiter dort: ${shared})`
+            : finding.previousPersonName
+              ? `Stelle neu besetzt (bisher ${finding.previousPersonName})`
+              : 'Bisher vakante Stelle wird besetzt',
+        before: finding.isNewPosition ? 'nicht vorhanden' : previous ? `besetzt mit ${previous}` : 'vakant',
         // Die vorgesehene Eingruppierung steht in der Tabelle der Vorlage, denn sie ist Teil der Zustimmung.
-        after: node && !external ? `besetzt mit ${person} (${formatGrade(node.grade)})` : `besetzt mit ${person}`,
+        after: `besetzt mit ${person}${node && !external ? ` (${formatGrade(node.grade)})` : ''}${shared ? `, weiter ${shared}` : ''}`,
         assessment:
           (external ? ARRIVAL_EXTERNAL_NOTICE : ARRIVAL_NOTICE + (node ? arrivalRegrading(node.grade) : '')) +
           ARRIVAL_POSTING,
@@ -392,30 +458,36 @@ export function describeFinding(finding: DiffFinding, oldById: NodeIndex, newByI
     case 'STELLENAENDERUNG': {
       const titleChanged = finding.oldTitle !== finding.newTitle
       const statusChanged = finding.oldIsInternal !== finding.newIsInternal
-      const join = (title: string, status: string, separator: string) =>
-        [titleChanged ? title : '', statusChanged ? status : ''].filter(Boolean).join(separator)
+      const { oldFte, newFte } = finding
+      const fteChanged = oldFte !== undefined && newFte !== undefined
+      const join = (title: string, status: string, fte: string, separator: string) =>
+        [titleChanged ? title : '', statusChanged ? status : '', fteChanged ? fte : ''].filter(Boolean).join(separator)
       return {
-        measure: 'Geänderte Stelle',
+        measure: fteChanged && !titleChanged && !statusChanged ? 'Geänderter Arbeitszeitanteil' : 'Geänderte Stelle',
         badge: join(
           'Funktion geändert',
           `Status: ${formatStatus(finding.oldIsInternal)} → ${formatStatus(finding.newIsInternal)}`,
+          `Arbeitszeit: ${formatPercent(oldFte ?? 1)} → ${formatPercent(newFte ?? 1)}`,
           ' · ',
         ),
-        reason: join('Stellenbezeichnung geändert', 'Status intern/extern geändert', ' + '),
+        reason: join('Stellenbezeichnung geändert', 'Status intern/extern geändert', 'Arbeitszeitanteil geändert', ' + '),
         before: join(
           `Funktion: ${finding.oldTitle || 'ohne Bezeichnung'}`,
           `Status: ${formatStatus(finding.oldIsInternal)}`,
+          `Arbeitszeit: ${formatShare(oldFte ?? 1)}`,
           '; ',
         ),
         after: join(
           `Funktion: ${finding.newTitle || 'ohne Bezeichnung'}`,
           `Status: ${formatStatus(finding.newIsInternal)}`,
+          `Arbeitszeit: ${formatShare(newFte ?? 1)}`,
           '; ',
         ),
         assessment: join(
           'Prüfen, ob mit der geänderten Funktion ein anderer Arbeitsbereich zugewiesen wird. Dann liegt eine ' +
             'Versetzung i. S. d. § 95 Abs. 3 BetrVG vor (zustimmungspflichtig nach § 99 BetrVG).',
           'Beim Wechsel zwischen externer und interner Beschäftigung eine Einstellung i. S. d. § 99 BetrVG prüfen.',
+          WORKING_TIME_ASSESSMENT,
           ' ',
         ),
       }
@@ -441,7 +513,7 @@ export function describeFinding(finding: DiffFinding, oldById: NodeIndex, newByI
 }
 
 export interface OccupationSummary {
-  /** Die bisher vakante Stelle im neuen SOLL; sie ist jetzt besetzt */
+  /** Die Stelle im neuen SOLL, die jetzt besetzt ist: vakant oder mit freier Kapazität (Teilvakanz) */
   target: EmployeeNode
   /** Bisherige Stelle der Person */
   previousId: string
@@ -449,6 +521,13 @@ export interface OccupationSummary {
   backfill: boolean
   /** Prüfpunkte des neuen SOLL gegenüber dem IST */
   findings: readonly DiffFinding[]
+  /** Die wechselnde Person, wenn sich auf der Zielstelle mehrere Personen die Stelle teilen; sonst die Person der Stelle */
+  person?: string
+  /**
+   * Personen, die auf der bisherigen Stelle bleiben (geteilte Stelle, n:1): Die Stelle bleibt dann mit ihnen besetzt, und
+   * der frei gewordene Anteil ist eine Teilvakanz. Leer bzw. fehlend, wenn die Person die Stelle allein innehatte.
+   */
+  stays?: string
 }
 
 const REGRADE_MEASURES = {
@@ -481,40 +560,60 @@ function describeMeasures(findings: readonly DiffFinding[], nodeId: string): str
   return measures.length > 0 ? `§ 99 ${measures.join(', ')} erkannt` : 'keine zustimmungspflichtige Maßnahme erkannt'
 }
 
+/** Hinweis, wenn nach dem Wechsel einer Teilzeitkraft die übrigen auf der Stelle bleiben und ein Anteil frei wird. */
+function partVacancyNote(positionId: string, stays: string): string {
+  return (
+    `${positionId} bleibt mit ${stays} besetzt; der frei gewordene Stellenanteil ist eine Teilvakanz ` +
+    '(Ausschreibung § 93 / Aufstockung § 9 TzBfG prüfen).'
+  )
+}
+
 /**
  * Rückmeldung nach dem Besetzen einer Vakanz, z. B. „P012 mit Emil Probe [b10003] besetzt (§ 99 Versetzung,
  * Höhergruppierung G9 → G11 erkannt). P005 wird zur Nachbesetzung vakant (Ausschreibung § 93 prüfen).“
  */
-export function describeOccupation({ target, previousId, backfill, findings }: OccupationSummary): string {
-  const previous = backfill
-    ? `${previousId} wird zur Nachbesetzung vakant (Ausschreibung § 93 prüfen).`
-    : `${previousId} entfällt.`
-  return `${target.id} mit ${personLabel(target)} besetzt (${describeMeasures(findings, target.id)}). ${previous}`
+export function describeOccupation({ target, previousId, backfill, findings, person, stays }: OccupationSummary): string {
+  const previous = stays
+    ? partVacancyNote(previousId, stays)
+    : backfill
+      ? `${previousId} wird zur Nachbesetzung vakant (Ausschreibung § 93 prüfen).`
+      : `${previousId} entfällt.`
+  return `${target.id} mit ${person ?? personLabel(target)} besetzt (${describeMeasures(findings, target.id)}). ${previous}`
 }
 
 export interface PoolAssignmentSummary {
-  /** Die bisher vakante Stelle im neuen SOLL; sie ist jetzt besetzt */
+  /** Die Stelle im neuen SOLL, die jetzt besetzt ist: vakant oder mit freier Kapazität (Teilvakanz) */
   target: EmployeeNode
   /** Prüfpunkte des neuen SOLL gegenüber dem IST */
   findings: readonly DiffFinding[]
   /** Personen, die danach noch im Mitarbeiter-Pool liegen */
   remaining: number
+  /** Die Person aus dem Pool, wenn sich auf der Zielstelle mehrere Personen die Stelle teilen; sonst die Person der Stelle */
+  person?: string
 }
 
 /**
  * Rückmeldung nach dem Besetzen einer Vakanz mit einer Person aus dem Pool, z. B. „P012 mit Emil Probe [b10003] aus dem
  * Pool besetzt (§ 99 Versetzung, Höhergruppierung G9 → G11 erkannt). Im Mitarbeiter-Pool liegt noch 1 Person.“
  */
-export function describePoolAssignment({ target, findings, remaining }: PoolAssignmentSummary): string {
+export function describePoolAssignment({ target, findings, remaining, person }: PoolAssignmentSummary): string {
   const rest =
     remaining === 0
       ? 'Der Mitarbeiter-Pool ist jetzt leer.'
       : `Im Mitarbeiter-Pool ${remaining === 1 ? 'liegt noch 1 Person' : `liegen noch ${remaining} Personen`}.`
-  return `${target.id} mit ${personLabel(target)} aus dem Pool besetzt (${describeMeasures(findings, target.id)}). ${rest}`
+  return `${target.id} mit ${person ?? personLabel(target)} aus dem Pool besetzt (${describeMeasures(findings, target.id)}). ${rest}`
 }
 
-/** Rückmeldung nach dem Entfernen einer besetzten Stelle im SOLL, siehe `ReleaseMode`. */
-export function describeRelease(mode: ReleaseMode, positionId: string, person: string): string {
+/**
+ * Rückmeldung nach dem Entfernen einer besetzten Stelle im SOLL, siehe `ReleaseMode`. Bleiben nach dem Lösen einer
+ * einzelnen Person andere auf der geteilten Stelle (`stays`), bleibt die Stelle bestehen und ein Anteil ist frei.
+ */
+export function describeRelease(mode: ReleaseMode, positionId: string, person: string, stays?: string): string {
+  if (stays && mode !== 'DISSOLVE') {
+    return mode === 'VACATE'
+      ? `${person} liegt im Mitarbeiter-Pool (ohne Stelle, Verbleib ungeklärt). ${partVacancyNote(positionId, stays)}`
+      : `${person} ist entfernt (kein Pool). ${partVacancyNote(positionId, stays)}`
+  }
   switch (mode) {
     case 'VACATE':
       return `${positionId} ist jetzt vakant (Ausschreibung § 93 prüfen). ${person} liegt im Mitarbeiter-Pool (ohne Stelle, Verbleib ungeklärt).`

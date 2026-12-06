@@ -1,7 +1,9 @@
-import type { EmployeeNode, OrgTree, PoolPerson } from '../types.ts'
+import type { EmployeeNode, OrgTree, PoolPerson, PositionOccupant } from '../types.ts'
 import { findPersonPosition, isSamePerson, isVacant, poolPersonNode } from './betrvg.ts'
+import { roundFte } from './fte.ts'
+import { getNodeOccupants, occupancyOf } from './occupancy.ts'
 import { effectiveDepartments, indexTree } from './tree.ts'
-import { removeNode, updateNode } from './treeEdit.ts'
+import { removeNode, setNodeOccupants } from './treeEdit.ts'
 
 /** Überschrift des Mitarbeiter-Pools in Oberfläche und Beschlussvorlage. */
 export const POOL_TITLE = 'Mitarbeiter-Pool (ohne Stelle / Verbleib ungeklärt)'
@@ -9,9 +11,12 @@ export const POOL_TITLE = 'Mitarbeiter-Pool (ohne Stelle / Verbleib ungeklärt)'
 /**
  * Was mit einer besetzten Stelle im SOLL geschieht, wenn man sie entfernt:
  * - `VACATE`: Nur die Person verlässt die Stelle. Die Stelle bleibt als Vakanz bestehen (Ausschreibung § 93), die
- *   Person kommt in den Mitarbeiter-Pool.
- * - `DISSOLVE`: Die Stelle wird gestrichen (ihre Unterstellten rücken auf), die Person kommt in den Mitarbeiter-Pool.
- * - `REMOVE`: Stelle und Person entfallen (z. B. Austritt, Rente); die Person kommt nicht in den Pool.
+ *   Person kommt in den Mitarbeiter-Pool. Teilen sich mehrere Personen die Stelle, bleibt sie mit den übrigen
+ *   besetzt, und der frei gewordene Anteil ist eine Teilvakanz.
+ * - `DISSOLVE`: Die Stelle wird gestrichen (ihre Unterstellten rücken auf), alle Personen auf ihr kommen in den
+ *   Mitarbeiter-Pool.
+ * - `REMOVE`: Stelle und Person entfallen (z. B. Austritt, Rente); die Person kommt nicht in den Pool. Bei einer
+ *   einzelnen Person einer geteilten Stelle entfällt nur sie, die Stelle bleibt bestehen.
  */
 export type ReleaseMode = 'VACATE' | 'DISSOLVE' | 'REMOVE'
 
@@ -23,21 +28,22 @@ export interface PlanState {
 
 /**
  * Momentaufnahme der Person und ihrer bisherigen Stelle. Bisherige Stelle ist die im IST, denn dort stand die Person
- * vor der Planung; ist sie dort nicht geführt (z. B. eine geplante Einstellung), die Stelle im SOLL.
+ * vor der Planung; ist sie dort nicht geführt (z. B. eine geplante Einstellung), die Stelle im SOLL. Der Stellenanteil
+ * ist der Arbeitszeitanteil der Person (nur gesetzt, wenn er von 1,0 abweicht).
  */
-function toPoolPerson(node: EmployeeNode, soll: OrgTree, ist: OrgTree): PoolPerson {
-  const origin = findPersonPosition(ist, node, node.id)
+function toPoolPerson(node: EmployeeNode, occupant: PositionOccupant, soll: OrgTree, ist: OrgTree): PoolPerson {
+  const origin = findPersonPosition(ist, occupant, node.id)
   const position = origin ?? node
   return {
     oldNodeId: position.id,
-    name: node.name.trim(),
-    ...(node.personnelNumber ? { personnelNumber: node.personnelNumber } : {}),
+    name: occupant.name.trim(),
+    ...(occupant.personnelNumber ? { personnelNumber: occupant.personnelNumber } : {}),
     oldTitle: position.title,
     oldGrade: position.grade,
     oldLocation: position.location,
     oldDepartment: effectiveDepartments(origin ? ist : soll).get(position.id) ?? '',
-    isInternal: node.isInternal,
-    ...(node.fte !== undefined ? { fte: node.fte } : {}),
+    isInternal: occupant.isInternal,
+    ...(occupant.fte !== 1 ? { fte: occupant.fte } : {}),
   }
 }
 
@@ -45,39 +51,60 @@ function toPoolPerson(node: EmployeeNode, soll: OrgTree, ist: OrgTree): PoolPers
  * Entfernt die Besetzung einer Stelle im SOLL, siehe `ReleaseMode`. Eine vakante oder unbekannte Stelle lässt den
  * Stand unverändert. Dieselbe Person liegt nie doppelt im Pool.
  * @param ist Ausgangslage, aus der die bisherige Stelle der Person stammt
+ * @param occupantIndex nur diese Person der Stelle (Position unter `getNodeOccupants`) löst sich bei `VACATE` und
+ *   `REMOVE`; ohne Angabe alle. `DISSOLVE` betrifft immer die ganze Stelle.
  */
-export function releasePerson(state: PlanState, nodeId: string, mode: ReleaseMode, ist: OrgTree = []): PlanState {
+export function releasePerson(
+  state: PlanState,
+  nodeId: string,
+  mode: ReleaseMode,
+  ist: OrgTree = [],
+  occupantIndex?: number,
+): PlanState {
   const node = indexTree(state.soll).get(nodeId)
   if (!node || isVacant(node)) return state
-  if (mode === 'REMOVE') return { soll: removeNode(state.soll, nodeId), sollPool: state.sollPool }
+  const occupants = getNodeOccupants(node)
+  const only = occupantIndex !== undefined && mode !== 'DISSOLVE'
+  if (only && occupants[occupantIndex] === undefined) return state
+  const leaving = only ? [occupants[occupantIndex]] : occupants
+  const staying = only ? occupants.filter((_, position) => position !== occupantIndex) : []
 
-  const person = toPoolPerson(node, state.soll, ist)
-  const soll =
-    mode === 'VACATE'
-      ? updateNode(state.soll, nodeId, { name: '', personnelNumber: undefined })
-      : removeNode(state.soll, nodeId)
-  const sollPool = state.sollPool.some((entry) => isSamePerson(entry, person))
-    ? state.sollPool
-    : [...state.sollPool, person]
-  return { soll, sollPool }
+  if (mode === 'REMOVE') {
+    const soll = only ? setNodeOccupants(state.soll, nodeId, staying) : removeNode(state.soll, nodeId)
+    return { soll, sollPool: state.sollPool }
+  }
+
+  const soll = mode === 'VACATE' ? setNodeOccupants(state.soll, nodeId, staying) : removeNode(state.soll, nodeId)
+  const sollPool = [...state.sollPool]
+  for (const occupant of leaving) {
+    const person = toPoolPerson(node, occupant, state.soll, ist)
+    if (!sollPool.some((entry) => isSamePerson(entry, person))) sollPool.push(person)
+  }
+  return { soll, sollPool: sollPool.length === state.sollPool.length ? state.sollPool : sollPool }
 }
 
 /**
- * Besetzt die Vakanz `targetId` mit der Person `index` aus dem Pool. Name, Personalnummer und Status intern/extern
+ * Besetzt die Stelle `targetId` mit der Person `index` aus dem Pool. Name, Personalnummer und Status intern/extern
  * wechseln auf die Stelle; Titel, Grade, Abteilung, Standort und Führungskraft der Stelle bleiben, denn das ist die
- * ausgeschriebene Stelle (wie bei `fillVacancy`). Der Stand bleibt unverändert, wenn die Stelle nicht vakant ist oder
- * die Personalnummer der Person im SOLL bereits an anderer Stelle geführt wird.
+ * ausgeschriebene Stelle (wie bei `fillVacancy`). Die Stelle muss vakant sein oder freie Kapazität haben (Teilvakanz):
+ * Die Person behält ihren Arbeitszeitanteil, höchstens die freie Kapazität der Stelle, und kommt zu den übrigen
+ * Besetzungen hinzu; ein Rest bleibt als Teilvakanz offen. Der Stand bleibt unverändert, wenn die Stelle keine freie
+ * Kapazität hat oder die Personalnummer der Person im SOLL bereits an anderer Stelle geführt wird.
  */
 export function assignPoolPerson(state: PlanState, index: number, targetId: string): PlanState {
   const person = state.sollPool[index]
   const target = indexTree(state.soll).get(targetId)
-  if (!person || !target || !isVacant(target) || isVacant(poolPersonNode(person, index))) return state
+  if (!person || !target || isVacant(poolPersonNode(person, index))) return state
+  const { remainingFte } = occupancyOf(target)
+  if (remainingFte <= 0) return state
 
-  const soll = updateNode(state.soll, targetId, {
+  const occupant: PositionOccupant = {
     name: person.name,
-    personnelNumber: person.personnelNumber,
+    ...(person.personnelNumber ? { personnelNumber: person.personnelNumber } : {}),
+    fte: roundFte(Math.min(person.fte ?? 1, remainingFte)),
     isInternal: person.isInternal,
-  })
+  }
+  const soll = setNodeOccupants(state.soll, targetId, [...getNodeOccupants(target), occupant])
   if (soll === state.soll) return state
   return { soll, sollPool: state.sollPool.filter((_, position) => position !== index) }
 }

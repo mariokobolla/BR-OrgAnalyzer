@@ -1,6 +1,7 @@
-import type { EmployeeNode, OrgTree, PoolPerson, StructureRole, TomCapability, TomSummary } from '../types.ts'
+import type { EmployeeNode, OrgTree, PoolPerson, PositionOccupant, StructureRole, TomCapability, TomSummary } from '../types.ts'
 import { isVacant } from './betrvg.ts'
-import { formatFte, fteOf, normalizeFte, roundFte, sumFte } from './fte.ts'
+import { formatFte, normalizeFte, roundFte, sumFte } from './fte.ts'
+import { getNodeOccupants, positionCapacityOf } from './occupancy.ts'
 import { structureRoleOf } from './structureRole.ts'
 import { effectiveDepartments, flattenTree, indexTree } from './tree.ts'
 import { buildTree, nextNodeId, toRecords, type NodeRecord } from './treeEdit.ts'
@@ -11,6 +12,11 @@ import { buildTree, nextNodeId, toRecords, type NodeRecord } from './treeEdit.ts
  * Betriebsübergang (§ 613a BGB) über oder fallen weg? Daraus lässt sich die SOLL-Organisation samt Mitarbeiter-Pool
  * ableiten (`applyTomToSoll`). Alle Summen laufen über Hundertstel (siehe fte.ts), damit keine Gleitkomma-Artefakte
  * entstehen.
+ *
+ * Das Stellenvolumen einer Stelle ist ihre Kapazität (höchstens 1,0 FTE, siehe occupancy.ts), nicht die Belegung: Eine
+ * Stelle mit einer 60-%-Kraft und 40 % Teilvakanz zählt 1,0. Geplant wird in FTE, das Arbeitsrecht zählt aber Köpfe
+ * (§ 111 BetrVG, § 17 KSchG): Auf 2,0 FTE können vier Teilzeitkräfte sitzen. `capabilityHeads` rechnet die Köpfe aus
+ * dem IST-Organigramm nach.
  *
  * Externe Stellen zählen nicht zum TOM: Sie stehen in keinem Arbeitsverhältnis zum Arbeitgeber (wie bei den
  * Verbleibsanfragen).
@@ -190,7 +196,7 @@ export function reverseEngineerTom(ist: OrgTree): TomCapability[] {
   }
 
   return [...groups.values()].map((group, index) => {
-    const istFte = sumFte(group.nodes.map(fteOf))
+    const istFte = sumFte(group.nodes.map(positionCapacityOf))
     return {
       id: capabilityId(index + 1),
       name: group.name,
@@ -221,9 +227,66 @@ export function staleCapabilityIds(ist: OrgTree, capabilities: readonly TomCapab
       const found = capability.sourceNodeIds
         .map((id) => nodes.get(id))
         .filter((node): node is EmployeeNode => node !== undefined)
-      return found.length < capability.sourceNodeIds.length || sumFte(found.map(fteOf)) !== capability.istFte
+      return found.length < capability.sourceNodeIds.length || sumFte(found.map(positionCapacityOf)) !== capability.istFte
     })
     .map((capability) => capability.id)
+}
+
+/** Interne Personen auf einer Stelle (Köpfe): Eigenpersonal, jede Teilzeitkraft voll. */
+function internalOccupants(node: EmployeeNode): PositionOccupant[] {
+  return getNodeOccupants(node).filter((occupant) => occupant.isInternal)
+}
+
+/** Köpfe eines Funktionsblocks, siehe `capabilityHeads`. */
+export interface CapabilityHeads {
+  /** Interne Personen auf den Stellen des Blocks im IST */
+  istHeads: number
+  /** Davon Personen auf Stellen, die bei „Bestand erhalten“ auf Abbau fallen */
+  cutHeads: number
+  /** Davon Personen auf Stellen, die bei „Bestand erhalten“ auf Übergang (§ 613a BGB) fallen */
+  transferHeads: number
+  /** Auf den Stellen von Abbau oder Übergang sitzen mehr Köpfe, als ihr Arbeitszeitanteil in FTE ergibt (Teilzeit) */
+  headsExceedFte: boolean
+}
+
+/**
+ * Interne Stellen des Funktionsblocks im IST, die noch keinem früheren Block zugeordnet sind. Sie werden dabei
+ * beansprucht, damit eine Stelle nur in einem Block zählt.
+ */
+function positionsOf(
+  capability: TomCapability,
+  nodes: ReadonlyMap<string, EmployeeNode>,
+  claimed: Set<string>,
+): EmployeeNode[] {
+  const positions = capability.sourceNodeIds
+    .map((id) => nodes.get(id))
+    .filter((node): node is EmployeeNode => node !== undefined && node.isInternal && !claimed.has(node.id))
+  for (const node of positions) claimed.add(node.id)
+  return positions
+}
+
+/**
+ * IST-Köpfe je Funktionsblock sowie die Köpfe, die bei der Ableitung „Bestand erhalten“ von Abbau und Übergang betroffen
+ * wären (dieselbe Zuordnung der Stellen wie in `applyTomToSoll`). Schlüssel ist die Kennung des Funktionsblocks.
+ */
+export function capabilityHeads(ist: OrgTree, capabilities: readonly TomCapability[]): Map<string, CapabilityHeads> {
+  const nodes = indexTree(ist)
+  const claimed = new Set<string>()
+  const result = new Map<string, CapabilityHeads>()
+  const heads = (list: readonly EmployeeNode[]) => list.reduce((sum, node) => sum + internalOccupants(node).length, 0)
+  const fte = (list: readonly EmployeeNode[]) =>
+    sumFte(list.flatMap((node) => internalOccupants(node).map((occupant) => occupant.fte)))
+  for (const capability of capabilities) {
+    const positions = positionsOf(capability, nodes, claimed)
+    const { transfer, cut } = allocate(positions, capability.sollKeepFte, capability.sollTransferFte)
+    result.set(capability.id, {
+      istHeads: heads(positions),
+      cutHeads: heads(cut),
+      transferHeads: heads(transfer),
+      headsExceedFte: heads(cut) > fte(cut) || heads(transfer) > fte(transfer),
+    })
+  }
+  return result
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -256,8 +319,14 @@ export function capabilityBalance(capability: TomCapability): { status: Capabili
   return { status: 'balanced', label: `✓ Ausgeglichen${growth}` }
 }
 
-/** FTE-Bilanz über alle Funktionsblöcke, einschließlich des Alarms zu Betriebsänderung und Sozialplan. */
-export function summarizeTom(capabilities: readonly TomCapability[]): TomSummary {
+/**
+ * FTE-Bilanz über alle Funktionsblöcke, einschließlich des Alarms zu Betriebsänderung und Sozialplan. Mit `heads` (siehe
+ * `capabilityHeads`) enthält sie auch die Köpfe, die das Arbeitsrecht zählt.
+ */
+export function summarizeTom(
+  capabilities: readonly TomCapability[],
+  heads?: ReadonlyMap<string, CapabilityHeads>,
+): TomSummary {
   const total = (pick: (capability: TomCapability) => number) => sumFte(capabilities.map(pick))
   const istFte = total((capability) => capability.istFte)
   const keepFte = total((capability) => capability.sollKeepFte)
@@ -265,6 +334,8 @@ export function summarizeTom(capabilities: readonly TomCapability[]): TomSummary
   const cutFte = total((capability) => capability.sollCutFte)
   const newFte = total((capability) => capability.sollNewFte)
   const sollFte = sumFte([keepFte, newFte])
+  const headsOf = (pick: (heads: CapabilityHeads) => number) =>
+    capabilities.reduce((sum, capability) => sum + (heads?.get(capability.id) ? pick(heads.get(capability.id)!) : 0), 0)
   return {
     istFte,
     keepFte,
@@ -275,11 +346,41 @@ export function summarizeTom(capabilities: readonly TomCapability[]): TomSummary
     differenceFte: total(capabilityDifference),
     unbalancedIds: capabilities.filter((capability) => capabilityDifference(capability) !== 0).map(({ id }) => id),
     socialPlanAlert: cutFte > 0 || transferFte > 0 || sollFte < istFte,
+    ...(heads
+      ? {
+          istHeads: headsOf((entry) => entry.istHeads),
+          cutHeads: headsOf((entry) => entry.cutHeads),
+          transferHeads: headsOf((entry) => entry.transferHeads),
+          headsExceedFte: capabilities.some((capability) => heads.get(capability.id)?.headsExceedFte === true),
+        }
+      : {}),
   }
 }
 
 /** Überschrift des Hinweises zu Betriebsänderung und Sozialplan im TOM (Oberfläche und Beschlussvorlage). */
 export const TOM_ALERT_TITLE = 'Betriebsänderung / Sozialplan prüfen (§§ 111, 112 BetrVG, § 95 Auswahlrichtlinien)'
+
+/** „3 Personen“ bzw. „1 Person“. */
+function persons(amount: number): string {
+  return `${amount} ${amount === 1 ? 'Person' : 'Personen'}`
+}
+
+/**
+ * Köpfe statt FTE: Sind von Abbau oder Übergang mehr Köpfe als FTE betroffen (Teilzeit), nennt der Hinweis beides.
+ * Leer, solange die Köpfe der FTE entsprechen oder nicht berechnet wurden.
+ */
+function headsNote(summary: TomSummary): string {
+  const { cutHeads = 0, transferHeads = 0 } = summary
+  if (summary.headsExceedFte !== true) return ''
+  const parts = [
+    cutHeads > 0 ? `${persons(cutHeads)} im Abbau (${formatFte(summary.cutFte)} FTE)` : '',
+    transferHeads > 0 ? `${persons(transferHeads)} im Übergang (${formatFte(summary.transferFte)} FTE)` : '',
+  ].filter(Boolean)
+  return (
+    ` Wegen Teilzeit sind mehr Köpfe als FTE betroffen: ${parts.join(' und ')}. ` +
+    'Das Arbeitsrecht zählt Köpfe, nicht FTE (§ 111 BetrVG, § 17 KSchG).'
+  )
+}
 
 /**
  * Hinweis zu Betriebsänderung und Sozialplan, wenn das TOM Abbau, Übergang oder weniger Stellenvolumen in der Bank SE
@@ -296,7 +397,7 @@ export function tomAlert(summary: TomSummary): { title: string; detail: string; 
   const detail =
     `Den ${formatFte(summary.istFte)} IST-FTE stehen nur ${formatFte(summary.keepFte)} Verbleib-FTE in Bank SE gegenüber ` +
     `(${formatFte(summary.cutFte)} Abbau, ${formatFte(summary.transferFte)} Übergang § 613a). ` +
-    `Ein erzwungenes Bewerbungsverfahren ersetzt keine Sozialauswahl (§ 1 Abs. 3 KSchG).${open}`
+    `Ein erzwungenes Bewerbungsverfahren ersetzt keine Sozialauswahl (§ 1 Abs. 3 KSchG).${open}${headsNote(summary)}`
   return { title: TOM_ALERT_TITLE, detail, text: `${TOM_ALERT_TITLE}: ${detail}` }
 }
 
@@ -351,7 +452,7 @@ function allocate(
   const result = { keep: [] as EmployeeNode[], transfer: [] as EmployeeNode[], cut: [] as EmployeeNode[] }
   let consumed = 0
   for (const node of ordered) {
-    const share = Math.round(fteOf(node) * 100)
+    const share = Math.round(positionCapacityOf(node) * 100)
     // Eine Stelle zählt ganz oder gar nicht: Sie gehört zu der Menge, in der ihre Mitte liegt; bei genau halber Stelle
     // zur früheren. So wird bei Bruchteilen auf ganze Stellen gerundet statt eine Person zu teilen.
     const middle = consumed + share / 2
@@ -363,22 +464,24 @@ function allocate(
   return result
 }
 
+/** Eine Person der Stelle als Person im Pool; ihr Stellenanteil ist ihr Arbeitszeitanteil (nur, wenn er von 1,0 abweicht). */
 function poolPerson(
   node: EmployeeNode,
+  occupant: PositionOccupant,
   departments: ReadonlyMap<string, string>,
   note: string,
   transfer: boolean,
 ): PoolPerson {
   return {
     oldNodeId: node.id,
-    name: node.name.trim(),
-    ...(node.personnelNumber ? { personnelNumber: node.personnelNumber } : {}),
+    name: occupant.name.trim(),
+    ...(occupant.personnelNumber ? { personnelNumber: occupant.personnelNumber } : {}),
     oldTitle: node.title,
     oldGrade: node.grade,
     oldLocation: node.location,
     oldDepartment: departments.get(node.id) ?? '',
-    isInternal: node.isInternal,
-    ...(node.fte !== undefined ? { fte: node.fte } : {}),
+    isInternal: occupant.isInternal,
+    ...(occupant.fte !== 1 ? { fte: occupant.fte } : {}),
     note,
     ...(transfer ? { transfer: true } : {}),
   }
@@ -433,10 +536,7 @@ export function applyTomToSoll(
 
   for (const capability of capabilities) {
     const label = `Funktionsblock „${capability.name}“`
-    const positions = capability.sourceNodeIds
-      .map((id) => nodes.get(id))
-      .filter((node): node is EmployeeNode => node !== undefined && node.isInternal && !claimed.has(node.id))
-    for (const node of positions) claimed.add(node.id)
+    const positions = positionsOf(capability, nodes, claimed)
     if (positions.length < capability.sourceNodeIds.length) {
       notes.push(`${label}: Stellen des IST fehlen oder sind schon zugeordnet. Das TOM ggf. neu ableiten.`)
     }
@@ -453,8 +553,13 @@ export function applyTomToSoll(
     const leaders = positions.length > 0 && positions.every(isLeadPosition)
     const rasa = options.mode === 'tabulaRasa' && !(leaders && keepLeaders)
     const { keep, transfer, cut } = allocate(positions, capability.sollKeepFte, capability.sollTransferFte)
+    const pooledInBlock: PoolPerson[] = []
     const pool = (node: EmployeeNode, note: string, isTransfer = false) => {
-      if (!isVacant(node)) sollPool.push(poolPerson(node, departments, note, isTransfer))
+      for (const occupant of getNodeOccupants(node)) {
+        const person = poolPerson(node, occupant, departments, note, isTransfer)
+        sollPool.push(person)
+        pooledInBlock.push(person)
+      }
     }
 
     if (rasa) {
@@ -481,7 +586,17 @@ export function applyTomToSoll(
       }
     }
 
-    const seats = sumFte(keep.map(fteOf))
+    // Geplant wird in FTE, das Arbeitsrecht zählt Köpfe: Landen wegen Teilzeit mehr Köpfe als FTE im Pool, sagt es der Hinweis.
+    const pooledInternal = pooledInBlock.filter((person) => person.isInternal)
+    const pooledFte = sumFte(pooledInternal.map((person) => person.fte ?? 1))
+    if (pooledInternal.length > pooledFte) {
+      notes.push(
+        `${label}: Wegen Teilzeit sind mehr Köpfe als FTE betroffen – ${persons(pooledInternal.length)} ` +
+          `(${formatFte(pooledFte)} FTE) kommen in den Pool.`,
+      )
+    }
+
+    const seats = sumFte(keep.map(positionCapacityOf))
     const wanted = sumFte([capability.sollKeepFte, capability.sollNewFte])
     if (roundFte(seats - capability.sollKeepFte) > 0) {
       notes.push(
@@ -504,6 +619,7 @@ export function applyTomToSoll(
     if (vacated.has(record.id)) {
       base.name = ''
       delete base.personnelNumber
+      delete base.occupants
     }
     next.push(base)
   }

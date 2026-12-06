@@ -16,6 +16,7 @@ import {
   TOM_APPLY_MODE_LABELS,
   capabilityBalance,
   nextCapabilityId,
+  type CapabilityHeads,
   type CapabilityStatus,
   type TomApplyMode,
   type TomCapabilityEdit,
@@ -38,6 +39,8 @@ export interface TomApplyNotice {
 interface TomDesignerProps {
   tom: readonly TomCapability[]
   summary: TomSummary
+  /** Köpfe je Funktionsblock aus dem IST-Organigramm (Schlüssel: Kennung); das Arbeitsrecht zählt Köpfe, nicht FTE */
+  heads: ReadonlyMap<string, CapabilityHeads>
   /** Hinweis zu Betriebsänderung und Sozialplan; null ohne Anlass */
   alert: { title: string; detail: string } | null
   /** Namen der Funktionsblöcke, deren Verbleib, Übergang und Abbau nicht dem IST-FTE entsprechen */
@@ -134,6 +137,7 @@ function gradeText(grade: number | null): string {
 export function TomDesigner({
   tom,
   summary,
+  heads,
   alert,
   unbalancedNames,
   staleIds,
@@ -334,6 +338,23 @@ export function TomDesigner({
               {chip.label}: {formatFte(chip.value)}
             </li>
           ))}
+          {summary.istHeads !== undefined && (
+            <li
+              title="Köpfe (Personen) auf den Stellen aller Funktionsblöcke im IST: Das Arbeitsrecht (§ 111 BetrVG, § 17 KSchG) zählt Köpfe, nicht FTE. Auf 2,0 FTE können vier Teilzeitkräfte sitzen."
+              className={`${CHIP} bg-slate-50 text-slate-800 ring-slate-300`}
+            >
+              IST-Köpfe (Headcount): {summary.istHeads}
+            </li>
+          )}
+          {summary.cutHeads !== undefined && summary.transferHeads !== undefined && summary.cutHeads + summary.transferHeads > 0 && (
+            <li
+              title="Köpfe auf den Stellen, die bei „Bestand erhalten“ auf Abbau oder Übergang fallen"
+              className={`${CHIP} ${summary.headsExceedFte ? 'bg-amber-100 text-amber-950 ring-amber-500' : 'bg-slate-50 text-slate-800 ring-slate-300'}`}
+            >
+              Betroffene Köpfe: {summary.cutHeads} im Abbau · {summary.transferHeads} im Übergang
+              {summary.headsExceedFte ? ' (mehr Köpfe als FTE)' : ''}
+            </li>
+          )}
           {unbalancedNames.length > 0 && (
             <li
               title={`Verbleib, Übergang und Abbau entsprechen nicht dem IST-FTE: ${unbalancedNames.join('; ')}`}
@@ -376,6 +397,8 @@ export function TomDesigner({
 
           {tom.map((capability) => {
             const balance = capabilityBalance(capability)
+            // Von Hand angelegte Funktionsblöcke haben keine Stellen im IST und damit keine Köpfe.
+            const capabilityHeadcount = capability.sourceNodeIds.length === 0 ? undefined : heads.get(capability.id)
             const patch =
               <K extends keyof TomCapabilityEdit>(field: K) =>
               (value: TomCapabilityEdit[K]) =>
@@ -403,6 +426,14 @@ export function TomDesigner({
                     <p className="shrink-0 text-right">
                       <span className="text-xl font-bold tabular-nums">{formatFte(capability.istFte)}</span>
                       <span className="text-xs text-slate-500"> FTE</span>
+                      {capabilityHeadcount && (
+                        <span
+                          className="block text-xs text-slate-600 tabular-nums"
+                          title="IST-Köpfe (Headcount): Personen auf den Stellen dieses Funktionsblocks; jede Teilzeitkraft zählt voll"
+                        >
+                          {capabilityHeadcount.istHeads} {capabilityHeadcount.istHeads === 1 ? 'Kopf' : 'Köpfe'}
+                        </span>
+                      )}
                     </p>
                   </div>
                   <p className="text-xs text-slate-500">
@@ -496,6 +527,17 @@ export function TomDesigner({
                     <AmountField label="Wegfall / Abbau" value={capability.sollCutFte} onChange={patch('sollCutFte')} />
                     <AmountField label="Neuaufbau" value={capability.sollNewFte} onChange={patch('sollNewFte')} />
                   </div>
+
+                  {capabilityHeadcount && (capabilityHeadcount.cutHeads > 0 || capabilityHeadcount.transferHeads > 0) && (
+                    <p
+                      className={`${CHIP} w-fit ${capabilityHeadcount.headsExceedFte ? 'bg-amber-100 text-amber-950 ring-amber-500' : 'bg-slate-50 text-slate-700 ring-slate-300'}`}
+                      title="Köpfe auf den Stellen, die bei „Bestand erhalten“ auf Abbau oder Übergang fallen; das Arbeitsrecht zählt Köpfe, nicht FTE"
+                    >
+                      Betroffen: {capabilityHeadcount.cutHeads} {capabilityHeadcount.cutHeads === 1 ? 'Kopf' : 'Köpfe'} im Abbau
+                      · {capabilityHeadcount.transferHeads} im Übergang
+                      {capabilityHeadcount.headsExceedFte ? ' – mehr Köpfe als FTE (Teilzeit)' : ''}
+                    </p>
+                  )}
 
                   <div>
                     <label className={LABEL} htmlFor={`${id}-${capability.id}-rationale`}>

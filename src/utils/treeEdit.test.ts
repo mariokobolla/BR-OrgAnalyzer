@@ -285,3 +285,147 @@ P001; Anna; Bereichsleitung; FRA; 14; PWM
     }
   })
 })
+
+describe('Mehrere Besetzungen auf einer Stelle (n:1)', () => {
+  const LAURA = { name: 'Laura Hoffmann', personnelNumber: 'b20004', fte: 0.6, isInternal: true }
+  const JONAS = { name: 'Jonas Richter', personnelNumber: 'b20011', fte: 0.4, isInternal: true }
+  const base = { title: 'Sachbearbeitung', grade: 9, location: 'FRA', department: '', isInternal: true }
+  const SHARED: NodeRecord[] = [
+    { id: 'P001', name: 'Anna', ...base, managerId: null },
+    { id: 'P003', name: '', ...base, managerId: 'P001', occupants: [LAURA, JONAS] },
+    { id: 'P004', name: 'Carla', personnelNumber: 'b20001', ...base, managerId: 'P001' },
+  ]
+  const built = () => buildTree(SHARED).tree
+
+  it('baut eine Stelle mit zwei Personen: Namen am Knoten, Besetzungen maßgeblich', () => {
+    const result = buildTree(SHARED)
+    expect(result.issues).toEqual([])
+    const shared = nodeOf(result.tree, 'P003')
+    expect(shared.name).toBe('Laura Hoffmann / Jonas Richter')
+    expect(shared.occupants).toEqual([LAURA, JONAS])
+    expect(shared).not.toHaveProperty('personnelNumber')
+    expect(shared).not.toHaveProperty('fte')
+  })
+
+  it('weist eine Personalnummer ab, die doppelt vergeben ist – auch innerhalb einer Stelle', () => {
+    const twice: NodeRecord[] = [
+      { id: 'P003', name: '', ...base, managerId: null, occupants: [LAURA, { ...JONAS, personnelNumber: ' B20004 ' }] },
+    ]
+    expect(buildTree(twice).issues).toEqual([
+      { index: 0, message: 'Personalnummer „B20004“ steht mehrfach auf derselben Stelle.' },
+    ])
+
+    const elsewhere = SHARED.map((record) => (record.id === 'P004' ? { ...record, personnelNumber: 'b20011' } : record))
+    expect(buildTree(elsewhere).issues).toEqual([
+      { index: 2, message: 'Personalnummer „b20011“ ist doppelt vergeben (auch bei „P003“).' },
+    ])
+  })
+
+  it('gibt die Datensätze unverändert zurück (toRecords und buildTree sind Umkehrungen)', () => {
+    const tree = built()
+    expect(buildTree(toRecords(tree)).tree).toEqual(tree)
+    expect(toRecords(tree).find((record) => record.id === 'P003')?.occupants).toEqual([LAURA, JONAS])
+    // Eine abweichende Kapazität bleibt erhalten, die Standardkapazität 1,0 steht nicht im Datensatz.
+    const halved = updateNode(tree, 'P003', { positionCapacity: 0.5 })
+    expect(toRecords(halved).find((record) => record.id === 'P003')).toMatchObject({ positionCapacity: 0.5 })
+    expect(toRecords(tree).find((record) => record.id === 'P003')).not.toHaveProperty('positionCapacity')
+  })
+
+  it('findet die Personalnummern aller Besetzungen und lehnt sie bei anderen Stellen ab', () => {
+    const tree = built()
+    expect(findPersonnelNumberOwner(tree, 'B20011')?.id).toBe('P003')
+    expect(findPersonnelNumberOwner(tree, 'b20011', 'P003')).toBeUndefined()
+    expect(findPersonnelNumberOwner(tree, 'b99999')).toBeUndefined()
+
+    const attributes = { ...ATTRIBUTES, name: 'Neu' }
+    expect(addNode(tree, 'P001', 'P005', { ...attributes, personnelNumber: 'b20004' })).toBe(tree)
+    expect(addNode(tree, 'P001', 'P005', { ...attributes, occupants: [LAURA, { ...JONAS, personnelNumber: 'b20001' }] })).toBe(tree)
+    const twice = [{ ...LAURA }, { ...JONAS, personnelNumber: 'b20004' }]
+    expect(addNode(tree, 'P001', 'P005', { ...attributes, occupants: twice })).toBe(tree)
+    expect(updateNode(tree, 'P004', { occupants: [{ ...JONAS, name: 'Doppelt' }, { ...LAURA }] })).toBe(tree)
+  })
+
+  it('setzt Besetzungen über updateNode; eine einzelne Person ersetzt die bisherige Besetzung', () => {
+    const tree = built()
+    // Bleibt nur eine Person, steht sie wieder in den Feldern am Knoten, und die Stelle behält ihre Kapazität 1,0.
+    const single = nodeOf(updateNode(tree, 'P003', { occupants: [LAURA] }), 'P003')
+    expect(single).toMatchObject({ name: 'Laura Hoffmann', personnelNumber: 'b20004', fte: 0.6, positionCapacity: 1 })
+    expect(single).not.toHaveProperty('occupants')
+
+    // Angaben zu einer Person (hier: die Vakanz) ersetzen die gesamte Besetzung.
+    const vacated = nodeOf(updateNode(tree, 'P003', { name: '', personnelNumber: undefined }), 'P003')
+    expect(vacated).toMatchObject({ name: '' })
+    expect(vacated).not.toHaveProperty('occupants')
+    const replaced = nodeOf(updateNode(tree, 'P003', { name: 'Neu Person' }), 'P003')
+    expect(replaced).toMatchObject({ name: 'Neu Person' })
+    expect(replaced).not.toHaveProperty('occupants')
+
+    // Andere Angaben der Stelle lassen die Besetzungen unberührt.
+    const regraded = nodeOf(updateNode(tree, 'P003', { grade: 11 }), 'P003')
+    expect(regraded.occupants).toEqual([LAURA, JONAS])
+  })
+
+  describe('Person auf eine Stelle mit freier Kapazität setzen (canFillVacancy, fillVacancy)', () => {
+    // P005 ist mit 60 % besetzt und hat 40 % frei (Teilvakanz), P006 ist vakant, P007 mit 100 % voll besetzt.
+    const WITH_FREE = buildTree([
+      ...SHARED,
+      { id: 'P005', name: 'Mia Weber', personnelNumber: 'b20012', ...base, managerId: 'P001', fte: 0.6, positionCapacity: 1 },
+      { id: 'P006', name: '', ...base, managerId: 'P001' },
+      { id: 'P007', name: 'Nils', personnelNumber: 'b20013', ...base, managerId: 'P001' },
+    ]).tree
+    const by = (id: string) => nodeOf(WITH_FREE, id)
+
+    it('erlaubt das Besetzen einer vakanten oder teilweise besetzten Stelle, nicht einer vollen', () => {
+      expect(canFillVacancy(by('P007'), by('P006'))).toBe(true)
+      expect(canFillVacancy(by('P007'), by('P005'))).toBe(true)
+      expect(canFillVacancy(by('P007'), by('P004'))).toBe(false)
+      // Bei mehreren Personen auf der Quellstelle muss feststehen, wer wechselt.
+      expect(canFillVacancy(by('P003'), by('P006'))).toBe(false)
+      expect(canFillVacancy(by('P003'), by('P006'), 1)).toBe(true)
+      expect(canFillVacancy(by('P003'), by('P006'), 2)).toBe(false)
+      expect(canFillVacancy(by('P005'), by('P005'))).toBe(false)
+    })
+
+    it('setzt eine Person zu den übrigen Besetzungen hinzu, mit ihrem Anteil höchstens bis zur freien Kapazität', () => {
+      const filled = fillVacancy(WITH_FREE, 'P007', 'P005', { backfill: true })
+
+      expect(nodeOf(filled, 'P005').occupants).toEqual([
+        { name: 'Mia Weber', personnelNumber: 'b20012', fte: 0.6, isInternal: true },
+        { name: 'Nils', personnelNumber: 'b20013', fte: 0.4, isInternal: true },
+      ])
+      // Die bisherige Stelle bleibt als Vakanz mit voller Kapazität bestehen.
+      expect(nodeOf(filled, 'P007')).toMatchObject({ name: '' })
+      expect(nodeOf(filled, 'P007')).not.toHaveProperty('occupants')
+      expect(buildTree(toRecords(filled)).issues).toEqual([])
+    })
+
+    it('lässt eine Teilzeitkraft ihren eigenen Anteil mitnehmen: Die andere bleibt, die Zielstelle hat einen Rest frei', () => {
+      // Jonas (40 %) wechselt von der geteilten Stelle P003 auf die vakante P006.
+      const filled = fillVacancy(WITH_FREE, 'P003', 'P006', { backfill: true, occupantIndex: 1 })
+
+      expect(nodeOf(filled, 'P006')).toMatchObject({
+        name: 'Jonas Richter',
+        personnelNumber: 'b20011',
+        fte: 0.4,
+        positionCapacity: 1,
+      })
+      expect(nodeOf(filled, 'P003')).toMatchObject({ name: 'Laura Hoffmann', fte: 0.6, positionCapacity: 1 })
+      expect(nodeOf(filled, 'P003')).not.toHaveProperty('occupants')
+      // Ohne Nachbesetzung bleibt die geteilte Stelle trotzdem bestehen, denn Laura arbeitet dort weiter.
+      const withoutBackfill = fillVacancy(WITH_FREE, 'P003', 'P006', { backfill: false, occupantIndex: 1 })
+      expect(nodeOf(withoutBackfill, 'P003')).toBeDefined()
+      // Wechselt auch die letzte Person, entfällt die Stelle ohne Nachbesetzung.
+      const last = fillVacancy(filled, 'P003', 'P005', { backfill: false })
+      expect(nodeOf(last, 'P003')).toBeUndefined()
+      expect(nodeOf(last, 'P005').occupants?.map((person) => [person.name, person.fte])).toEqual([
+        ['Mia Weber', 0.6],
+        ['Laura Hoffmann', 0.4],
+      ])
+    })
+
+    it('verlangt bei mehreren Personen die Angabe, wer wechselt, und lässt sonst den Baum unverändert', () => {
+      expect(fillVacancy(WITH_FREE, 'P003', 'P006', { backfill: true })).toBe(WITH_FREE)
+      expect(fillVacancy(WITH_FREE, 'P007', 'P004', { backfill: true })).toBe(WITH_FREE)
+    })
+  })
+})

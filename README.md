@@ -4,7 +4,9 @@ Web-App für den Betriebsrat, die vollständig im Browser läuft: IST- und SOLL-
 mitbestimmungsrelevante Änderungen nach BetrVG sofort erkennen und daraus eine Beschlussvorlage erzeugen –
 zum Drucken, als PDF, als Word-Datei, als Outlook-Mail oder als Markdown-Datei. Für größere Vorhaben wie einen
 Teilbetriebsübergang plant der zweite Reiter, der [TOM-Designer](#größere-vorhaben-planen-tom-designer-fte), das SOLL
-in FTE je Funktionsblock.
+in FTE je Funktionsblock. Eine Planstelle können sich mehrere Teilzeitkräfte teilen
+([n:1-Besetzung](#teilzeit-und-job-sharing-mehrere-personen-je-stelle-n1)): Die Prüfungen des Betriebsrats zählen dann
+Köpfe, die Planung in FTE das Stellenvolumen.
 
 ## Starten
 
@@ -127,7 +129,9 @@ mit, aber nur einmal: Der Wegfall ihrer bisherigen Stelle ist dann keine zweite 
 Personen im Pool und unbesetzte Stellen im SOLL, erscheint ein gelber Prüfhinweis: „Weiterbeschäftigung prüfen
 (§ 102 Abs. 3 Nr. 3 BetrVG / § 1 KSchG): X Mitarbeitende ohne Planstelle im Pool gegenüber Y unbesetzten Vakanzen im
 SOLL.“ Gezählt werden Eigenpersonal im Zuständigkeitsbereich (X) und alle internen Vakanzen, auch außerhalb des
-Zuständigkeitsbereichs (Y); Externe zählen auf keiner Seite.
+Zuständigkeitsbereichs (Y); Externe zählen auf keiner Seite. Besetzte Stellen mit freiem Stellenanteil
+([Teilvakanz](#teilzeit-und-job-sharing-mehrere-personen-je-stelle-n1)) zählen ebenfalls und stehen im Hinweis gesondert
+(„… und Z Teilvakanzen (freier Stellenanteil)“).
 
 **Vorlage und Datei:** Abschnitt 5 der Vorlage führt den Pool in einem eigenen Unterabschnitt auf: gelber Hinweiskasten,
 je Person Angaben zur bisherigen Stelle und ein Ankreuzfeld „Verbleibsanfrage gestellt“; Personen außerhalb des
@@ -138,6 +142,64 @@ Der Pool gehört zur Planung: „IST nach SOLL übertragen“ leert ihn, „SOLL
 Wird eine Person aus einem übernommenen Pool in der Folgesitzung auf eine Stelle gesetzt, kennt der Vergleich sie im IST
 nicht und meldet einen Zugang (§ 99): Einstellung oder Versetzung aus einem nicht erfassten Bereich.
 
+### Teilzeit und Job-Sharing: mehrere Personen je Stelle (n:1)
+
+Eine Planstelle hat eine **Kapazität von höchstens 1,0 FTE** (100 %). Ihre Besetzung ordnet ihr Personen mit dem
+jeweiligen Arbeitszeitanteil zu (n:1): Zwei Teilzeitkräfte mit 60 % und 40 % teilen sich eine Stelle, ohne dass dafür
+zwei Kacheln nötig sind. Die ID bleibt die der Planstelle, die Personalnummer kennzeichnet die einzelne Person.
+
+**Kachel:** Oben stehen die Planstelle (ID, Titel, Grade, Standort, bei abweichender Kapazität `[Kapazität 0,8 FTE]`) und
+darunter je Person eine Zeile „• Name [Personalnummer] · 60 % (0,6 FTE)“. Ist Kapazität frei, steht dort „• [Teilvakanz:
+40 % / 0,4 FTE offen]“. Eine Stelle, die über 100 % belegt ist, markiert die Kachel rot als Überbelegung.
+
+**Erfassen:**
+
+- *Bearbeiten-Dialog:* „Mehrere Personen / Teilzeit (Job-Sharing) erfassen“ zeigt je Person Name, Personalnummer, Anteil und
+  intern/extern, dazu die Stellenkapazität. Anteile lassen sich in Prozent (10–100 %) oder in FTE (0,1–1,0) eingeben; die
+  Auswahl der Einheit rechnet die Eingaben um. Eine Statuszeile nennt die Belegung („2 Personen · belegt 100 % (1,0 FTE)
+  von 100 % Kapazität“) und weist auf eine Überbelegung hin, ohne das Übernehmen zu sperren.
+- *Schnelleingabe, Excel, PeopleSphere:* Zeilen mit derselben Stellen-ID, gleichen Stellenangaben und verschiedenen Personen
+  (z. B. zwei Zeilen `P003` mit 60 % und 40 %) werden zu **einer** Stelle mit mehreren Besetzungen zusammengefasst, statt
+  „ID doppelt vergeben“ zu melden. Die Prozentspalte versteht `0,6`, `60%` und `60,0 %`, siehe
+  [Format der Schnelleingabe](#format-der-schnelleingabe).
+
+**Einzelne Personen bewegen:** Jede Person einer geteilten Stelle lässt sich für sich behandeln, die andere bleibt:
+
+- Die Schaltfläche „lösen“ an der Zeile der Person fragt, ob sie in den [Pool](#stelle-und-person-trennen-mitarbeiter-pool)
+  kommt oder ganz entfällt (Austritt/Rente). Die Stelle bleibt mit den übrigen Personen besetzt; der freie Anteil ist eine
+  Teilvakanz. Der Pool zeigt die Person mit ihrem Anteil (`[60 % · 0,6 FTE]`).
+- Eine Person aus dem Pool oder von einer anderen Stelle lässt sich per Drag & Drop, per „Teilvakanz besetzen“ an der Kachel
+  oder per „Stelle zuweisen“ im Pool auf eine Stelle mit freier Kapazität setzen (aufstocken, dazusetzen). Die Person
+  bringt ihren Arbeitszeitanteil mit, höchstens aber die freie Kapazität der Zielstelle; was frei bleibt, ist
+  Teilvakanz. Wer seine bisherige Stelle ganz besetzt hatte, besetzt eine vollständig vakante Stelle ebenfalls ganz.
+
+**Auswertung:** Die Befunde zählen Köpfe, nicht FTE:
+
+- *Je Person:* IST und SOLL werden für jede Person einzeln verglichen. Wird die 60-%-Kraft versetzt und die 40-%-Kraft
+  bleibt, löst nur die 60-%-Kraft die Versetzung (§ 99) aus; dasselbe gilt für Höher-/Rückgruppierung, Zugang und Wegfall.
+  Die Vorlage führt jede Person als eigene Maßnahme auf.
+- *Teilvakanz:* Der freie Anteil gilt als zu besetzende Stelle (§ 93 BetrVG). Der Hinweis nennt auch die Aufstockung
+  Teilzeitbeschäftigter (§ 7 und § 9 TzBfG) und zählt beim Prüfhinweis zur Weiterbeschäftigung neben den Vakanzen mit.
+- *Arbeitszeitanteil:* Ändert sich bei derselben Person auf derselben Stelle nur der Anteil (z. B. 80 % → 60 %), erscheint
+  der Hinweis „Geänderter Arbeitszeitanteil“.
+- *Leitungsspanne:* Jede Teilzeitkraft zählt als voller Kopf. Bei Teilzeit nennt die Governance-Meldung zusätzlich die FTE
+  („führt 17 Mitarbeitende (14,0 FTE)“).
+- *Überbelegung:* Mehr als 1,0 FTE auf einer Stelle meldet die [Bank-Governance-Prüfung](#bank-governance-prüfung-gegen-die-kompetenzordnung)
+  als Warnung nach Ziff. 6 der Kompetenzordnung, wenn die Reorganisation sie herbeiführt oder vergrößert.
+- *TOM:* Der [TOM-Designer](#größere-vorhaben-planen-tom-designer-fte) zeigt je Funktionsblock IST-FTE und IST-Köpfe und weist
+  im Hinweis zu Betriebsänderung und Sozialplan aus, wie viele Köpfe vom Abbau betroffen sind, wenn es wegen Teilzeit mehr
+  Köpfe als FTE sind (§ 111 BetrVG, § 17 KSchG).
+
+**Dateien:** Die Markdown-Datei speichert eine Stelle mit mehreren Personen unter `besetzungen` (je Person `name`,
+`personalnummer`, `fte`, `intern`), eine abweichende Kapazität als `kapazitaet`. Die XML-Datei schreibt sie als
+`<occupant …/>` unter den `<node>` und als Attribut `positionCapacity`. Eine Stelle mit genau einer Person behält das bisherige
+kompakte Format; ältere Dateien lassen sich unverändert öffnen.
+
+**Altbestand:** Eine Stelle ohne Besetzungsliste bleibt 1:1, ihre Kapazität ist ihr Stellenanteil: Eine Stelle mit 0,5 FTE ist
+voll besetzt und hat keine Teilvakanz. Die Standardkapazität 1,0 gilt nur für Stellen mit ausdrücklicher Besetzung. Eine
+einzelne 60-%-Kraft auf einer 1,0-Stelle entsteht daher über den Bearbeiten-Dialog (Mehrpersonen-Modus) oder die Spalte
+`Stellenkapazität` der Schnelleingabe.
+
 ### Größere Vorhaben planen: TOM-Designer (FTE)
 
 Bei einem Verkauf oder Teilbetriebsübergang geht es zuerst um Stellenvolumen, nicht um einzelne Kacheln. Der zweite
@@ -147,8 +209,17 @@ Block in FTE; die Zahl am Reiter nennt die Funktionsblöcke. Beide Reiter arbeit
 
 **Stellenanteil (FTE):** Jede Stelle hat optional einen Stellenanteil von 0,1 bis 1,0 (Spalte `FTE` der Schnelleingabe,
 Feld „FTE / Stellenanteil“ im Bearbeiten-Dialog). Ohne Angabe gilt 1,0; die Kachel zeigt ihn nur bei Teilzeit
-(`[0,5 FTE]`). Summen rechnen in Hundertsteln und sind damit frei von Gleitkomma-Artefakten. Der Stellenanteil wirkt nur
-auf die FTE-Bilanz; die Befunde und der Schwellenwert nach § 111 BetrVG zählen weiter Personen und Stellen.
+(`[0,5 FTE]`). Summen rechnen in Hundertsteln und sind damit frei von Gleitkomma-Artefakten. Die FTE-Bilanz rechnet mit
+der Kapazität der Planstellen (bei [mehreren Personen je Stelle](#teilzeit-und-job-sharing-mehrere-personen-je-stelle-n1)
+höchstens 1,0 je Stelle); die Befunde und der Schwellenwert nach § 111 BetrVG zählen Personen und Stellen.
+
+**Köpfe und FTE:** Das Arbeitsrecht (§§ 99, 102, 111 BetrVG, § 17 KSchG) zählt Köpfe, die Planung rechnet in FTE. Auf 2,0 FTE
+können vier Teilzeitkräfte sitzen. Der TOM-Designer zeigt deshalb neben dem IST-FTE die **IST-Köpfe (Headcount)**: in der
+Leiste über den Blöcken, mit den von Abbau und Übergang betroffenen Köpfen („Betroffene Köpfe: 3 im Abbau · 2 im Übergang“,
+berechnet wie bei „Bestand erhalten“), und an jedem Block unter dem IST-FTE („4 Köpfe“). Sitzen auf den Stellen im Abbau oder
+Übergang wegen Teilzeit mehr Köpfe als FTE, nennt der gelbe Hinweis die Personen („Wegen Teilzeit sind mehr Köpfe als FTE
+betroffen: 3 Personen im Abbau (2,0 FTE) …“). Die Beschlussvorlage setzt die Köpfe in die IST-Spalte („4,0 (5 Köpfe)“),
+aber nur dort, wo sie vom FTE abweichen; Dateien ohne Teilzeit bleiben unverändert.
 
 **Funktionsblöcke ableiten:** „Aus IST-Organisation ableiten (Reverse Engineering)“ fasst alle internen Stellen, besetzte
 wie vakante, nach wirksamer Abteilung, Standort und Funktion zusammen. Die Führungsstellen einer Abteilung (nach
@@ -198,6 +269,10 @@ geändert“); erneutes Ableiten ersetzt die Planung nach Rückfrage. Das TOM st
 § 613a (Zahlungsverkehr 10 FTE)“ eine frei erfundene Abteilung mit 10 Stellen und 10,0 FTE samt vorbereitetem TOM:
 6,0 FTE bleiben in der Bank SE, 2,0 FTE gehen an die Käufer-Gesellschaft (NewCo), 2,0 FTE entfallen. „Bestand erhalten“
 ergibt 6 Stellen und 4 Personen im Pool (davon 2 mit Übergang), „Tabula Rasa“ 5 Vakanzen gegenüber 9 Personen im Pool.
+
+Die Auswahl „Musterfall: Teilzeit & Job-Sharing (Zahlungsverkehr 10 FTE, 12 Köpfe)“ lädt dieselbe Abteilung mit demselben TOM,
+aber mit zwei geteilten Stellen: `ZV04` (60 % + 40 %) und `ZV08` (80 % + 20 %). Die 10,0 FTE verteilen sich so auf 12 Köpfe;
+von den 2,0 FTE Abbau sind 3 Personen betroffen, von den 2,0 FTE Übergang 2.
 
 ## Exportformate
 
@@ -251,9 +326,19 @@ P001; Dr. Anna Beispiel; Bereichsleitung PWM; FRA; 14; COO PWM; ; ; b10001
   Kennung (`teamleitung`) oder Klartext. Leer oder `automatisch` leitet die Rolle aus der Stellenbezeichnung ab. Eine
   unbekannte Angabe lässt sich laden, löst aber einen Warnhinweis aus und gilt wie leer. Sie steuert die
   [Bank-Governance-Prüfung](#bank-governance-prüfung-gegen-die-kompetenzordnung).
-- **FTE:** optional, Spalte `FTE` (auch `Kapazität`, `Stellenanteil`, `Beschäftigungsgrad`): der Stellenanteil von 0,1 bis
-  1,0, z. B. `0,5`, `0.5` oder `50 %`. Leer oder `1,0` bedeutet eine volle Stelle; ein ungültiger Wert wird gemeldet und
-  gilt als 1,0. Der Stellenanteil geht in die Bilanz des [TOM-Designers](#größere-vorhaben-planen-tom-designer-fte) ein.
+- **FTE / Teilzeit:** optional, Spalte `FTE` (auch `Teilzeit`, `Teilzeitquote`, `Beschäftigungsgrad`, `Arbeitszeitanteil`,
+  `Prozent`, `Kapazität` oder `Stellenanteil`): der Arbeitszeitanteil der Person von 0,1 bis 1,0, als Dezimalzahl (`0,6`,
+  `0.6`) oder in Prozent (`60%`, `60 %`, `60,0 %`). Leer oder `1,0` bzw. `100 %` bedeutet Vollzeit; ein ungültiger Wert wird
+  gemeldet und gilt als 1,0. Der Anteil geht in die Bilanz des
+  [TOM-Designers](#größere-vorhaben-planen-tom-designer-fte) ein.
+- **Mehrere Personen je Stelle (Job-Sharing):** Steht dieselbe Stellen-ID in mehreren Zeilen mit gleichem Titel, Grade,
+  Standort, Abteilung, Strukturrolle und Führungskraft, aber verschiedenen Personen (Name oder Personalnummer), entsteht
+  **eine** Stelle mit mehreren Besetzungen (n:1), z. B. `P003` mit 60 % und mit 40 %; ein Hinweis nennt die
+  zusammengefassten Zeilen. Dieselbe Person doppelt auf einer Stelle oder abweichende Stellenangaben bleiben der Fehler
+  „ID doppelt vergeben“. Ergeben die Anteile mehr als die Kapazität der Stelle (z. B. fehlt der Anteil und beide gelten
+  als Vollzeit), warnt die Eingabe. Die optionale Spalte `Stellenkapazität` (nur mit Kopfzeile; auch
+  `Planstellenkapazität`) nennt die Kapazität der Planstelle, wenn sie vom Standard abweicht, z. B. `60 %` bei Kapazität
+  `100 %` für eine Teilvakanz von 40 %. Siehe [Teilzeit und Job-Sharing](#teilzeit-und-job-sharing-mehrere-personen-je-stelle-n1).
 - **Abteilung:** nur dort angeben, wo eine Einheit beginnt. Unterstellte Stellen erben sie.
 - **INT/EXT:** Standard ist intern; der Standort `EXT` gilt als extern. Externe, die der Betriebsrat sehen soll
   (Fremdpersonal), mit dem Einsatzstandort (z. B. `FRA`) und `EXT` in der Spalte INT/EXT erfassen: Der Standort `EXT`
@@ -283,16 +368,16 @@ nicht dazu.
 
 | Prüfpunkt                       | Auslöser                                                           | Vorlage     |
 | ------------------------------- | ------------------------------------------------------------------ | ----------- |
-| Versetzung (§ 99 BetrVG)        | Wechsel von Führungskraft, Abteilung oder Standort; Wechsel der Person auf eine andere Stelle | Abschnitt 2 |
+| Versetzung (§ 99 BetrVG)        | Wechsel von Führungskraft, Abteilung oder Standort; Wechsel der Person auf eine andere Stelle (bei geteilten Stellen je Person) | Abschnitt 2 |
 | Höher- / Rückgruppierung (§ 99) | Grade im SOLL höher bzw. niedriger als im IST (bei Stellenwechsel: als auf der bisherigen Stelle) | Abschnitt 2 |
 | Einstellung / Zugang (§ 99)     | Person ist im IST nirgends geführt. Die Vorlage nennt Einstellung und vorgesehene Eingruppierung (Grade) und weist auf die Ausschreibung (§ 93) hin; externe Personen gelten als Eingliederung (§ 14 Abs. 3 AÜG) | Abschnitt 2 |
-| Neue / unbesetzte Stelle (§ 93) | Vakante Stelle neu, frei geworden oder verändert                   | Abschnitt 3 |
-| Kritische Führungsspanne        | Mehr als 8 direkte Mitarbeitende                                   | Abschnitt 4 |
-| Wegfall, geänderte Stelle       | Stelle oder Besetzung entfällt; Stellenbezeichnung oder Status neu | Abschnitt 5 |
+| Neue / unbesetzte Stelle (§ 93) | Vakante Stelle neu, frei geworden oder verändert; Teilvakanz (freier Stellenanteil auf einer besetzten Stelle, mit Hinweis auf § 9 TzBfG) | Abschnitt 3 |
+| Kritische Führungsspanne        | Mehr als 8 direkte Mitarbeitende (Köpfe; jede Teilzeitkraft zählt voll) | Abschnitt 4 |
+| Wegfall, geänderte Stelle       | Stelle oder Besetzung entfällt; Stellenbezeichnung oder Status neu; Arbeitszeitanteil einer Person geändert | Abschnitt 5 |
 | Fremdpersonal (§ 92, § 80 Abs. 2 BetrVG) | Extern besetzte Stelle kommt neu hinzu, ersetzt Eigenpersonal oder andere Externe, oder eine interne Person wird extern geführt; vakante und bleibende Externe nicht | Abschnitt 5 |
 | Verbleibsanfrage (§ 111 BetrVG) | Wegfall von Stelle oder Besetzung mit Eigenpersonal, das nicht auf einer anderen Stelle weitergeführt wird | Abschnitt 5, mit Ankreuzfeld |
 | Mitarbeiter-Pool (Verbleib ungeklärt) | Eigenpersonal ohne Planstelle im Pool des SOLL: offene Verbleibsanfrage, zählt beim Schwellenwert mit, siehe [Mitarbeiter-Pool](#stelle-und-person-trennen-mitarbeiter-pool) | Abschnitt 5, mit Ankreuzfeld |
-| Weiterbeschäftigung prüfen (§ 102 Abs. 3 Nr. 3 BetrVG / § 1 KSchG) | Personen im Pool und unbesetzte interne Stellen im SOLL zugleich | Abschnitt 5, gelber Kasten |
+| Weiterbeschäftigung prüfen (§ 102 Abs. 3 Nr. 3 BetrVG / § 1 KSchG) | Personen im Pool und unbesetzte interne Stellen oder Teilvakanzen im SOLL zugleich | Abschnitt 5, gelber Kasten |
 | Bank-Governance (Warnung/Hinweis) | Abgleich mit der bankinternen Kompetenzordnung, siehe unten     | Abschnitt 6 |
 | Regelungsabrede-Konflikt (OBS Saarbrücken) | Stelle in Saarbrücken im SOLL-Organigramm oder Berichtslinie zwischen OBS und Bank, siehe unten | Abschnitt 1, roter Warnkasten |
 | TOM- und FTE-Bilanz (§§ 111, 112 BetrVG, § 613a BGB) | Das TOM sieht Abbau, Übergang oder weniger Stellenvolumen in der Bank SE vor, siehe [TOM-Designer](#größere-vorhaben-planen-tom-designer-fte) | Abschnitt 7 (nur mit TOM), gelber Kasten |
@@ -328,7 +413,7 @@ herbeiführt oder verschlechtert; was schon im IST bestand, bleibt außen vor.
 
 | Regel (Gewicht)                                 | Fundstelle                      | Auslöser                                                                                  |
 | ----------------------------------------------- | ------------------------------- | ----------------------------------------------------------------------------------------- |
-| Kritische Leitungsspanne (Warnung)              | Ziff. 5.2.3                     | Mehr als 15 interne Mitarbeitende (vakante eingeschlossen)                                |
+| Kritische Leitungsspanne (Warnung)              | Ziff. 5.2.3                     | Mehr als 15 interne Mitarbeitende (Köpfe: jede Teilzeitkraft zählt voll; vakante Stellen eingeschlossen) |
 | Leitungsspanne erhöht (Warnung)                 | Ziff. 5.2.3                     | Mehr als 10 in Zentral- oder Stabsbereichen                                               |
 | Geringe Leitungsspanne (Hinweis)                | Ziff. 5.2.3                     | Weniger als 5, außer in Spezialisten- und Stabseinheiten                                  |
 | Zu viele Führungsebenen (Warnung)               | Ziff. 5.2.1                     | Mehr als drei Führungsebenen unter dem Vorstand (Bereichs-, Abteilungs-, Gruppenleitung)  |
@@ -337,6 +422,7 @@ herbeiführt oder verschlechtert; was schon im IST bestand, bleibt außen vor.
 | Fachstruktur führt Stellen (Warnung)            | Ziff. 5.2.4                     | Eine Stelle der Fachstruktur (Spezialist, Experte) hat unterstellte interne Stellen (ein Befund je Stelle) |
 | Falsche Hierarchiereihenfolge (Warnung)         | Ziff. 5.2.1                     | Eine höhere Führungsebene ist einer niedrigeren unterstellt, z. B. Abteilungsleitung unter Gruppenleitung |
 | Unpassende Hierarchiestufe (Warnung)            | Ziff. 5.2.1                     | Eine Rolle überspringt eine Ebene: Abteilungs-, Gruppen- oder Teamleitung unmittelbar unter dem Vorstand, Gruppen- oder Teamleitung unmittelbar unter einer Bereichsleitung |
+| Stellenkapazität überschritten (Warnung)        | Ziff. 6                         | Die Besetzungen einer Stelle ergeben mehr als ihre Kapazität (höchstens 1,0 FTE), z. B. 80 % + 60 % = 1,4 FTE; nur, wenn die Reorganisation das herbeiführt oder vergrößert |
 | Grading-Committee (Hinweis)                     | Ziff. 5.1 Abs. 10, BV Grading   | Neue AT-Stelle oder geänderter Grade einer AT-Stelle (ab Grade 9 oder an der Bezeichnung) |
 | Planstellenmehrung (Hinweis)                    | Ziff. 5.1 Abs. 3                | Mehr interne Stellen im SOLL als im IST (netto)                                           |
 | MaRisk AT 8.2 (Hinweis)                         | Ziff. 5.1 Abs. 5                | Mehr als 5 betroffene Stellen (neu, entfallen oder mit anderer Führungskraft)             |
@@ -399,7 +485,10 @@ Druckvorschau, PDF, Word, Markdown und E-Mail. Die Alarme blockieren nichts. Ext
   vollständige IST- und SOLL-Stand mit einer Zeile je Stelle. Dadurch bleibt der Verlauf in Git gut lesbar.
   Die Personalnummer steht als optionales Feld `personalnummer` in der Zeile der Stelle und fehlt, wenn keine
   gepflegt ist; ebenso die Strukturrolle als optionales Feld `strukturrolle` (z. B. `gruppenleitung`) und der
-  Stellenanteil als `fte` (nur bei Teilzeit). Der
+  Stellenanteil als `fte` (nur bei Teilzeit). Mehrere Personen auf einer Stelle
+  ([n:1](#teilzeit-und-job-sharing-mehrere-personen-je-stelle-n1)) stehen unter `besetzungen` (je Person `name`,
+  `personalnummer`, `fte`, `intern`), eine von der Person abweichende Stellenkapazität steht als `kapazitaet`; bei genau
+  einer Person bleibt das kompakte Format. Der
   [Mitarbeiter-Pool](#stelle-und-person-trennen-mitarbeiter-pool) steht im optionalen Abschnitt `soll_pool` mit einer
   Zeile je Person (`stelle` = bisherige Stelle, `name`, `personalnummer`, `titel`, `grade`, `standort`, `abteilung`,
   `intern`, bei Bedarf `fte`, `notiz` und `uebergang: true`); ohne Personen im Pool fehlt der Abschnitt. Das TOM des
@@ -410,7 +499,8 @@ Druckvorschau, PDF, Word, Markdown und E-Mail. Die Alarme blockieren nichts. Ext
 - **Beschlussvorlage:** Management Summary (bei einem Konflikt mit der Konzern-Regelungsabrede mit rotem Warnkasten),
   Tabelle der zustimmungspflichtigen Maßnahmen mit Feldern für die Beschlussfassung, Prüfung der internen
   Ausschreibung, Führungsspannen, weitere Hinweise (mit Verbleibsanfragen und dem Mitarbeiter-Pool), die Prüfung der
-  Bank-Governance (Abschnitt 6), der SOLL-Baum
+  Bank-Governance (Abschnitt 6), der SOLL-Baum (bei geteilten Stellen mit den Anteilen, z. B. „Laura Hoffmann 60 % / Jonas
+  Richter 40 %“, und mit der Teilvakanz)
   als Textgrafik und ein Abschnitt für Sitzungsnotizen. Enthält der Datenstand ein TOM, folgt auf Abschnitt 6 als
   Abschnitt 7 die TOM- und FTE-Bilanz (Tabelle mit Summenzeile, gelber Hinweis zu Betriebsänderung und Sozialplan); der
   SOLL-Baum und die Notizen sind dann Abschnitt 8 und 9. Die Verweise auf die Abschnitte 1 bis 6 bleiben gleich.
@@ -425,7 +515,7 @@ und mit Attributnamen statt Werten:
 ```xml
 <brOrgBoard formatVersion="2" createdAt="2026-03-02">
   <meta> <titel/> <fachbereich/> <sitzungsdatum/> <top/> </meta>
-  <istOrg>  <node id personnelNumber name title grade location department isInternal fte structureRole> … </node> </istOrg>
+  <istOrg>  <node id personnelNumber name title grade location department isInternal fte positionCapacity structureRole> … </node> </istOrg>
   <tom>     <capability id name department location targetGrade istFte sollKeepFte sollTransferFte sollCutFte sollNewFte>
               <source id/> … <rationale>Text</rationale> </capability> </tom>
   <sollOrg> <node …> … </node> </sollOrg>
@@ -435,6 +525,9 @@ und mit Attributnamen statt Werten:
 
 - Untergeordnete Stellen stehen als `<node>` in ihrer Führungskraft. Optionale Angaben (Personalnummer, Stellenanteil,
   Strukturrolle, Notiz, Übergang) fehlen, wenn sie nicht gesetzt sind.
+- **Mehrere Personen je Stelle (n:1):** Sie stehen als `<occupant name personnelNumber fte isInternal/>` unter dem `<node>`,
+  eine abweichende Kapazität der Planstelle als Attribut `positionCapacity`. Bei genau einer Person bleibt es bei den
+  Attributen am `<node>`; das `formatVersion` bleibt 2, ältere Dateien lassen sich unverändert öffnen.
 - **Prüfung beim Öffnen:** Eine leere oder ungültige Datei, ein falsches Wurzelelement, ein nicht unterstütztes
   `formatVersion`, ein fehlender Abschnitt `istOrg` oder `sollOrg`, ungültige Werte (z. B. Grade, Stellenanteil,
   negative FTE) und eine `DOCTYPE`- oder `ENTITY`-Deklaration (Schutz vor Entitätsbomben) führen zu einer
@@ -462,8 +555,9 @@ und mit Attributnamen statt Werten:
 | Zustandswechsel von IST, SOLL und Pool (Rückgängig, Abgleich von IST-Korrekturen) | [board.ts](./src/utils/board.ts) |
 | TOM: Funktionsblöcke ableiten, FTE-Bilanz, Überführung ins SOLL | [tom.ts](./src/utils/tom.ts)                  |
 | Stellenanteil (FTE): Rechnen, Eingabe, Anzeige | [fte.ts](./src/utils/fte.ts)                                        |
+| Mehrere Personen je Stelle (n:1): Kapazität, Köpfe, Teilvakanz | [occupancy.ts](./src/utils/occupancy.ts)                |
 | XML-Datei: Export, Import, Dateiname       | [xmlSerialization.ts](./src/utils/xmlSerialization.ts)                  |
-| Beispiele der Oberfläche (PWM, Musterfall § 613a) | [sampleData.ts](./src/sampleData.ts)                             |
+| Beispiele der Oberfläche (PWM, Musterfälle § 613a und Teilzeit) | [sampleData.ts](./src/sampleData.ts)                |
 | Formulierungen der Prüfhinweise            | [findingText.ts](./src/utils/findingText.ts)                            |
 | Inhalt und Texte der Beschlussvorlage      | [meetingDocument.ts](./src/utils/meetingDocument.ts), gilt für alle Formate |
 | Gestaltung der Word-Datei                  | [wordExport.ts](./src/utils/wordExport.ts)                              |

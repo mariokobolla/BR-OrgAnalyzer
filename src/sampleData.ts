@@ -101,12 +101,68 @@ function buildHybridBank(): SampleScenario {
 
 export const SAMPLE_HYBRID_BANK: SampleScenario = buildHybridBank()
 
+/**
+ * Wie der Zahlungsverkehr oben, aber mit Teilzeit im Job-Sharing: Auf ZV04 (60 % + 40 %) und ZV08 (80 % + 20 %) teilen
+ * sich je zwei Personen eine Stelle (n:1, Kapazität 1,0 FTE). Zehn Stellen und 10,0 FTE, aber zwölf Köpfe. Die Zeilen
+ * mit derselben Stellen-ID führt die Schnelleingabe zu einer Stelle zusammen. Alle Personen sind frei erfunden.
+ */
+const PART_TIME_BANK_INPUT = `ID;Name;Titel;Standort;Grade;Abteilung;INT/EXT;Manager-ID;Personalnummer;Strukturrolle;Teilzeitquote
+ZV01;Martin Leiter;Gruppenleitung Zahlungsverkehr;FRA;12;Zahlungsverkehr;INT;;b20001;Gruppenleitung;
+ZV02;Sabine Schulz;Sachbearbeiterin Inlands- & SEPA-Zahlungsverkehr;FRA;9;;INT;ZV01;b20002;;
+ZV03;Thomas Becker;Sachbearbeiter Inlands- & SEPA-Zahlungsverkehr;FRA;9;;INT;ZV01;b20003;;
+ZV04;Laura Hoffmann;Sachbearbeiter/in Inlands- & SEPA-Zahlungsverkehr;FRA;9;;INT;ZV01;b20004;;60%
+ZV04;Jonas Richter;Sachbearbeiter/in Inlands- & SEPA-Zahlungsverkehr;FRA;9;;INT;ZV01;b20011;;40%
+ZV05;Jan Klein;Sachbearbeiter Inlands- & SEPA-Zahlungsverkehr;FRA;8;;INT;ZV01;b20005;;
+ZV06;Petra Richter;Spezialistin Kredit- & Darlehensabwicklung ZV;FRA;10;;INT;ZV01;b20006;;
+ZV07;Lukas Wolf;Spezialist Kredit- & Darlehensabwicklung ZV;FRA;10;;INT;ZV01;b20007;;
+ZV08;Nina Neumann;Sachbearbeiter/in Kredit- & Darlehensabwicklung ZV;FRA;9;;INT;ZV01;b20008;;80%
+ZV08;Mia Weber;Sachbearbeiter/in Kredit- & Darlehensabwicklung ZV;FRA;9;;INT;ZV01;b20012;;20%
+ZV09;Stefan Braun;Spezialist Auslands-ZV & SWIFT;FRA;11;;INT;ZV01;b20009;;
+ZV10;Julia Hartmann;Spezialistin Auslands-ZV & SWIFT;FRA;10;;INT;ZV01;b20010;;
+`
+
+function buildPartTimeBank(): SampleScenario {
+  const { tree, issues } = parseQuickInput(PART_TIME_BANK_INPUT)
+  if (issues.length > 0) {
+    throw new Error(`Beispiel Teilzeit fehlerhaft: ${issues.map((issue) => issue.message).join(' ')}`)
+  }
+  const tom = reverseEngineerTom(tree).map((capability): TomCapability => {
+    const plan = HYBRID_BANK_PLAN[capability.name]
+    if (!plan) throw new Error(`Beispiel Teilzeit: keine Planung für „${capability.name}“.`)
+    return {
+      ...capability,
+      sollKeepFte: plan.keep,
+      sollTransferFte: plan.transfer,
+      sollCutFte: plan.cut,
+      rationale: plan.rationale,
+    }
+  })
+  return {
+    label: 'Musterfall: Teilzeit & Job-Sharing (Zahlungsverkehr 10 FTE, 12 Köpfe)',
+    description:
+      'Wie der Zahlungsverkehr-Musterfall, aber mit Teilzeit: Auf zwei Stellen teilen sich je zwei Personen die Stelle ' +
+      '(ZV04: 60 % + 40 %, ZV08: 80 % + 20 %, Kapazität je 1,0 FTE). Zehn Stellen und 10,0 FTE, aber zwölf Köpfe: Geplant ' +
+      'wird in FTE, das Arbeitsrecht (§ 111 BetrVG, § 17 KSchG) zählt Köpfe. Bei 2,0 FTE Abbau sind drei Personen betroffen. ' +
+      'Alle Personen sind frei erfunden.',
+    meta: {
+      title: 'Musterfall: Teilzeit & Job-Sharing (Zahlungsverkehr 10 FTE, 12 Köpfe)',
+      division: 'Operations / Zahlungsverkehr',
+      meetingDate: '',
+      agendaItem: '3.1 Interessenausgleich & TOM',
+    },
+    ist: tree,
+    tom,
+  }
+}
+
+export const SAMPLE_PART_TIME_BANK: SampleScenario = buildPartTimeBank()
+
 /** Kennung eines Beispiels in der Auswahl der Schnelleingabe. */
-export type SampleId = 'pwm' | 'hybridBank'
+export type SampleId = 'pwm' | 'hybridBank' | 'partTimeBank'
 
 /**
- * Beispiele der Oberfläche: `pwm` fügt Text in die Schnelleingabe ein, `hybridBank` lädt sofort eine vollständige
- * Sitzung samt TOM.
+ * Beispiele der Oberfläche: `pwm` fügt Text in die Schnelleingabe ein, `hybridBank` und `partTimeBank` laden sofort eine
+ * vollständige Sitzung samt TOM.
  */
 export const SAMPLE_CHOICES: readonly { id: SampleId; label: string; description: string }[] = [
   {
@@ -119,5 +175,10 @@ export const SAMPLE_CHOICES: readonly { id: SampleId; label: string; description
     id: 'hybridBank',
     label: SAMPLE_HYBRID_BANK.label,
     description: `${SAMPLE_HYBRID_BANK.description} Wird sofort geladen: IST, SOLL-Kopie, Sitzungsdaten und das vorbereitete TOM.`,
+  },
+  {
+    id: 'partTimeBank',
+    label: SAMPLE_PART_TIME_BANK.label,
+    description: `${SAMPLE_PART_TIME_BANK.description} Wird sofort geladen: IST, SOLL-Kopie, Sitzungsdaten und das vorbereitete TOM.`,
   },
 ]

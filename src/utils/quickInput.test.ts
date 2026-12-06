@@ -435,4 +435,160 @@ describe('parseQuickInput: FTE', () => {
     ])
     expect(flattenTree(tree).map((node) => node.fte)).toEqual([undefined, undefined, undefined, undefined, 0.1])
   })
+
+  it('kennt die Teilzeit-Spalten aus HR-Exporten und liest Prozentangaben in allen Schreibweisen', () => {
+    for (const header of ['Teilzeit', 'Teilzeitquote', 'Beschäftigungsgrad', 'Arbeitszeitanteil', 'Prozent']) {
+      const { tree, issues, warnings } = parseQuickInput(
+        [
+          `ID;Name;Titel;Standort;${header}`,
+          'P001;Anna;Leitung;FRA;100%',
+          'P002;Bernd;Referent;FRA;20%',
+          'P003;Carla;Referentin;FRA;40 %',
+          'P004;David;Analyst;FRA;60,0 %',
+          'P005;Emil;Analyst;FRA;0,8',
+        ].join('\n'),
+      )
+      expect(issues, header).toEqual([])
+      expect(warnings, header).toEqual([])
+      expect(flattenTree(tree).map((node) => node.fte), header).toEqual([undefined, 0.2, 0.4, 0.6, 0.8])
+    }
+  })
+})
+
+describe('parseQuickInput: mehrere Besetzungen je Stelle (n:1)', () => {
+  const HEADER = 'ID;Name;Personalnummer;Titel;Standort;Grade;Teilzeitquote;Manager'
+  const node = (tree: ReturnType<typeof parseQuickInput>['tree'], id: string) => flattenTree(tree).find((entry) => entry.id === id)!
+
+  it('fasst Zeilen mit derselben Stellen-ID und verschiedenen Personen zu einer Stelle mit mehreren Besetzungen zusammen', () => {
+    const { tree, issues, warnings } = parseQuickInput(
+      [
+        HEADER,
+        'P001;Anna Beispiel;b1;Bereichsleitung;FRA;14;100%;',
+        'P003;Laura Hoffmann;b20004;Sachbearbeitung;FRA;9;60%;P001',
+        'P003;Jonas Richter;b20011;Sachbearbeitung;FRA;9;40 %;P001',
+        'P004;Carla Test;b3;Sachbearbeitung;FRA;9;80,0 %;P001',
+      ].join('\n'),
+    )
+    expect(issues).toEqual([])
+    const shared = node(tree, 'P003')
+    expect(shared.occupants).toEqual([
+      { name: 'Laura Hoffmann', personnelNumber: 'b20004', fte: 0.6, isInternal: true },
+      { name: 'Jonas Richter', personnelNumber: 'b20011', fte: 0.4, isInternal: true },
+    ])
+    expect(shared.name).toBe('Laura Hoffmann / Jonas Richter')
+    expect(shared).not.toHaveProperty('fte')
+    expect(flattenTree(tree).map((entry) => entry.id)).toEqual(['P001', 'P003', 'P004'])
+    expect(node(tree, 'P004')).toMatchObject({ name: 'Carla Test', fte: 0.8 })
+    // Die Zusammenführung wird gemeldet, damit sie nicht unbemerkt bleibt.
+    expect(warnings).toEqual([
+      {
+        line: 3,
+        message:
+          'Zeilen mit derselben Stellen-ID und gleichen Stellenangaben, aber verschiedenen Personen wurden zu einer Stelle ' +
+          'mit mehreren Besetzungen (n:1) zusammengefasst: P003 (Zeilen 3, 4).',
+      },
+    ])
+  })
+
+  it('fasst auch drei Personen und eingerückte Zeilen zusammen; Unterstellte hängen an der Stelle', () => {
+    const { tree, issues } = parseQuickInput(
+      [
+        'P001; Anna; Bereichsleitung; FRA; 14',
+        '  P003; Laura Hoffmann; Gruppenleitung; FRA; 12; ; ; ; b20004; ; 50%',
+        '  P003; Jonas Richter; Gruppenleitung; FRA; 12; ; ; ; b20011; ; 30%',
+        '  P003; Mia Weber; Gruppenleitung; FRA; 12; ; ; ; b20012; ; 20%',
+        '    P005; Eva; Praktikantin; FRA; 5',
+      ].join('\n'),
+    )
+    expect(issues).toEqual([])
+    expect(node(tree, 'P003').occupants?.map((person) => [person.name, person.fte])).toEqual([
+      ['Laura Hoffmann', 0.5],
+      ['Jonas Richter', 0.3],
+      ['Mia Weber', 0.2],
+    ])
+    expect(node(tree, 'P003').managerId).toBe('P001')
+    expect(node(tree, 'P005').managerId).toBe('P003')
+  })
+
+  it('weist doppelte Personalnummern und dieselbe Person weiterhin ab', () => {
+    const samePersonnelNumber = parseQuickInput(
+      ['ID;Name;Personalnummer;Titel;Standort', 'P003;Laura;b1;Sachbearbeitung;FRA', 'P003;Jonas;B1;Sachbearbeitung;FRA'].join('\n'),
+    )
+    expect(samePersonnelNumber.tree).toEqual([])
+    expect(samePersonnelNumber.issues).toEqual([
+      { line: 3, message: 'ID „P003“ ist doppelt vergeben.' },
+      { line: 3, message: 'Personalnummer „B1“ ist doppelt vergeben (auch bei „P003“).' },
+    ])
+
+    const samePerson = parseQuickInput(
+      ['ID;Name;Titel;Standort', 'P003;Laura Hoffmann;Sachbearbeitung;FRA', 'P003; laura  hoffmann ;Sachbearbeitung;FRA'].join('\n'),
+    )
+    expect(samePerson.issues).toEqual([{ line: 3, message: 'ID „P003“ ist doppelt vergeben.' }])
+  })
+
+  it('bleibt bei der Fehlermeldung, wenn die Stellenangaben abweichen oder eine Zeile eine Vakanz ist', () => {
+    const different = parseQuickInput(
+      ['ID;Name;Titel;Standort;Grade', 'P003;Laura;Sachbearbeitung;FRA;9', 'P003;Jonas;Referent;FRA;9'].join('\n'),
+    )
+    expect(different.issues).toEqual([{ line: 3, message: 'ID „P003“ ist doppelt vergeben.' }])
+    for (const second of ['P003;Jonas;Sachbearbeitung;FRA;10', 'P003;Jonas;Sachbearbeitung;DUS;9']) {
+      const grade = parseQuickInput(['ID;Name;Titel;Standort;Grade', 'P003;Laura;Sachbearbeitung;FRA;9', second].join('\n'))
+      expect(grade.issues, second).toEqual([{ line: 3, message: 'ID „P003“ ist doppelt vergeben.' }])
+    }
+
+    const vacancy = parseQuickInput(
+      ['ID;Name;Titel;Standort', 'P003;Laura;Sachbearbeitung;FRA', 'P003;vakant;Sachbearbeitung;FRA'].join('\n'),
+    )
+    expect(vacancy.issues).toEqual([{ line: 3, message: 'ID „P003“ ist doppelt vergeben.' }])
+    const vacancyFirst = parseQuickInput(
+      ['ID;Name;Titel;Standort', 'P003;;Sachbearbeitung;FRA', 'P003;Jonas;Sachbearbeitung;FRA'].join('\n'),
+    )
+    expect(vacancyFirst.issues).toEqual([{ line: 3, message: 'ID „P003“ ist doppelt vergeben.' }])
+  })
+
+  it('warnt, wenn die Besetzungen zusammen mehr als die Kapazität der Stelle ergeben (z. B. fehlt die Spalte FTE)', () => {
+    const { tree, issues, warnings } = parseQuickInput(
+      ['ID;Name;Titel;Standort', 'P003;Laura;Sachbearbeitung;FRA', 'P003;Jonas;Sachbearbeitung;FRA'].join('\n'),
+    )
+    expect(issues).toEqual([])
+    expect(node(tree, 'P003').occupants).toHaveLength(2)
+    expect(warnings.map(({ message }) => message)).toEqual([
+      expect.stringContaining('P003 (Zeilen 2, 3)'),
+      'Stelle „P003“ (Zeilen 2, 3): Die Besetzungen ergeben zusammen 2,0 FTE und überschreiten die Kapazität von 1,0 FTE. ' +
+        'Bitte die Spalte FTE bzw. den Arbeitszeitanteil prüfen.',
+    ])
+  })
+
+  it('löst eine Führungskraft auch über die Personalnummer der zweiten Person einer Stelle auf', () => {
+    const { tree, issues } = parseQuickInput(
+      [
+        'ID;Name;Personalnummer;Titel;Standort;Manager',
+        'P003;Laura;b20004;Gruppenleitung;FRA;',
+        'P003;Jonas;b20011;Gruppenleitung;FRA;',
+        'P004;Eva;b5;Sachbearbeitung;FRA;b20011',
+        'P005;Gert;b6;Sachbearbeitung;FRA;Jonas',
+      ].join('\n'),
+    )
+    expect(issues).toEqual([])
+    expect(node(tree, 'P004').managerId).toBe('P003')
+    expect(node(tree, 'P005').managerId).toBe('P003')
+  })
+
+  it('liest die Kapazität der Stelle aus der Spalte Stellenkapazität: eine 60-%-Kraft auf einer 1,0-Stelle', () => {
+    const { tree, issues, warnings } = parseQuickInput(
+      ['ID;Name;Titel;Standort;Teilzeit;Stellenkapazität', 'P003;Laura;Sachbearbeitung;FRA;60%;1,0', 'P004;Jonas;Sachbearbeitung;FRA;50%;0,5'].join('\n'),
+    )
+    expect(issues).toEqual([])
+    expect(warnings).toEqual([])
+    expect(node(tree, 'P003')).toMatchObject({ fte: 0.6, positionCapacity: 1 })
+    // Entspricht die Kapazität dem Arbeitszeitanteil, bleibt es bei der bisherigen Form.
+    expect(node(tree, 'P004')).toMatchObject({ fte: 0.5 })
+    expect(node(tree, 'P004')).not.toHaveProperty('positionCapacity')
+
+    const invalid = parseQuickInput(['ID;Name;Titel;Standort;Stellenkapazität', 'P003;Laura;Sachbearbeitung;FRA;2'].join('\n'))
+    expect(invalid.issues).toEqual([])
+    expect(invalid.warnings.map(({ message }) => message)).toEqual([
+      'Stellenkapazität „2“ in Zeile 2 ist ungültig (zulässig: 0,1 bis 1,0) und wird ignoriert.',
+    ])
+  })
 })

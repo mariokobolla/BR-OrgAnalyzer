@@ -15,7 +15,7 @@ import {
 import { assignPoolPerson, releasePerson } from './pool.ts'
 import { parseQuickInput } from './quickInput.ts'
 import { flattenTree, indexTree } from './tree.ts'
-import { addNode, fillVacancy, removeNode, updateNode } from './treeEdit.ts'
+import { addNode, fillVacancy, moveNode, removeNode, updateNode } from './treeEdit.ts'
 
 const IST = parseQuickInput(`
 P001; Anna; Bereichsleitung; FRA; 14; PWM
@@ -320,6 +320,113 @@ describe('Mitarbeiter-Pool: Befundtexte und Rückmeldungen', () => {
     )
     expect(describeRelease('REMOVE', 'P005', 'Emil Probe [b10003]')).toBe(
       'P005 und Emil Probe [b10003] sind entfernt (kein Pool). Im Vergleich gilt das als Wegfall.',
+    )
+  })
+})
+
+describe('Befundtexte bei mehreren Besetzungen je Stelle (n:1)', () => {
+  const HEADER = 'ID;Name;Personalnummer;Titel;Standort;Grade;Teilzeitquote;Manager-ID'
+  const SHARED = parseQuickInput(
+    [
+      HEADER,
+      'P001;Anna;b1;Bereichsleitung;FRA;14;100%;',
+      'P002;Bernd;b2;Abteilungsleitung;FRA;12;100%;P001',
+      'P003;Laura Hoffmann;b20004;Sachbearbeitung;FRA;9;60%;P002',
+      'P003;Jonas Richter;b20011;Sachbearbeitung;FRA;9;40%;P002',
+      'P004;Carla;b4;Sachbearbeitung;FRA;9;100%;P002',
+    ].join('\n'),
+  ).tree
+  const describeAll = (soll: OrgTree, pool: PoolPerson[] = []) => {
+    const oldById = indexTree(SHARED)
+    const newById = indexTree(soll)
+    return analyzeDiff(SHARED, soll, pool).findings.map((finding) => ({
+      finding,
+      text: describeFinding(finding, oldById, newById),
+    }))
+  }
+
+  it('stellt bei einer Versetzung die betroffene Person voran', () => {
+    const [laura, jonas] = describeAll(moveNode(SHARED, 'P003', 'P001'))
+
+    expect(laura.text.badge).toBe('Laura Hoffmann: § 99 Versetzung: neue Führungskraft P001')
+    expect(laura.text.reason).toBe('Laura Hoffmann: Disziplinarischer Führungswechsel')
+    expect(jonas.text.reason).toBe('Jonas Richter: Disziplinarischer Führungswechsel')
+  })
+
+  it('beschreibt eine Teilvakanz mit § 93 BetrVG und § 9 TzBfG', () => {
+    const soll = updateNode(SHARED, 'P003', { occupants: [{ name: 'Jonas Richter', personnelNumber: 'b20011', fte: 0.4, isInternal: true }] })
+    const { finding, text } = describeAll(soll).find(({ finding }) => finding.kind === 'NEUE_STELLE_93')!
+
+    expect(finding).toMatchObject({ origin: 'TEILVAKANZ', openFte: 0.6 })
+    expect(text.measure).toBe('Teilvakanz (freier Stellenanteil)')
+    expect(text.badge).toBe('Teilvakanz 60 % (0,6 FTE) – Ausschreibung § 93 / Aufstockung § 9 TzBfG prüfen')
+    expect(text.reason).toBe(
+      'Freier Stellenanteil von 60 % (0,6 FTE) auf der weiterhin besetzten Stelle (frei geworden durch den Weggang von Laura Hoffmann)',
+    )
+    expect(text.before).toBe('Laura Hoffmann / Jonas Richter: 100 % von 100 % besetzt')
+    expect(text.after).toBe('Jonas Richter: 40 % von 100 % besetzt, 60 % offen')
+    for (const norm of ['§ 93 BetrVG', '§ 7 Abs. 1 TzBfG', '§ 9 TzBfG', '§ 7 Abs. 2 TzBfG', '§ 99 Abs. 2 Nr. 5 BetrVG']) {
+      expect(text.assessment).toContain(norm)
+    }
+  })
+
+  it('meldet einen geänderten Arbeitszeitanteil mit Person, alt und neu', () => {
+    const soll = updateNode(SHARED, 'P003', {
+      occupants: [
+        { name: 'Laura Hoffmann', personnelNumber: 'b20004', fte: 0.5, isInternal: true },
+        { name: 'Jonas Richter', personnelNumber: 'b20011', fte: 0.4, isInternal: true },
+      ],
+    })
+    const change = describeAll(soll).find(({ finding }) => finding.kind === 'STELLENAENDERUNG')!
+
+    expect(change.text.measure).toBe('Geänderter Arbeitszeitanteil')
+    expect(change.text.badge).toBe('Laura Hoffmann: Arbeitszeit: 60 % → 50 %')
+    expect(change.text.reason).toBe('Laura Hoffmann: Arbeitszeitanteil geändert')
+    expect(change.text.before).toBe('Arbeitszeit: 60 % (0,6 FTE)')
+    expect(change.text.after).toBe('Arbeitszeit: 50 % (0,5 FTE)')
+    expect(change.text.assessment).toContain('§ 102 BetrVG')
+    expect(change.text.assessment).toContain('§ 87 Abs. 1 Nr. 2 BetrVG')
+  })
+
+  it('nennt bei einem Zugang auf eine teilbesetzte Stelle, wer dort weiter arbeitet', () => {
+    const soll = updateNode(SHARED, 'P003', {
+      occupants: [
+        { name: 'Laura Hoffmann', personnelNumber: 'b20004', fte: 0.6, isInternal: true },
+        { name: 'Nina Neumann', personnelNumber: 'b30001', fte: 0.4, isInternal: true },
+      ],
+    })
+    const { text } = describeAll(soll).find(({ finding }) => finding.kind === 'ZUGANG_99')!
+
+    expect(text.badge).toBe('§ 99 Einstellung/Eingruppierung: zusätzlich besetzt')
+    expect(text.reason).toBe('Person kommt zur teilbesetzten Stelle hinzu (weiter dort: Laura Hoffmann)')
+    expect(text.before).toBe('besetzt mit Laura Hoffmann / Jonas Richter')
+    expect(text.after).toContain('besetzt mit Nina Neumann (Grade 9), weiter Laura Hoffmann')
+  })
+
+  it('erklärt nach dem Lösen einer Teilzeitkraft, dass die Stelle bestehen bleibt und ein Anteil frei ist', () => {
+    expect(describeRelease('VACATE', 'P003', 'Laura Hoffmann [b20004]', 'Jonas Richter')).toBe(
+      'Laura Hoffmann [b20004] liegt im Mitarbeiter-Pool (ohne Stelle, Verbleib ungeklärt). P003 bleibt mit Jonas Richter besetzt; ' +
+        'der frei gewordene Stellenanteil ist eine Teilvakanz (Ausschreibung § 93 / Aufstockung § 9 TzBfG prüfen).',
+    )
+    expect(describeRelease('REMOVE', 'P003', 'Laura Hoffmann', 'Jonas Richter')).toContain('Laura Hoffmann ist entfernt (kein Pool). P003 bleibt mit Jonas Richter besetzt;')
+    // Das Auflösen betrifft immer die ganze Stelle.
+    expect(describeRelease('DISSOLVE', 'P003', 'Laura Hoffmann', 'Jonas Richter')).toBe(describeRelease('DISSOLVE', 'P003', 'Laura Hoffmann'))
+  })
+
+  it('meldet nach dem Wechsel einer Teilzeitkraft die bestehende Stelle und die gewählte Person', () => {
+    const soll = fillVacancy(
+      addNode(SHARED, 'P002', 'P005', { name: '', title: 'Sachbearbeitung', grade: 9, location: 'FRA', department: '', isInternal: true }),
+      'P003',
+      'P005',
+      { backfill: true, occupantIndex: 1 },
+    )
+    const findings = analyzeDiff(SHARED, soll).findings
+    expect(describeOccupation({ target: node(soll, 'P005'), previousId: 'P003', backfill: true, findings, person: 'Jonas Richter [b20011]', stays: 'Laura Hoffmann' })).toBe(
+      'P005 mit Jonas Richter [b20011] besetzt (§ 99 Versetzung erkannt). P003 bleibt mit Laura Hoffmann besetzt; ' +
+        'der frei gewordene Stellenanteil ist eine Teilvakanz (Ausschreibung § 93 / Aufstockung § 9 TzBfG prüfen).',
+    )
+    expect(describePoolAssignment({ target: node(soll, 'P005'), findings, remaining: 0, person: 'Jonas Richter [b20011]' })).toBe(
+      'P005 mit Jonas Richter [b20011] aus dem Pool besetzt (§ 99 Versetzung erkannt). Der Mitarbeiter-Pool ist jetzt leer.',
     )
   })
 })

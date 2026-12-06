@@ -70,7 +70,7 @@ export function PoolAssignDialog({
 
           <div>
             <label htmlFor={`${id}-filter`} className={LABEL}>
-              Vakante Stelle suchen
+              Stelle suchen (vakant oder mit freiem Anteil)
             </label>
             <input
               id={`${id}-filter`}
@@ -83,7 +83,7 @@ export function PoolAssignDialog({
               spellCheck={false}
             />
             <label htmlFor={`${id}-target`} className={`${LABEL} mt-3`}>
-              Vakante Stelle
+              Vakante Stelle bzw. Teilvakanz
             </label>
             <select
               id={`${id}-target`}
@@ -101,14 +101,15 @@ export function PoolAssignDialog({
             </select>
             <p id={`${id}-count`} className={`${HINT_TEXT} mt-1`}>
               {candidates.length === 0
-                ? 'Im SOLL gibt es keine vakante Stelle.'
-                : `${visible.length} von ${candidates.length} vakanten Stellen`}
+                ? 'Im SOLL gibt es keine Stelle mit freier Kapazität.'
+                : `${visible.length} von ${candidates.length} Stellen mit freier Kapazität`}
             </p>
           </div>
 
           <p className={HINT_TEXT}>
-            Die Person wechselt auf die Vakanz und verlässt den Pool. Titel, Grade, Abteilung, Standort und Führungskraft
-            der Stelle bleiben, denn das ist die ausgeschriebene Stelle.
+            Die Person wechselt auf die Stelle und verlässt den Pool. Titel, Grade, Abteilung, Standort und Führungskraft
+            der Stelle bleiben, denn das ist die ausgeschriebene Stelle. Bei einer Teilvakanz kommt die Person zu den
+            übrigen Besetzungen hinzu; sie erhält ihren Arbeitszeitanteil, höchstens den freien Anteil.
           </p>
         </div>
 

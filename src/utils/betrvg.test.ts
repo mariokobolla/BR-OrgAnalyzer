@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { DiffFinding, OrgTree, PoolPerson } from '../types.ts'
+import type { DiffFinding, OrgTree, PoolPerson, PositionOccupant } from '../types.ts'
 import {
   BR_LOCATIONS,
   analyzeDiff,
@@ -717,5 +717,182 @@ describe('checkContinuedEmployment (§ 102 Abs. 3 Nr. 3 BetrVG, § 1 KSchG)', ()
   it('zählt externe Vakanzen nicht mit', () => {
     const external = addNode(IST, 'P002', 'P010', { ...VACANT, isInternal: false })
     expect(check(release('P003', 'DISSOLVE', external))).toBeNull()
+  })
+})
+
+describe('analyzeDiff: mehrere Personen je Stelle (n:1, Teilzeit)', () => {
+  const HEADER = 'ID;Name;Personalnummer;Titel;Standort;Grade;Teilzeitquote;Manager'
+  // P003 ist eine Stelle im Job-Sharing: 60 % + 40 %.
+  const SHARED = tree(
+    [
+      HEADER,
+      'P001;Anna;b1;Bereichsleitung;FRA;14;100%;',
+      'P002;Bernd;b2;Abteilungsleitung;FRA;12;100%;P001',
+      'P003;Laura Hoffmann;b20004;Sachbearbeitung;FRA;9;60%;P002',
+      'P003;Jonas Richter;b20011;Sachbearbeitung;FRA;9;40%;P002',
+      'P004;Carla;b4;Sachbearbeitung;FRA;9;100%;P002',
+      'P005;David;b5;Referent;FRA;10;100%;P001',
+    ].join('\n'),
+  )
+  const LAURA: PositionOccupant = { name: 'Laura Hoffmann', personnelNumber: 'b20004', fte: 0.6, isInternal: true }
+  const JONAS: PositionOccupant = { name: 'Jonas Richter', personnelNumber: 'b20011', fte: 0.4, isInternal: true }
+  const LAURA_IN_POOL: PoolPerson = {
+    oldNodeId: 'P003',
+    name: 'Laura Hoffmann',
+    personnelNumber: 'b20004',
+    oldTitle: 'Sachbearbeitung',
+    oldGrade: 9,
+    oldLocation: 'FRA',
+    oldDepartment: '',
+    isInternal: true,
+    fte: 0.6,
+  }
+  const diff = (soll: OrgTree, pool: PoolPerson[] = [], ist: OrgTree = SHARED) => analyzeDiff(ist, soll, pool).findings
+  const at = (findings: DiffFinding[], nodeId: string) => groupFindingsByNode(findings).get(nodeId) ?? []
+  const kinds = (findings: DiffFinding[]) => findings.map((finding) => finding.kind)
+
+  it('meldet bei unveränderter Besetzung nichts, auch nicht für eine schon bestehende Teilvakanz', () => {
+    expect(diff(SHARED)).toEqual([])
+    const partial = updateNode(SHARED, 'P005', { fte: 0.6, positionCapacity: 1 })
+    expect(diff(partial, [], partial)).toEqual([])
+  })
+
+  it('löst § 99 nur für die versetzte Teilzeitkraft aus; der frei gewordene Anteil ist eine Teilvakanz', () => {
+    // Laura (60 %) wechselt auf die neue Stelle P006, Jonas (40 %) bleibt auf P003.
+    const soll = addNode(updateNode(SHARED, 'P003', { occupants: [JONAS] }), 'P005', 'P006', {
+      name: 'Laura Hoffmann',
+      personnelNumber: 'b20004',
+      title: 'Senior Sachbearbeitung',
+      grade: 10,
+      location: 'FRA',
+      department: '',
+      isInternal: true,
+      fte: 0.6,
+    })
+    const findings = diff(soll)
+
+    expect(kinds(at(findings, 'P006'))).toEqual(['VERSETZUNG_99', 'HOEHERGRUPPIERUNG'])
+    expect(at(findings, 'P006')[0]).toMatchObject({ fromNodeId: 'P003', reasons: ['STELLEN_WECHSEL', 'MANAGER_WECHSEL'] })
+    // Auf P003 bleibt Jonas unberührt; nur der frei gewordene Stellenanteil ist zu melden.
+    expect(at(findings, 'P003')).toEqual([
+      expect.objectContaining({
+        kind: 'NEUE_STELLE_93',
+        origin: 'TEILVAKANZ',
+        openFte: 0.6,
+        previousPersonName: 'Laura Hoffmann',
+        movedToNodeId: 'P006',
+      }),
+    ])
+  })
+
+  it('meldet eine Aufstockung derselben Person als Hinweis; die ausgeschiedene Teilzeitkraft liegt im Pool', () => {
+    const soll = updateNode(SHARED, 'P003', { occupants: [{ ...JONAS, fte: 1 }] })
+    const findings = diff(soll, [LAURA_IN_POOL])
+
+    expect(at(findings, 'P003')).toEqual([
+      expect.objectContaining({
+        kind: 'WEGFALL',
+        positionRemoved: false,
+        personName: 'Laura Hoffmann',
+        personIsInternal: true,
+        personInPool: true,
+      }),
+      expect.objectContaining({ kind: 'STELLENAENDERUNG', personName: 'Jonas Richter', oldFte: 0.4, newFte: 1 }),
+    ])
+    // Die Aufstockung füllt die Stelle: keine Teilvakanz.
+    expect(findings.filter((finding) => finding.kind === 'NEUE_STELLE_93')).toEqual([])
+    expect(countStaffReduction(findings, SHARED)).toBe(1)
+  })
+
+  it('meldet die Änderung des Arbeitszeitanteils derselben Person auf derselben Stelle', () => {
+    // Jonas verringert von 40 % auf 20 %; Laura bleibt unverändert.
+    const findings = at(diff(updateNode(SHARED, 'P003', { occupants: [LAURA, { ...JONAS, fte: 0.2 }] })), 'P003')
+
+    expect(kinds(findings)).toEqual(['STELLENAENDERUNG', 'NEUE_STELLE_93'])
+    expect(findings[0]).toMatchObject({ personName: 'Jonas Richter', oldFte: 0.4, newFte: 0.2 })
+    expect(findings[1]).toMatchObject({ origin: 'TEILVAKANZ', openFte: 0.2, previousPersonName: '' })
+  })
+
+  it('meldet die Änderung des Arbeitszeitanteils auch bei einer Person je Stelle, ohne Personennamen', () => {
+    const findings = at(diff(updateNode(SHARED, 'P004', { fte: 0.6 })), 'P004')
+
+    expect(findings).toHaveLength(1)
+    expect(findings[0]).toMatchObject({ kind: 'STELLENAENDERUNG', oldFte: 1, newFte: 0.6 })
+    expect(findings[0]).not.toHaveProperty('personName')
+  })
+
+  it('meldet eine zusätzliche Person auf einer teilbesetzten Stelle als Zugang und nennt, wer dort weiter arbeitet', () => {
+    const partial = updateNode(SHARED, 'P005', { fte: 0.6, positionCapacity: 1 })
+    const soll = updateNode(partial, 'P005', {
+      occupants: [
+        { name: 'David', personnelNumber: 'b5', fte: 0.6, isInternal: true },
+        { name: 'Nina Neumann', personnelNumber: 'b30001', fte: 0.4, isInternal: true },
+      ],
+    })
+
+    expect(at(diff(soll, [], partial), 'P005')).toEqual([
+      expect.objectContaining({
+        kind: 'ZUGANG_99',
+        personName: 'Nina Neumann',
+        personIsInternal: true,
+        sharedWith: 'David',
+        previousPersonName: '',
+      }),
+    ])
+  })
+
+  it('prüft bei einer gemeinsamen Stelle jede Person für sich, z. B. beim Wechsel der Führungskraft', () => {
+    const findings = at(diff(moveNode(SHARED, 'P003', 'P005')), 'P003')
+
+    expect(findings).toEqual([
+      expect.objectContaining({ kind: 'VERSETZUNG_99', personName: 'Laura Hoffmann', reasons: ['MANAGER_WECHSEL'] }),
+      expect.objectContaining({ kind: 'VERSETZUNG_99', personName: 'Jonas Richter', reasons: ['MANAGER_WECHSEL'] }),
+    ])
+  })
+
+  it('führt beim Wegfall einer geteilten Stelle jede Person einzeln auf und zählt jeden Kopf', () => {
+    const findings = diff(removeNode(SHARED, 'P003'))
+
+    expect(at(findings, 'P003')).toEqual([
+      expect.objectContaining({ kind: 'WEGFALL', positionRemoved: true, personName: 'Laura Hoffmann', personIsInternal: true }),
+      expect.objectContaining({ kind: 'WEGFALL', positionRemoved: true, personName: 'Jonas Richter', personIsInternal: true }),
+    ])
+    expect(countStaffReduction(findings, SHARED)).toBe(2)
+  })
+
+  it('erkennt eine externe Teilzeitkraft, die eine interne auf der geteilten Stelle ersetzt', () => {
+    const soll = updateNode(SHARED, 'P003', {
+      occupants: [LAURA, { name: 'Ext Person', personnelNumber: 'x900', fte: 0.4, isInternal: false }],
+    })
+    const findings = at(diff(soll), 'P003')
+
+    expect(kinds(findings)).toEqual(['WEGFALL', 'ZUGANG_99', 'FREMDPERSONAL_92'])
+    expect(findings[1]).toMatchObject({ personName: 'Ext Person', personIsInternal: false, sharedWith: 'Laura Hoffmann' })
+    expect(findings[2]).toMatchObject({
+      origin: 'EIGENPERSONAL_ERSETZT',
+      personName: 'Ext Person',
+      previousPersonName: 'Jonas Richter',
+    })
+    // Die ausscheidende interne Kraft zählt als Verbleibsanfrage, die externe nicht.
+    expect(countStaffReduction(diff(soll), SHARED)).toBe(1)
+  })
+
+  it('zählt für die Führungsspanne Köpfe: Teilzeitkräfte einer geteilten Stelle zählen jeweils voll', () => {
+    const team = tree(
+      [
+        HEADER,
+        'P001;Anna;b1;Bereichsleitung;FRA;14;100%;',
+        ...[10, 11, 12, 13, 14].map((n) => `P0${n};Kraft ${n};b${n};Sachbearbeitung;FRA;9;100%;P001`),
+        'P015;Laura Hoffmann;b20004;Sachbearbeitung;FRA;9;60%;P001',
+        'P015;Jonas Richter;b20011;Sachbearbeitung;FRA;9;40%;P001',
+        'P016;Mia Weber;b20012;Sachbearbeitung;FRA;9;80%;P001',
+        'P016;Nina Neumann;b20013;Sachbearbeitung;FRA;9;20%;P001',
+      ].join('\n'),
+    )
+    // Sieben Stellen, aber neun Köpfe.
+    expect(team[0].children).toHaveLength(7)
+    expect(diff(team, [], team)).toEqual([
+      expect.objectContaining({ kind: 'FUEHRUNGSSPANNE', nodeId: 'P001', directReports: 9, previousDirectReports: 9 }),
+    ])
   })
 })

@@ -7,9 +7,9 @@ import { meetingFileName } from './meetingDocument.ts'
 import { releasePerson } from './pool.ts'
 import { parseQuickInput } from './quickInput.ts'
 import { IST, META, buildSoll } from './testScenario.ts'
-import { applyTomToSoll } from './tom.ts'
+import { applyTomToSoll, reverseEngineerTom } from './tom.ts'
 import { flattenTree } from './tree.ts'
-import { addNode, removeNode, updateNode } from './treeEdit.ts'
+import { addNode, moveNode, removeNode, updateNode } from './treeEdit.ts'
 
 function exportMarkdown(ist: OrgTree, soll: OrgTree, meta: MeetingMeta = META): string {
   return exportToMeetingMarkdown(ist, soll, analyzeDiff(ist, soll), { meta, createdAt: '2026-12-05' })
@@ -644,6 +644,151 @@ describe('TOM- und FTE-Bilanz in Datei und Beschlussvorlage', () => {
     expect(markdown).toContain('Übergang an die Käufer-Gesellschaft laut SOLL-TOM (§ 613a BGB), Funktionsblock „Kredit- & Darlehensabwicklung ZV“.')
     expect(markdown).toContain('Ein Übergang ist kein Personalabbau')
     expect(markdown).toContain('Netto-Abbau laut SOLL-TOM, Funktionsblock „Inlands- & SEPA-Zahlungsverkehr“')
+  })
+})
+
+describe('Mehrere Besetzungen je Stelle (n:1) in Datei und Beschlussvorlage', () => {
+  const HEADER = 'ID;Name;Personalnummer;Titel;Standort;Grade;Teilzeitquote;Manager-ID'
+  const parse = (lines: string[]): OrgTree => {
+    const result = parseQuickInput([HEADER, ...lines].join('\n'))
+    expect(result.issues).toEqual([])
+    return result.tree
+  }
+  const SHARED = parse([
+    'P001;Anna;b1;Bereichsleitung;FRA;14;100%;',
+    'P003;Laura Hoffmann;b20004;Sachbearbeitung;FRA;9;60%;P001',
+    'P003;Jonas Richter;b20011;Sachbearbeitung;FRA;9;40%;P001',
+    'P004;Carla;b4;Sachbearbeitung;FRA;9;100%;P001',
+  ])
+  const node = (tree: OrgTree, id: string) => flattenTree(tree).find((candidate) => candidate.id === id)!
+
+  it('speichert mehrere Besetzungen unter besetzungen und stellt sie 1:1 wieder her', () => {
+    const soll = updateNode(SHARED, 'P004', { grade: 10 })
+    const markdown = exportMarkdown(SHARED, soll)
+
+    expect(markdown).toContain('besetzungen:')
+    expect(markdown).toContain('personalnummer: b20011')
+    const imported = importFromMeetingMarkdown(markdown)
+    expect(imported.ist).toEqual(SHARED)
+    expect(imported.soll).toEqual(soll)
+    expect(node(imported.soll, 'P003').occupants).toEqual([
+      { name: 'Laura Hoffmann', personnelNumber: 'b20004', fte: 0.6, isInternal: true },
+      { name: 'Jonas Richter', personnelNumber: 'b20011', fte: 0.4, isInternal: true },
+    ])
+  })
+
+  it('behält bei einer Person das kompakte Format; die Kapazität steht nur, wenn sie vom Anteil abweicht', () => {
+    // 60 % auf einer 1,0-Stelle: Kapazität 1,0 wird gespeichert; Vollzeit und alte Teilzeitstellen schreiben nichts Neues.
+    const partial = updateNode(SHARED, 'P004', { fte: 0.6, positionCapacity: 1 })
+    const markdown = exportMarkdown(partial, partial)
+    expect(markdown).toContain('kapazitaet: 1')
+    expect(importFromMeetingMarkdown(markdown).soll).toEqual(partial)
+
+    const halfTime = updateNode(SHARED, 'P004', { fte: 0.5 })
+    expect(exportMarkdown(halfTime, halfTime)).not.toContain('kapazitaet')
+    const single = updateNode(SHARED, 'P003', { occupants: [{ name: 'Jonas Richter', personnelNumber: 'b20011', fte: 1, isInternal: true }] })
+    expect(exportMarkdown(single, single)).not.toContain('besetzungen')
+    // Ältere Dateien ohne diese Felder bleiben unverändert.
+    expect(exportMarkdown(IST, buildSoll())).not.toMatch(/besetzungen|kapazitaet/)
+  })
+
+  it('liest Besetzungen und Kapazität nachsichtig und weist fehlerhafte mit Eintrag ab', () => {
+    const file = (extra: string) => `---\nist: []\nsoll:\n  - { id: A, standort: FRA, titel: Leitung, ${extra} }\n---\n`
+    const read = (extra: string) => importFromMeetingMarkdown(file(extra)).soll[0]
+
+    expect(read('besetzungen: [{ name: Anna, fte: 0.6 }, { name: Berta, personalnummer: " b2 ", fte: 0.4, intern: false }]').occupants).toEqual([
+      { name: 'Anna', fte: 0.6, isInternal: true },
+      { name: 'Berta', personnelNumber: 'b2', fte: 0.4, isInternal: false },
+    ])
+    // Ohne Anteil gilt 1,0; genau eine Besetzung steht danach wieder kompakt am Knoten.
+    expect(read('besetzungen: [{ name: Anna }]')).toMatchObject({ name: 'Anna' })
+    expect(read('besetzungen: [{ name: Anna }]')).not.toHaveProperty('occupants')
+    expect(read('fte: 0.6, kapazitaet: 1, name: Anna')).toMatchObject({ fte: 0.6, positionCapacity: 1 })
+
+    expect(() => read('besetzungen: x')).toThrow('Abschnitt „soll“, Eintrag 1: „besetzungen“ muss eine Liste sein.')
+    expect(() => read('besetzungen: [x]')).toThrow('Abschnitt „soll“, Eintrag 1, Besetzung 1: kein gültiger Datensatz.')
+    expect(() => read('besetzungen: [{ fte: 0.5 }]')).toThrow('Besetzung 1: Name oder Personalnummer fehlt.')
+    expect(() => read('besetzungen: [{ name: Anna }, { name: vakant }]')).toThrow('Besetzung 2: Name oder Personalnummer fehlt.')
+    expect(() => read('besetzungen: [{ name: Anna, fte: 1.4 }]')).toThrow('Besetzung 1: „fte“ muss eine Zahl von 0,1 bis 1,0 sein.')
+    expect(() => read('kapazitaet: 2')).toThrow('Abschnitt „soll“, Eintrag 1: „kapazitaet“ muss eine Zahl von 0,1 bis 1,0 sein.')
+    expect(() => read('besetzungen: [{ name: Anna, personalnummer: b1 }, { name: Berta, personalnummer: B1 }]')).toThrow(
+      'steht mehrfach auf derselben Stelle',
+    )
+  })
+
+  it('zeigt im Organigramm der Vorlage die Anteile und die Teilvakanz', () => {
+    const soll = updateNode(SHARED, 'P004', { fte: 0.6, positionCapacity: 1 })
+    const markdown = exportMarkdown(SHARED, soll)
+
+    expect(markdown).toContain('P003 [FRA][INT][G9] Sachbearbeitung – Laura Hoffmann 60 % / Jonas Richter 40 %')
+    expect(markdown).toContain('P004 [FRA][INT][G9] Sachbearbeitung – Carla 60 % · TEILVAKANZ 40 %')
+    // Eine Person in Vollzeit bleibt wie bisher nur der Name.
+    expect(markdown).toContain('P001 [FRA][INT][G14] Bereichsleitung – Anna')
+  })
+
+  it('weist eine Teilvakanz in Abschnitt 3 aus', () => {
+    const soll = updateNode(SHARED, 'P003', { occupants: [{ name: 'Jonas Richter', personnelNumber: 'b20011', fte: 0.4, isInternal: true }] })
+    const markdown = exportMarkdown(SHARED, soll)
+
+    expect(markdown).toContain(
+      'Freier Stellenanteil von 60 % (0,6 FTE) auf der weiterhin besetzten Stelle (frei geworden durch den Weggang von Laura Hoffmann)',
+    )
+    expect(markdown).toContain('Jonas Richter 40 % · TEILVAKANZ 60 %')
+  })
+
+  it('führt eine Maßnahme an einer geteilten Stelle je Person auf', () => {
+    const markdown = exportMarkdown(SHARED, moveNode(SHARED, 'P003', 'P004'))
+
+    expect(markdown).toContain('| 1 | **P003** Laura Hoffmann, Sachbearbeitung | FRA | Versetzung |')
+    expect(markdown).toContain('| 2 | **P003** Jonas Richter, Sachbearbeitung | FRA | Versetzung |')
+    expect(markdown).toContain('### Fall 2: P003 Jonas Richter (Sachbearbeitung)')
+    // Im Organigramm steht der gemeinsame Hinweis nur einmal.
+    expect(markdown).toContain('Laura Hoffmann 60 % / Jonas Richter 40 % (NEUE FÜHRUNGSKRAFT)')
+  })
+
+  describe('TOM mit Köpfen', () => {
+    const ORG = parseQuickInput(
+      [
+        'ID;Name;Titel;Standort;Grade;Abteilung;Manager-ID;Personalnummer;FTE',
+        'L1;Lena;Gruppenleitung;FRA;12;Kredit;;p1;',
+        'A1;Anton;Sachbearbeiter Zinsen;FRA;9;;L1;p2;',
+        'A2;Laura Hoffmann;Sachbearbeiter Zinsen;FRA;9;;L1;p4;60%',
+        'A2;Jonas Richter;Sachbearbeiter Zinsen;FRA;9;;L1;p5;40%',
+      ].join('\n'),
+    ).tree
+    const capabilities = reverseEngineerTom(ORG).map((capability) =>
+      capability.name === 'Zinsen' ? { ...capability, sollKeepFte: 1, sollCutFte: 1 } : capability,
+    )
+    const applied = applyTomToSoll(ORG, capabilities, { mode: 'preserve' })
+    const render = () =>
+      exportToMeetingMarkdown(ORG, applied.soll, analyzeDiff(ORG, applied.soll, applied.sollPool), {
+        meta: META,
+        createdAt: '2026-12-05',
+        tom: capabilities,
+      })
+
+    it('nennt in der IST-Spalte die Köpfe neben den FTE, wenn sie abweichen', () => {
+      const markdown = render()
+      expect(markdown).toContain('| Zinsen (Kredit, FRA) | 2,0 (3 Köpfe) | 1,0 | 0,0 | 1,0 | 0,0 |')
+      // Die Führungsstelle mit einer Person bleibt ohne Zusatz; die Summe weist alle Köpfe aus.
+      expect(markdown).toContain('| Steuerung & Führung Kredit (Kredit, FRA) | 1,0 | 1,0 |')
+      expect(markdown).toContain('| **Summe** | **3,0 (4 Köpfe)** |')
+      expect(markdown).toContain('IST 3,0 FTE (4 Köpfe) → Verbleib Bank SE 2,0, Übergang § 613a 0,0, Abbau 1,0')
+    })
+
+    it('weist im Sozialplan-Hinweis die betroffenen Köpfe aus', () => {
+      expect(render()).toContain(
+        'Wegen Teilzeit sind mehr Köpfe als FTE betroffen: 2 Personen im Abbau (1,0 FTE). ' +
+          'Das Arbeitsrecht zählt Köpfe, nicht FTE (§ 111 BetrVG, § 17 KSchG).',
+      )
+    })
+
+    it('stellt das TOM und die geteilte Stelle beim Öffnen unverändert wieder her', () => {
+      const imported = importFromMeetingMarkdown(render())
+      expect(imported.ist).toEqual(ORG)
+      expect(imported.tom).toEqual(capabilities)
+      expect(imported.sollPool).toEqual(applied.sollPool)
+    })
   })
 })
 

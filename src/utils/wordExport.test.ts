@@ -5,8 +5,9 @@ import { SAMPLE_HYBRID_BANK } from '../sampleData.ts'
 import { analyzeDiff } from './betrvg.ts'
 import { DOCUMENT_TEXT, SECTION_TITLES, TOM_SECTION_TITLE } from './meetingDocument.ts'
 import { releasePerson } from './pool.ts'
+import { parseQuickInput } from './quickInput.ts'
 import { IST, META, buildSoll } from './testScenario.ts'
-import { applyTomToSoll } from './tom.ts'
+import { applyTomToSoll, reverseEngineerTom } from './tom.ts'
 import { addNode, removeNode } from './treeEdit.ts'
 import { createWordBlob } from './wordExport.ts'
 
@@ -235,5 +236,26 @@ describe('createWordBlob', () => {
     expect(calm.text('document')).not.toContain('Betriebsänderung / Sozialplan prüfen')
     expect(calm.text('document')).not.toContain(DOCUMENT_TEXT.tomUnbalanced)
     expect(calm.xml('document')).not.toContain('w:fill="FFFBEB"')
+  })
+
+  it('weist bei Teilzeit die Köpfe neben den FTE aus: IST-Spalte, Hinweis und Organigramm', async () => {
+    const ist = parseQuickInput(
+      [
+        'ID;Name;Titel;Standort;Grade;Abteilung;Manager-ID;Personalnummer;FTE',
+        'L1;Lena;Gruppenleitung;FRA;12;Kredit;;p1;',
+        'A1;Anton;Sachbearbeiter Zinsen;FRA;9;;L1;p2;',
+        'A2;Laura Hoffmann;Sachbearbeiter Zinsen;FRA;9;;L1;p4;60%',
+        'A2;Jonas Richter;Sachbearbeiter Zinsen;FRA;9;;L1;p5;40%',
+      ].join('\n'),
+    ).tree
+    const tom = reverseEngineerTom(ist).map((capability) =>
+      capability.name === 'Zinsen' ? { ...capability, sollKeepFte: 1, sollCutFte: 1 } : capability,
+    )
+    const { soll, sollPool } = applyTomToSoll(ist, tom, { mode: 'preserve' })
+    const body = (await readWord(soll, sollPool, tom, ist)).text('document')
+
+    expect(body).toContain('2,0 (3 Köpfe)')
+    expect(body).toContain('3,0 (4 Köpfe)')
+    expect(body).toContain('Wegen Teilzeit sind mehr Köpfe als FTE betroffen: 2 Personen im Abbau (1,0 FTE).')
   })
 })

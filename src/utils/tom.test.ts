@@ -1,15 +1,18 @@
 import { describe, expect, it } from 'vitest'
 import type { OrgTree, TomCapability } from '../types.ts'
-import { SAMPLE_HYBRID_BANK } from '../sampleData.ts'
+import { SAMPLE_HYBRID_BANK, SAMPLE_PART_TIME_BANK } from '../sampleData.ts'
 import { analyzeDiff, checkContinuedEmployment, countStaffReduction } from './betrvg.ts'
 import { describeFinding } from './findingText.ts'
 import { fteOf, sumFte } from './fte.ts'
+import { checkGovernance } from './governanceCheck.ts'
+import { getNodeOccupants, positionCapacityOf } from './occupancy.ts'
 import { parseQuickInput } from './quickInput.ts'
 import { flattenTree, indexTree } from './tree.ts'
 import {
   applyTomToSoll,
   capabilityBalance,
   capabilityDifference,
+  capabilityHeads,
   functionCore,
   isLeadPosition,
   newCapability,
@@ -601,5 +604,141 @@ B1;Bea;Referent Recht;FRA;L1;INT
       managerId: 'ZV01',
       department: '',
     })
+  })
+})
+
+describe('Beispiel Teilzeit & Job-Sharing', () => {
+  const { ist, tom } = SAMPLE_PART_TIME_BANK
+  const nodes = flattenTree(ist)
+
+  it('hat zehn Stellen mit 10,0 FTE und zwölf Köpfen; ZV04 und ZV08 sind geteilt', () => {
+    expect(nodes).toHaveLength(10)
+    expect(sumFte(nodes.map(positionCapacityOf))).toBe(10)
+    expect(nodes.reduce((sum, node) => sum + getNodeOccupants(node).length, 0)).toBe(12)
+    expect(nodes.find((node) => node.id === 'ZV04')?.occupants?.map((person) => [person.name, person.fte])).toEqual([
+      ['Laura Hoffmann', 0.6],
+      ['Jonas Richter', 0.4],
+    ])
+    expect(nodes.find((node) => node.id === 'ZV08')?.occupants?.map((person) => [person.name, person.fte])).toEqual([
+      ['Nina Neumann', 0.8],
+      ['Mia Weber', 0.2],
+    ])
+  })
+
+  it('plant wie der Zahlungsverkehr-Musterfall in FTE, nennt aber mehr Köpfe', () => {
+    expect(tom.map((capability) => [capability.id, capability.istFte, capability.sollKeepFte, capability.sollTransferFte, capability.sollCutFte])).toEqual(
+      SAMPLE_TOM.map((capability) => [capability.id, capability.istFte, capability.sollKeepFte, capability.sollTransferFte, capability.sollCutFte]),
+    )
+    const summary = summarizeTom(tom, capabilityHeads(ist, tom))
+    expect(summary).toMatchObject({ istFte: 10, istHeads: 12, cutFte: 2, cutHeads: 3, headsExceedFte: true })
+    expect(tomAlertText(summary)).toContain('3 Personen im Abbau (2,0 FTE)')
+    // Die Führungsspanne von ZV01 zählt Köpfe: neun Stellen, aber elf Personen.
+    expect(analyzeDiff(ist, ist).findings).toEqual([
+      expect.objectContaining({ kind: 'FUEHRUNGSSPANNE', nodeId: 'ZV01', directReports: 11, previousDirectReports: 11 }),
+    ])
+    expect(checkGovernance(ist, ist)).toEqual([])
+  })
+})
+
+describe('TOM mit Teilzeit und mehreren Besetzungen je Stelle (Köpfe statt FTE)', () => {
+  // Block „Zinsen“: vier Stellen = 4,0 FTE. A3 und A4 sind im Job-Sharing (60 % + 40 %, 80 % + 20 %): 6 Köpfe.
+  const ORG = tree(`
+ID;Name;Titel;Standort;Grade;Abteilung;Manager-ID;Personalnummer;FTE
+L1;Lena;Gruppenleitung;FRA;12;Kredit;;p1;
+A1;Anton;Sachbearbeiter Zinsen;FRA;9;;L1;p2;
+A2;Berta;Sachbearbeiterin Zinsen;FRA;9;;L1;p3;
+A3;Laura Hoffmann;Sachbearbeiter Zinsen;FRA;9;;L1;p4;60%
+A3;Jonas Richter;Sachbearbeiter Zinsen;FRA;9;;L1;p5;40%
+A4;Nina Neumann;Sachbearbeiter Zinsen;FRA;9;;L1;p6;80%
+A4;Mia Weber;Sachbearbeiter Zinsen;FRA;9;;L1;p7;20%
+`)
+  const capabilities = reverseEngineerTom(ORG)
+  const zinsen = capabilities.find((capability) => capability.name === 'Zinsen')!
+  const withPlan = (change: Partial<TomCapability>) => capabilities.map((capability) => (capability === zinsen ? { ...zinsen, ...change } : capability))
+
+  it('rechnet das IST-Volumen mit der Kapazität der Stellen, nicht mit der Zahl der Köpfe', () => {
+    expect(zinsen).toMatchObject({ istFte: 4, sourceNodeIds: ['A1', 'A2', 'A3', 'A4'] })
+    expect(staleCapabilityIds(ORG, capabilities)).toEqual([])
+    // Eine 60-%-Kraft auf einer 1,0-Stelle: Die Stelle zählt 1,0, 40 % sind Teilvakanz.
+    const partial = updateNode(ORG, 'A1', { fte: 0.6, positionCapacity: 1 })
+    expect(reverseEngineerTom(partial).find((capability) => capability.name === 'Zinsen')?.istFte).toBe(4)
+    // Ändert sich die Kapazität der Stelle, ist das TOM veraltet.
+    expect(staleCapabilityIds(updateNode(ORG, 'A1', { fte: 0.6, positionCapacity: 0.8 }), capabilities)).toEqual([zinsen.id])
+  })
+
+  it('zählt je Funktionsblock die Köpfe im IST und die von Abbau und Übergang betroffenen Köpfe', () => {
+    const plan = withPlan({ sollKeepFte: 2, sollCutFte: 2 })
+    const heads = capabilityHeads(ORG, plan)
+
+    // A3 und A4 entfallen: 2,0 FTE, aber 4 Köpfe.
+    expect(heads.get(zinsen.id)).toEqual({ istHeads: 6, cutHeads: 4, transferHeads: 0, headsExceedFte: true })
+    expect(heads.get(plan[0].id)).toMatchObject({ istHeads: 1, cutHeads: 0 })
+
+    const keep = capabilityHeads(ORG, withPlan({ sollKeepFte: 4 }))
+    expect(keep.get(zinsen.id)).toEqual({ istHeads: 6, cutHeads: 0, transferHeads: 0, headsExceedFte: false })
+    const transfer = capabilityHeads(ORG, withPlan({ sollKeepFte: 3, sollTransferFte: 1 }))
+    expect(transfer.get(zinsen.id)).toMatchObject({ transferHeads: 2, cutHeads: 0, headsExceedFte: true })
+  })
+
+  it('weist im Sozialplan-Hinweis die Köpfe aus, wenn wegen Teilzeit mehr Köpfe als FTE betroffen sind', () => {
+    const plan = withPlan({ sollKeepFte: 2, sollCutFte: 2 })
+    const summary = summarizeTom(plan, capabilityHeads(ORG, plan))
+
+    expect(summary).toMatchObject({ istFte: 5, istHeads: 7, cutFte: 2, cutHeads: 4, transferHeads: 0, headsExceedFte: true })
+    expect(tomAlertText(summary)).toContain(
+      'Wegen Teilzeit sind mehr Köpfe als FTE betroffen: 4 Personen im Abbau (2,0 FTE). ' +
+        'Das Arbeitsrecht zählt Köpfe, nicht FTE (§ 111 BetrVG, § 17 KSchG).',
+    )
+    // Ohne berechnete Köpfe oder bei Vollzeit bleibt der Hinweis unverändert.
+    expect(tomAlertText(summarizeTom(plan))).not.toContain('Köpfe')
+    const fullTime = tree(`
+ID;Name;Titel;Standort;Grade;Abteilung;Manager-ID;Personalnummer;FTE
+L1;Lena;Gruppenleitung;FRA;12;Kredit;;p1;
+A1;Anton;Sachbearbeiter Zinsen;FRA;9;;L1;p2;
+A2;Berta;Sachbearbeiter Zinsen;FRA;9;;L1;p3;
+`)
+    const [fullLead, fullZinsen] = reverseEngineerTom(fullTime)
+    const fullPlan = [fullLead, { ...fullZinsen, sollKeepFte: 1, sollCutFte: 1 }]
+    const fullSummary = summarizeTom(fullPlan, capabilityHeads(fullTime, fullPlan))
+    expect(fullSummary).toMatchObject({ cutHeads: 1, headsExceedFte: false })
+    expect(tomAlertText(fullSummary)).not.toContain('Köpfe')
+  })
+
+  it('legt jede Person einer entfallenden geteilten Stelle mit ihrem Anteil in den Pool und warnt', () => {
+    const result = applyTomToSoll(ORG, withPlan({ sollKeepFte: 2, sollCutFte: 2 }), { mode: 'preserve' })
+
+    expect(ids(result.soll)).toEqual(['L1', 'A1', 'A2'])
+    expect(result.sollPool.map((person) => [person.oldNodeId, person.name, person.fte])).toEqual([
+      ['A3', 'Laura Hoffmann', 0.6],
+      ['A3', 'Jonas Richter', 0.4],
+      ['A4', 'Nina Neumann', 0.8],
+      ['A4', 'Mia Weber', 0.2],
+    ])
+    expect(result.notes).toEqual([
+      'Funktionsblock „Zinsen“: Wegen Teilzeit sind mehr Köpfe als FTE betroffen – 4 Personen (2,0 FTE) kommen in den Pool.',
+    ])
+    // Der Vergleich zählt jede Person als Verbleibsanfrage: 4 Köpfe, nicht 2 Stellen.
+    const { findings } = analyzeDiff(ORG, result.soll, result.sollPool)
+    expect(countStaffReduction(findings, ORG)).toBe(4)
+  })
+
+  it('lässt bei Tabula Rasa die geteilte Stelle als Vakanz mit voller Kapazität stehen; beide liegen im Pool', () => {
+    const result = applyTomToSoll(ORG, withPlan({ sollKeepFte: 4 }), { mode: 'tabulaRasa' })
+
+    expect(result.vacatedIds).toEqual(['A1', 'A2', 'A3', 'A4'])
+    const shared = flattenTree(result.soll).find((node) => node.id === 'A3')!
+    expect(shared).toMatchObject({ name: '' })
+    expect(shared).not.toHaveProperty('occupants')
+    expect(result.sollPool.map((person) => person.name)).toEqual([
+      'Anton',
+      'Berta',
+      'Laura Hoffmann',
+      'Jonas Richter',
+      'Nina Neumann',
+      'Mia Weber',
+    ])
+    expect(result.notes).toEqual([
+      'Funktionsblock „Zinsen“: Wegen Teilzeit sind mehr Köpfe als FTE betroffen – 6 Personen (4,0 FTE) kommen in den Pool.',
+    ])
   })
 })

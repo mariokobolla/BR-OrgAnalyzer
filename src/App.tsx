@@ -27,7 +27,7 @@ import { SummaryBar } from './components/SummaryBar.tsx'
 import { TomDesigner, type TomApplyNotice } from './components/TomDesigner.tsx'
 import { BUTTON_SECONDARY, BUTTON_SMALL, CARD, INPUT, LABEL } from './components/ui.ts'
 import { ViewTabs, type ViewTab } from './components/ViewTabs.tsx'
-import { SAMPLE_CHOICES, SAMPLE_HYBRID_BANK, SAMPLE_QUICK_INPUT, type SampleId } from './sampleData.ts'
+import { SAMPLE_CHOICES, SAMPLE_HYBRID_BANK, SAMPLE_PART_TIME_BANK, SAMPLE_QUICK_INPUT, type SampleId } from './sampleData.ts'
 import type { DiffFinding, MeetingMeta, OrgTree, PoolPerson, TomCapability } from './types.ts'
 import {
   LOCATION_LABELS,
@@ -63,7 +63,7 @@ import {
   personLabel,
   poolPersonLabel,
 } from './utils/findingText.ts'
-import { formatFte } from './utils/fte.ts'
+import { formatFte, formatPercent } from './utils/fte.ts'
 import { analyzeObsConflicts } from './utils/governance.ts'
 import {
   LEVEL_MISFIT_NOTICE,
@@ -73,10 +73,12 @@ import {
 } from './utils/governanceCheck.ts'
 import { exportToMeetingMarkdown, importFromMeetingMarkdown } from './utils/markdownExport.ts'
 import { EMPTY_META, meetingFileName } from './utils/meetingDocument.ts'
+import { getNodeOccupants, occupancyOf, occupantName, sameOccupants } from './utils/occupancy.ts'
 import { copyFormattedEmailToClipboard, downloadOutlookDraft } from './utils/outlookExport.ts'
 import type { ReleaseMode } from './utils/pool.ts'
 import { parseQuickInput, summarizeWarnings, type QuickInputIssue } from './utils/quickInput.ts'
 import {
+  capabilityHeads,
   newCapability,
   reverseEngineerTom,
   staleCapabilityIds,
@@ -106,10 +108,18 @@ type Side = 'ist' | 'soll'
 
 type Editor = { side: Side } & ({ mode: 'edit'; nodeId: string } | { mode: 'create'; managerId: string | null })
 
-/** Offener Besetzen-Dialog: die vakante Zielstelle und – beim Ziehen – die gewählte Person. */
+/** Offener Besetzen-Dialog: die Zielstelle (vakant oder mit freier Kapazität) und – beim Ziehen – die gewählte Person. */
 interface FillRequest {
   targetId: string
   sourceId?: string
+  /** Wechselt eine von mehreren Personen auf der Quellstelle: ihre Position unter den Besetzungen */
+  occupantIndex?: number
+}
+
+/** Offene Rückfrage zum Entfernen einer besetzten SOLL-Stelle, ganz oder – bei einer geteilten Stelle – für eine Person. */
+interface ReleaseRequest {
+  nodeId: string
+  occupantIndex?: number
 }
 
 interface Notice {
@@ -137,13 +147,13 @@ export default function App() {
   const [inputOpen, setInputOpen] = useState(true)
   const [editor, setEditor] = useState<Editor | null>(null)
   const [fillRequest, setFillRequest] = useState<FillRequest | null>(null)
-  /** ID der besetzten SOLL-Stelle, deren Entfernen gerade erfragt wird: Pool, streichen oder komplett entfernen */
-  const [releaseRequest, setReleaseRequest] = useState<string | null>(null)
+  /** Die besetzte SOLL-Stelle, deren Entfernen gerade erfragt wird: Pool, streichen oder komplett entfernen */
+  const [releaseRequest, setReleaseRequest] = useState<ReleaseRequest | null>(null)
   /** Index der Person im Pool, der gerade eine Vakanz zugewiesen wird (Dialog) */
   const [assignRequest, setAssignRequest] = useState<number | null>(null)
-  /** Gezogene Person aus dem Pool (Index) bzw. gezogene SOLL-Kachel (ID): Beide Seiten zeigen Ablageziele */
+  /** Gezogene Person aus dem Pool (Index) bzw. gezogene SOLL-Kachel oder Person darauf: Beide Seiten zeigen Ablageziele */
   const [draggedPoolPerson, setDraggedPoolPerson] = useState<number | null>(null)
-  const [draggedSollNode, setDraggedSollNode] = useState<string | null>(null)
+  const [draggedSollNode, setDraggedSollNode] = useState<ReleaseRequest | null>(null)
   const [notice, setNotice] = useState<Notice | null>(null)
   /** Markdown der Beschlussvorlage, solange die Druckvorschau geöffnet ist */
   const [preview, setPreview] = useState<string | null>(null)
@@ -208,8 +218,8 @@ export default function App() {
       staffReduction: countStaffReduction(diff.findings, istTree),
       /** Personen im Pool und unbesetzte Stellen im SOLL zugleich: Weiterbeschäftigung prüfen */
       continuedEmployment: checkContinuedEmployment(diff.findings, sollTree),
-      /** Vakante Stellen im SOLL: Ziele für Personen aus dem Pool */
-      vacancies: [...sollById.values()].filter(isVacant),
+      /** Stellen im SOLL mit freier Kapazität (vakant oder Teilvakanz): Ziele für Personen aus dem Pool */
+      vacancies: [...sollById.values()].filter((node) => occupancyOf(node).remainingFte > 0),
       governance,
       governanceByNode: groupGovernanceByNode(governance),
       /** Konflikte mit der Konzern-Regelungsabrede: gelten unabhängig von der BR-Zuständigkeit der betroffenen Stelle */
@@ -229,13 +239,15 @@ export default function App() {
     }
   }, [istTree, sollTree, poolPersons])
 
-  /** Bilanz, Hinweis zu Betriebsänderung und Sozialplan sowie veraltete Funktionsblöcke des TOM */
+  /** Bilanz, Hinweis zu Betriebsänderung und Sozialplan, Köpfe sowie veraltete Funktionsblöcke des TOM */
   const tomView = useMemo(() => {
     if (!istTree || !capabilities) return null
-    const summary = summarizeTom(capabilities)
+    const heads = capabilityHeads(istTree, capabilities)
+    const summary = summarizeTom(capabilities, heads)
     const unbalanced = new Set(summary.unbalancedIds)
     return {
       summary,
+      heads,
       alert: tomAlert(summary),
       unbalancedNames: capabilities.filter(({ id }) => unbalanced.has(id)).map(({ id, name }) => name.trim() || id),
       staleIds: new Set(staleCapabilityIds(istTree, capabilities)),
@@ -289,7 +301,7 @@ export default function App() {
     })
   }
 
-  /** Das Beispiel „PWM“ landet als Text im Eingabefeld, der Musterfall § 613a öffnet sofort eine vollständige Sitzung. */
+  /** Das Beispiel „PWM“ landet als Text im Eingabefeld, die Musterfälle öffnen sofort eine vollständige Sitzung. */
   const loadSample = (id: SampleId) => {
     if (id === 'pwm') {
       setInputText(SAMPLE_QUICK_INPUT)
@@ -297,15 +309,16 @@ export default function App() {
       return
     }
     if (!confirmDiscard()) return
-    const { ist, meta: sampleMeta, tom } = SAMPLE_HYBRID_BANK
+    const { ist, meta: sampleMeta, tom } = id === 'partTimeBank' ? SAMPLE_PART_TIME_BANK : SAMPLE_HYBRID_BANK
     openBoard(ist, ist, sampleMeta, [], tom)
     setTab('tom')
     setInputIssues([])
+    const heads = flattenTree(ist).reduce((sum, node) => sum + getNodeOccupants(node).length, 0)
     setNotice({
       kind: 'success',
       text:
-        `Musterfall geladen: ${flattenTree(ist).length} Stellen, ${tom.length} Funktionsblöcke. Das SOLL startet als Kopie des IST; ` +
-        'mit „In SOLL-Organisation & Pool überführen“ entsteht es aus dem vorbereiteten TOM.',
+        `Musterfall geladen: ${flattenTree(ist).length} Stellen mit ${heads} ${heads === 1 ? 'Person' : 'Personen'}, ${tom.length} Funktionsblöcke. ` +
+        'Das SOLL startet als Kopie des IST; mit „In SOLL-Organisation & Pool überführen“ entsteht es aus dem vorbereiteten TOM.',
     })
   }
 
@@ -562,6 +575,8 @@ export default function App() {
           title: node.title,
           structureRole: node.structureRole,
           fte: node.fte,
+          positionCapacity: node.positionCapacity,
+          occupants: node.occupants,
           grade: node.grade,
           location: node.location,
           department: node.department,
@@ -573,6 +588,8 @@ export default function App() {
           title: '',
           structureRole: undefined,
           fte: undefined,
+          positionCapacity: undefined,
+          occupants: undefined,
           grade: null,
           location: manager?.location ?? '',
           department: '',
@@ -603,7 +620,11 @@ export default function App() {
           const unchanged =
             node !== undefined &&
             managerId === initialManagerId &&
-            (Object.keys(initial) as (keyof NodeAttributes)[]).every((key) => attributes[key] === initial[key])
+            (Object.keys(initial) as (keyof NodeAttributes)[]).every((key) =>
+              key === 'occupants'
+                ? sameOccupants(attributes.occupants, initial.occupants)
+                : attributes[key] === initial[key],
+            )
           if (!unchanged) {
             changeTree(side, (current) =>
               node
@@ -617,7 +638,7 @@ export default function App() {
     )
   }
 
-  /** Setzt die gewählte Person auf die Vakanz oder unterstellt sie ihr, je nach Antwort im Dialog. */
+  /** Setzt die gewählte Person auf die Stelle oder unterstellt sie ihr, je nach Antwort im Dialog. */
   const confirmFill = (targetId: string, choice: FillChoice) => {
     setFillRequest(null)
     if (!board) return
@@ -625,12 +646,23 @@ export default function App() {
       changeSoll((soll) => moveNode(soll, choice.sourceId, targetId))
       return
     }
-    const next = fillVacancy(board.soll, choice.sourceId, targetId, { backfill: choice.backfill })
+    const source = view?.sollById.get(choice.sourceId)
+    const mover = source ? getNodeOccupants(source)[choice.occupantIndex ?? 0] : undefined
+    const next = fillVacancy(board.soll, choice.sourceId, targetId, {
+      backfill: choice.backfill,
+      occupantIndex: choice.occupantIndex,
+    })
     const target = flattenTree(next).find((node) => node.id === targetId)
     if (next === board.soll || !target) {
-      setNotice({ kind: 'error', text: 'Die Stelle konnte nicht besetzt werden: Sie ist nicht mehr vakant oder die Person ist nicht mehr verfügbar.' })
+      setNotice({
+        kind: 'error',
+        text: 'Die Stelle konnte nicht besetzt werden: Sie hat keine freie Kapazität mehr, oder die Person ist nicht mehr verfügbar.',
+      })
       return
     }
+    // Bleiben andere auf der bisherigen Stelle, bleibt sie bestehen; der frei gewordene Anteil ist eine Teilvakanz.
+    const stays = flattenTree(next).find((node) => node.id === choice.sourceId)
+    const staying = stays && !isVacant(stays) ? stays : undefined
     changeSoll(
       () => next,
       describeOccupation({
@@ -638,6 +670,8 @@ export default function App() {
         previousId: choice.sourceId,
         backfill: choice.backfill,
         findings: analyzeDiff(board.ist, next, board.sollPool).findings,
+        ...(mover ? { person: poolPersonLabel(mover) } : {}),
+        ...(staying ? { stays: personLabel(staying) } : {}),
       }),
     )
   }
@@ -645,25 +679,57 @@ export default function App() {
   const renderFillDialog = () => {
     if (!board || !view || !fillRequest) return null
     const target = view.sollById.get(fillRequest.targetId)
-    if (!target || !isVacant(target)) return null
+    if (!target || occupancyOf(target).remainingFte <= 0) return null
     const preset = fillRequest.sourceId === undefined ? undefined : view.sollById.get(fillRequest.sourceId)
-    if (fillRequest.sourceId !== undefined && !canFillVacancy(preset, target)) return null
+    if (fillRequest.sourceId !== undefined && !canFillVacancy(preset, target, fillRequest.occupantIndex)) return null
 
-    const candidates: FillCandidate[] = flattenTree(board.soll)
-      .filter((candidate) => canFillVacancy(candidate, target))
-      .map((candidate) => ({
-        id: candidate.id,
-        label: nodeLabelWithNumber(candidate),
-        reports: candidate.children.length,
-      }))
+    // Je Person ein Eintrag: Auf einer geteilten Stelle kann jede einzeln wechseln, die übrigen bleiben.
+    const candidates: FillCandidate[] = flattenTree(board.soll).flatMap((candidate): FillCandidate[] => {
+      const occupants = getNodeOccupants(candidate)
+      if (occupants.length > 1) {
+        return occupants.flatMap((person, index): FillCandidate[] =>
+          canFillVacancy(candidate, target, index)
+            ? [
+                {
+                  key: `${candidate.id}#${index}`,
+                  id: candidate.id,
+                  occupantIndex: index,
+                  label:
+                    `${candidate.id} ${occupantName(person)}${person.personnelNumber && person.name.trim() ? ` [${person.personnelNumber}]` : ''} · ` +
+                    `${formatPercent(person.fte)} (${candidate.title.trim() || 'ohne Bezeichnung'})`,
+                  reports: candidate.children.length,
+                  stays: occupants
+                    .filter((_, position) => position !== index)
+                    .map(occupantName)
+                    .join(' / '),
+                },
+              ]
+            : [],
+        )
+      }
+      return canFillVacancy(candidate, target)
+        ? [{ key: candidate.id, id: candidate.id, label: nodeLabelWithNumber(candidate), reports: candidate.children.length }]
+        : []
+    })
+    const presetKey =
+      fillRequest.sourceId === undefined
+        ? undefined
+        : fillRequest.occupantIndex === undefined
+          ? fillRequest.sourceId
+          : `${fillRequest.sourceId}#${fillRequest.occupantIndex}`
 
     return (
       <FillVacancyDialog
-        key={`${target.id}-${fillRequest.sourceId ?? 'auswahl'}`}
-        targetLabel={nodeLabel(target)}
+        key={`${target.id}-${presetKey ?? 'auswahl'}`}
+        targetLabel={`${nodeLabel(target)}${isVacant(target) ? '' : ` – ${formatPercent(occupancyOf(target).remainingFte)} frei`}`}
+        partial={!isVacant(target)}
         candidates={candidates}
-        presetSourceId={fillRequest.sourceId}
-        canSubordinate={fillRequest.sourceId !== undefined && canMoveNode(board.soll, fillRequest.sourceId, target.id)}
+        presetKey={presetKey}
+        canSubordinate={
+          fillRequest.sourceId !== undefined &&
+          fillRequest.occupantIndex === undefined &&
+          canMoveNode(board.soll, fillRequest.sourceId, target.id)
+        }
         onConfirm={(choice) => confirmFill(target.id, choice)}
         onClose={() => setFillRequest(null)}
       />
@@ -672,33 +738,46 @@ export default function App() {
 
   /**
    * Entfernt die Besetzung einer SOLL-Stelle: Person in den Pool (Stelle bleibt vakant bzw. wird gestrichen) oder Stelle
-   * und Person komplett entfernen.
+   * und Person komplett entfernen. Mit `occupantIndex` betrifft es nur diese Person einer geteilten Stelle.
    */
-  const confirmRelease = (nodeId: string, mode: ReleaseMode) => {
+  const confirmRelease = (nodeId: string, mode: ReleaseMode, occupantIndex?: number) => {
     setReleaseRequest(null)
     setDraggedSollNode(null)
     if (!board || !view) return
     const node = view.sollById.get(nodeId)
-    const next = releaseSollPerson(board, nodeId, mode)
+    const next = releaseSollPerson(board, nodeId, mode, occupantIndex)
     if (!node || next === board) {
       setNotice({ kind: 'error', text: 'Die Stelle konnte nicht entfernt werden: Sie ist nicht mehr besetzt.' })
       return
     }
     setBoard(next)
-    announce(board, next, describeRelease(mode, node.id, personLabel(node)))
+    const occupants = getNodeOccupants(node)
+    const leaving = occupantIndex !== undefined && mode !== 'DISSOLVE' ? occupants[occupantIndex] : undefined
+    const staying = leaving ? occupants.filter((_, position) => position !== occupantIndex) : []
+    announce(
+      board,
+      next,
+      describeRelease(
+        mode,
+        node.id,
+        leaving ? poolPersonLabel(leaving) : personLabel(node),
+        staying.length > 0 ? staying.map(occupantName).join(' / ') : undefined,
+      ),
+    )
   }
 
-  /** Setzt die Person `index` aus dem Pool auf die Vakanz `targetId`. */
+  /** Setzt die Person `index` aus dem Pool auf die Stelle `targetId` (vakant oder mit freier Kapazität). */
   const assignFromPoolTo = (index: number, targetId: string) => {
     setAssignRequest(null)
     setDraggedPoolPerson(null)
     if (!board) return
+    const person = board.sollPool[index]
     const next = assignFromPool(board, index, targetId)
     const target = flattenTree(next.soll).find((node) => node.id === targetId)
-    if (next === board || !target) {
+    if (!person || next === board || !target) {
       setNotice({
         kind: 'error',
-        text: 'Die Stelle konnte nicht besetzt werden: Sie ist nicht mehr vakant, oder die Personalnummer ist im SOLL schon vergeben.',
+        text: 'Die Stelle konnte nicht besetzt werden: Sie hat keine freie Kapazität mehr, oder die Personalnummer ist im SOLL schon vergeben.',
       })
       return
     }
@@ -709,6 +788,7 @@ export default function App() {
         target,
         findings: analyzeDiff(board.ist, next.soll, next.sollPool).findings,
         remaining: next.sollPool.length,
+        person: poolPersonLabel(person),
       }),
     })
   }
@@ -728,15 +808,28 @@ export default function App() {
 
   const renderReleaseDialog = () => {
     if (!view || releaseRequest === null) return null
-    const node = view.sollById.get(releaseRequest)
+    const node = view.sollById.get(releaseRequest.nodeId)
     if (!node || isVacant(node)) return null
+    const occupants = getNodeOccupants(node)
+    const person = releaseRequest.occupantIndex === undefined ? undefined : occupants[releaseRequest.occupantIndex]
+    if (releaseRequest.occupantIndex !== undefined && !person) return null
     return (
       <ReleasePersonDialog
-        key={node.id}
+        key={`${node.id}-${releaseRequest.occupantIndex ?? 'alle'}`}
         positionLabel={nodeLabelWithNumber(node)}
         reports={node.children.length}
-        external={!node.isInternal}
-        onConfirm={(mode) => confirmRelease(node.id, mode)}
+        external={person ? !person.isInternal : !node.isInternal}
+        persons={occupants.length}
+        {...(person
+          ? {
+              person: poolPersonLabel(person),
+              sharedWith: occupants
+                .filter((_, position) => position !== releaseRequest.occupantIndex)
+                .map(occupantName)
+                .join(' / '),
+            }
+          : {})}
+        onConfirm={(mode) => confirmRelease(node.id, mode, releaseRequest.occupantIndex)}
         onClose={() => setReleaseRequest(null)}
       />
     )
@@ -747,13 +840,18 @@ export default function App() {
     const person = board.sollPool[assignRequest]
     if (!person || view.vacancies.length === 0) return null
 
-    // Die bisherige Stelle der Person steht vorn und ist vorgewählt, sofern sie noch vakant ist.
+    // Die bisherige Stelle der Person steht vorn und ist vorgewählt, sofern sie noch frei ist.
     const candidates: AssignCandidate[] = [...view.vacancies]
       .sort((a, b) => Number(b.id === person.oldNodeId) - Number(a.id === person.oldNodeId))
-      .map((node) => ({
-        id: node.id,
-        label: `${nodeLabel(node)}${node.grade === null ? '' : ` · G${node.grade}`} · ${node.location}`,
-      }))
+      .map((node) => {
+        const { remainingFte, headcount } = occupancyOf(node)
+        return {
+          id: node.id,
+          label:
+            `${nodeLabel(node)}${headcount > 0 ? ` – ${formatPercent(remainingFte)} frei` : ''}` +
+            `${node.grade === null ? '' : ` · G${node.grade}`} · ${node.location}`,
+        }
+      })
     return (
       <PoolAssignDialog
         key={`${assignRequest}-${person.oldNodeId}`}
@@ -781,15 +879,17 @@ export default function App() {
       onRemove: (nodeId) => {
         // Eine besetzte Stelle im SOLL wird nicht stillschweigend gelöscht: Die Person kann in den Pool wandern.
         const node = side === 'soll' ? byId.get(nodeId) : undefined
-        if (node && !isVacant(node)) setReleaseRequest(nodeId)
+        if (node && !isVacant(node)) setReleaseRequest({ nodeId })
         else changeTree(side, (current) => removeNode(current, nodeId))
       },
-      // Besetzen vakanter Stellen und der Mitarbeiter-Pool gehören zur Planung und gibt es nur im SOLL.
+      // Besetzen von Stellen mit freier Kapazität und der Mitarbeiter-Pool gehören zur Planung und gibt es nur im SOLL.
       fill:
         side === 'soll'
           ? {
-              canFill: (sourceId, targetId) => canFillVacancy(byId.get(sourceId), byId.get(targetId)),
-              onDropOnVacancy: (sourceId, targetId) => setFillRequest({ targetId, sourceId }),
+              canFill: (sourceId, targetId, occupantIndex) =>
+                canFillVacancy(byId.get(sourceId), byId.get(targetId), occupantIndex),
+              onDropOnVacancy: (sourceId, targetId, occupantIndex) =>
+                setFillRequest({ targetId, sourceId, ...(occupantIndex === undefined ? {} : { occupantIndex }) }),
               onFill: (targetId) => setFillRequest({ targetId }),
             }
           : undefined,
@@ -799,10 +899,14 @@ export default function App() {
               draggedPerson: draggedPoolPerson,
               canAssign: (targetId) => {
                 const target = byId.get(targetId)
-                return target !== undefined && isVacant(target)
+                return target !== undefined && occupancyOf(target).remainingFte > 0
               },
               onDropPerson: assignFromPoolTo,
-              onDragNode: setDraggedSollNode,
+              onDragNode: (nodeId, occupantIndex) =>
+                setDraggedSollNode(
+                  nodeId === null ? null : { nodeId, ...(occupantIndex === undefined ? {} : { occupantIndex }) },
+                ),
+              onReleaseOccupant: (nodeId, occupantIndex) => setReleaseRequest({ nodeId, occupantIndex }),
             }
           : undefined,
     }
@@ -813,9 +917,18 @@ export default function App() {
 
   const noticeStyle = notice ? NOTICE_STYLES[notice.kind] : null
 
-  // Nur eine besetzte SOLL-Kachel lässt sich in den Pool legen: Sie wird vakant, ihre Person kommt in den Pool.
-  const draggedNode = view && draggedSollNode !== null ? view.sollById.get(draggedSollNode) : undefined
+  // Nur eine besetzte SOLL-Kachel oder eine Person darauf lässt sich in den Pool legen: Die Stelle wird vakant bzw. der
+  // Anteil frei, die Person kommt in den Pool.
+  const draggedNode = view && draggedSollNode !== null ? view.sollById.get(draggedSollNode.nodeId) : undefined
   const releasableNodeId = draggedNode && !isVacant(draggedNode) ? draggedNode.id : null
+  const draggedOccupant =
+    draggedNode && draggedSollNode?.occupantIndex !== undefined
+      ? getNodeOccupants(draggedNode)[draggedSollNode.occupantIndex]
+      : undefined
+  const releasableOccupant =
+    draggedSollNode?.occupantIndex !== undefined && draggedOccupant
+      ? { index: draggedSollNode.occupantIndex, name: occupantName(draggedOccupant) }
+      : null
 
   return (
     <div className="min-h-screen bg-slate-100 text-slate-900">
@@ -1085,9 +1198,10 @@ export default function App() {
                           vacancies={view.vacancies.length}
                           continuedEmployment={view.continuedEmployment}
                           releasableNodeId={releasableNodeId}
+                          releasableOccupant={releasableOccupant}
                           draggedPerson={draggedPoolPerson}
                           onDragPerson={setDraggedPoolPerson}
-                          onDropNode={(nodeId) => confirmRelease(nodeId, 'VACATE')}
+                          onDropNode={(nodeId, occupantIndex) => confirmRelease(nodeId, 'VACATE', occupantIndex)}
                           onAssign={setAssignRequest}
                           onDismiss={dismissPoolPerson}
                         />
@@ -1100,6 +1214,7 @@ export default function App() {
                   <TomDesigner
                     tom={board.tom}
                     summary={tomView.summary}
+                    heads={tomView.heads}
                     alert={tomView.alert}
                     unbalancedNames={tomView.unbalancedNames}
                     staleIds={tomView.staleIds}
