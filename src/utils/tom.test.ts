@@ -1,0 +1,605 @@
+import { describe, expect, it } from 'vitest'
+import type { OrgTree, TomCapability } from '../types.ts'
+import { SAMPLE_HYBRID_BANK } from '../sampleData.ts'
+import { analyzeDiff, checkContinuedEmployment, countStaffReduction } from './betrvg.ts'
+import { describeFinding } from './findingText.ts'
+import { fteOf, sumFte } from './fte.ts'
+import { parseQuickInput } from './quickInput.ts'
+import { flattenTree, indexTree } from './tree.ts'
+import {
+  applyTomToSoll,
+  capabilityBalance,
+  capabilityDifference,
+  functionCore,
+  isLeadPosition,
+  newCapability,
+  nextCapabilityId,
+  reverseEngineerTom,
+  staleCapabilityIds,
+  summarizeTom,
+  tomAlertText,
+  updateCapability,
+} from './tom.ts'
+import { buildTree, toRecords, updateNode } from './treeEdit.ts'
+
+const IST = SAMPLE_HYBRID_BANK.ist
+const SAMPLE_TOM = SAMPLE_HYBRID_BANK.tom
+
+const ids = (tree: OrgTree) => flattenTree(tree).map((node) => node.id)
+const tree = (text: string): OrgTree => {
+  const result = parseQuickInput(text)
+  expect(result.issues).toEqual([])
+  return result.tree
+}
+const fteSum = (nodes: OrgTree) => sumFte(flattenTree(nodes).map(fteOf))
+
+describe('functionCore', () => {
+  it('ignoriert Geschlechtsformen, Funktionsbezeichnung und Stufenwörter', () => {
+    const titles = [
+      'Sachbearbeiterin SEPA / Inland',
+      'Sachbearbeiter SEPA / Inland',
+      'Sachbearbeiter/in SEPA / Inland',
+      'Sachbearbeiter/-in SEPA / Inland',
+      'Sachbearbeiter*in SEPA / Inland',
+      'Sachbearbeiter (m/w/d) SEPA / Inland',
+      'Spezialist(in) SEPA / Inland',
+      'Senior Referentin SEPA / Inland',
+    ]
+    for (const title of titles) {
+      expect(functionCore(title), title).toEqual({ key: 'sepa inland', name: 'SEPA / Inland' })
+    }
+  })
+
+  it('lässt Satzzeichen im Fachbezug stehen und trennt verschiedene Funktionen', () => {
+    expect(functionCore('Sachbearbeiter SEPA/Inland').name).toBe('SEPA/Inland')
+    expect(functionCore('Spezialistin Auslands-ZV & SWIFT')).toEqual({ key: 'auslands zv swift', name: 'Auslands-ZV & SWIFT' })
+    expect(functionCore('Kredit').key).not.toBe(functionCore('Kredit-Raten').key)
+  })
+
+  it('fällt ohne Fachbezug auf die Funktionsbezeichnung zurück', () => {
+    expect(functionCore('Sachbearbeiterin')).toEqual({ key: 'sachbearbeiter', name: 'Sachbearbeiter' })
+    expect(functionCore('Senior Analyst')).toEqual({ key: 'analyst', name: 'Analyst' })
+    expect(functionCore('')).toEqual({ key: 'ohne bezeichnung', name: 'Ohne Bezeichnung' })
+    expect(functionCore('Head of Ordering').name).toBe('Head of Ordering')
+  })
+})
+
+describe('reverseEngineerTom', () => {
+  it('verdichtet den Musterfall Zahlungsverkehr zu vier Funktionsblöcken mit 10,0 FTE', () => {
+    const capabilities = reverseEngineerTom(IST)
+
+    expect(
+      capabilities.map(({ id, name, department, location, targetGrade, istFte, sourceNodeIds }) => ({
+        id,
+        name,
+        department,
+        location,
+        targetGrade,
+        istFte,
+        sourceNodeIds,
+      })),
+    ).toEqual([
+      {
+        id: 'CAP01',
+        name: 'Steuerung & Führung Zahlungsverkehr',
+        department: 'Zahlungsverkehr',
+        location: 'FRA',
+        targetGrade: 12,
+        istFte: 1,
+        sourceNodeIds: ['ZV01'],
+      },
+      {
+        id: 'CAP02',
+        name: 'Inlands- & SEPA-Zahlungsverkehr',
+        department: 'Zahlungsverkehr',
+        location: 'FRA',
+        targetGrade: 9,
+        istFte: 4,
+        sourceNodeIds: ['ZV02', 'ZV03', 'ZV04', 'ZV05'],
+      },
+      {
+        id: 'CAP03',
+        name: 'Kredit- & Darlehensabwicklung ZV',
+        department: 'Zahlungsverkehr',
+        location: 'FRA',
+        targetGrade: 10,
+        istFte: 3,
+        sourceNodeIds: ['ZV06', 'ZV07', 'ZV08'],
+      },
+      {
+        id: 'CAP04',
+        name: 'Auslands-ZV & SWIFT',
+        department: 'Zahlungsverkehr',
+        location: 'FRA',
+        targetGrade: 11,
+        istFte: 2,
+        sourceNodeIds: ['ZV09', 'ZV10'],
+      },
+    ])
+    expect(summarizeTom(capabilities).istFte).toBe(10)
+  })
+
+  it('beginnt mit „alles bleibt“ und ohne Begründung', () => {
+    for (const capability of reverseEngineerTom(IST)) {
+      expect(capability).toMatchObject({
+        sollKeepFte: capability.istFte,
+        sollTransferFte: 0,
+        sollCutFte: 0,
+        sollNewFte: 0,
+        rationale: '',
+      })
+    }
+    expect(tomAlertText(summarizeTom(reverseEngineerTom(IST)))).toBeNull()
+  })
+
+  it('stimmt mit dem vorbereiteten SOLL-TOM des Musterfalls bis auf die Planung überein', () => {
+    const derived = reverseEngineerTom(IST)
+    expect(SAMPLE_TOM.map((capability) => ({ ...capability, sollKeepFte: 0, sollTransferFte: 0, sollCutFte: 0, rationale: '' }))).toEqual(
+      derived.map((capability) => ({ ...capability, sollKeepFte: 0, sollTransferFte: 0, sollCutFte: 0, rationale: '' })),
+    )
+    expect(SAMPLE_TOM.map((c) => [c.istFte, c.sollKeepFte, c.sollTransferFte, c.sollCutFte])).toEqual([
+      [1, 1, 0, 0],
+      [4, 3, 0, 1],
+      [3, 0, 2, 1],
+      [2, 2, 0, 0],
+    ])
+  })
+
+  it('summiert Stellenanteile exakt, auch bei vielen Teilzeitstellen', () => {
+    const text = [
+      'ID;Name;Titel;Standort;Abteilung;FTE',
+      'L1;Leiter;Gruppenleitung;FRA;Ordering;',
+      ...Array.from({ length: 10 }, (_, index) => `A${index};Person ${index};Sachbearbeiter Kredit;FRA;;0,1`),
+      ...Array.from({ length: 3 }, (_, index) => `B${index};Person ${index + 10};Sachbearbeiterin Kredit;FRA;;0,7`),
+    ].join('\n')
+    const base = tree(text)
+
+    const capabilities = reverseEngineerTom(base)
+    const kredit = capabilities.find((capability) => capability.name === 'Kredit')!
+    // 10 × 0,1 + 3 × 0,7 = 3,1: Gleitkomma ergäbe 3,0999999999999996.
+    expect(kredit.istFte).toBe(3.1)
+    expect(10 * 0.1 + 3 * 0.7).not.toBe(3.1)
+    expect(kredit.sourceNodeIds).toHaveLength(13)
+    expect(capabilities[0].name).toBe('Steuerung & Führung Ordering')
+  })
+
+  it('trennt Abteilungen und Standorte, zählt Vakanzen mit und lässt Externe aus', () => {
+    const org = tree(`
+ID;Name;Titel;Standort;Abteilung;INT/EXT;Manager-ID
+V1;Vera;Abteilungsleitung;FRA;Kredit;INT;
+S1;Sven;Sachbearbeiter Zinsen;FRA;;INT;V1
+S2;vakant;Sachbearbeiterin Zinsen;FRA;;INT;V1
+S3;Sara;Sachbearbeiter Zinsen;DUS;;INT;V1
+S4;Karl Extern;Sachbearbeiter Zinsen;FRA;;EXT;V1
+W1;Willi;Abteilungsleitung;FRA;Zahlungen;INT;
+S5;Sven;Sachbearbeiter Zinsen;FRA;;INT;W1
+`)
+    const capabilities = reverseEngineerTom(org)
+    expect(capabilities.map((c) => [c.name, c.department, c.location, c.istFte, c.sourceNodeIds.join(',')])).toEqual([
+      ['Steuerung & Führung Kredit', 'Kredit', 'FRA', 1, 'V1'],
+      ['Zinsen', 'Kredit', 'FRA', 2, 'S1,S2'],
+      ['Zinsen', 'Kredit', 'DUS', 1, 'S3'],
+      ['Steuerung & Führung Zahlungen', 'Zahlungen', 'FRA', 1, 'W1'],
+      ['Zinsen', 'Zahlungen', 'FRA', 1, 'S5'],
+    ])
+  })
+
+  it('erkennt Führungsstellen an der Rolle, sonst an den Unterstellten', () => {
+    const org = tree(`
+ID;Name;Titel;Standort;Manager-ID;Strukturrolle
+A;Anna;Head of Ordering;FRA;;
+B;Bernd;Referent Kredit;FRA;A;
+C;Carla;Experte Kredit;FRA;A;Fachstruktur
+D;Dora;Experte Recht;FRA;C;
+E;Emil;Sachbearbeiter Zinsen;FRA;A;Teamleitung
+F;Fiona;Teamleiterin Zinsen;FRA;;
+`)
+    const byId = indexTree(org)
+    expect(['A', 'B', 'C', 'D', 'E', 'F'].map((id) => isLeadPosition(byId.get(id)!))).toEqual([true, false, false, false, true, true])
+  })
+})
+
+describe('FTE-Bilanz', () => {
+  it('weist den Musterfall aus: 10,0 IST = 6,0 Verbleib + 2,0 Übergang + 2,0 Abbau', () => {
+    expect(summarizeTom(SAMPLE_TOM)).toEqual({
+      istFte: 10,
+      keepFte: 6,
+      transferFte: 2,
+      cutFte: 2,
+      newFte: 0,
+      sollFte: 6,
+      differenceFte: 0,
+      unbalancedIds: [],
+      socialPlanAlert: true,
+    })
+    expect(tomAlertText(summarizeTom(SAMPLE_TOM))).toBe(
+      'Betriebsänderung / Sozialplan prüfen (§§ 111, 112 BetrVG, § 95 Auswahlrichtlinien): Den 10,0 IST-FTE stehen nur ' +
+        '6,0 Verbleib-FTE in Bank SE gegenüber (2,0 Abbau, 2,0 Übergang § 613a). Ein erzwungenes Bewerbungsverfahren ' +
+        'ersetzt keine Sozialauswahl (§ 1 Abs. 3 KSchG).',
+    )
+  })
+
+  it('schlägt Alarm bei Abbau, Übergang oder weniger Volumen als im IST, nicht aber bei Aufbau', () => {
+    const base = reverseEngineerTom(IST)
+    const alert = (change: Partial<TomCapability>) => summarizeTom([{ ...base[1], ...change }]).socialPlanAlert
+
+    expect(alert({})).toBe(false)
+    expect(alert({ sollKeepFte: 3, sollCutFte: 1 })).toBe(true)
+    expect(alert({ sollKeepFte: 2, sollTransferFte: 2 })).toBe(true)
+    expect(alert({ sollNewFte: 2 })).toBe(false)
+    // Nicht zugeordnetes Volumen ist weniger Stellenvolumen in der Bank SE als im IST.
+    expect(alert({ sollKeepFte: 3 })).toBe(true)
+    expect(summarizeTom([])).toMatchObject({ istFte: 0, socialPlanAlert: false, unbalancedIds: [] })
+  })
+
+  it('erkennt unstimmige Summen je Funktionsblock und nennt sie im Hinweis', () => {
+    const base = reverseEngineerTom(IST)
+    const open = { ...base[1], sollKeepFte: 3 }
+    const surplus = { ...base[2], sollKeepFte: 4 }
+    expect(capabilityDifference(open)).toBe(1)
+    expect(capabilityDifference(surplus)).toBe(-1)
+    expect(capabilityDifference(base[0])).toBe(0)
+
+    const summary = summarizeTom([base[0], open, surplus])
+    expect(summary.unbalancedIds).toEqual(['CAP02', 'CAP03'])
+    expect(summary.differenceFte).toBe(0)
+    expect(tomAlertText(summarizeTom([open]))).toContain('Noch keinem Ziel zugeordnet: 1,0 FTE.')
+    // Mit Abbau gilt der Alarm; die Überzuordnung (3,0 + 1,0 von 3,0 FTE) steht dahinter.
+    const overAssigned = { ...base[2], sollKeepFte: 3, sollCutFte: 1 }
+    expect(tomAlertText(summarizeTom([base[0], overAssigned]))).toContain('Mehr zugeordnet als im IST vorhanden: 1,0 FTE.')
+    // Ohne Abbau, Übergang und Minderung des Volumens gibt es keinen Anlass.
+    expect(tomAlertText(summarizeTom([base[0], surplus]))).toBeNull()
+  })
+
+  it('beschreibt den Stand eines Funktionsblocks für die Anzeige', () => {
+    const [lead, inland, kredit] = SAMPLE_TOM
+    expect(capabilityBalance(lead)).toEqual({ status: 'balanced', label: '✓ Ausgeglichen' })
+    expect(capabilityBalance(inland)).toEqual({ status: 'cut', label: '⚠ −1,0 FTE Abbau' })
+    expect(capabilityBalance({ ...kredit, sollCutFte: 0, sollKeepFte: 1 })).toEqual({
+      status: 'transfer',
+      label: '⇄ 2,0 FTE Übergang § 613a',
+    })
+    expect(capabilityBalance({ ...lead, sollNewFte: 0.5 }).label).toBe('✓ Ausgeglichen · +0,5 FTE Aufbau')
+    expect(capabilityBalance({ ...inland, sollCutFte: 0 })).toEqual({
+      status: 'mismatch',
+      label: '⚡ Unstimmige Summe (1,0 FTE offen)',
+    })
+    expect(capabilityBalance({ ...inland, sollCutFte: 2 }).label).toBe('⚡ Unstimmige Summe (1,0 FTE zu viel)')
+  })
+
+  it('vergibt Kennungen und legt neue Funktionsblöcke ohne IST-Stellen an', () => {
+    expect(nextCapabilityId([])).toBe('CAP01')
+    expect(nextCapabilityId(SAMPLE_TOM)).toBe('CAP05')
+    expect(nextCapabilityId([{ ...SAMPLE_TOM[0], id: 'CAP99' }])).toBe('CAP100')
+    expect(newCapability([])).toMatchObject({ id: 'CAP01', location: 'FRA', istFte: 0, sourceNodeIds: [], sollNewFte: 0 })
+    expect(newCapability(SAMPLE_TOM)).toMatchObject({ id: 'CAP05', department: 'Zahlungsverkehr', location: 'FRA' })
+  })
+
+  it('erkennt Funktionsblöcke, deren IST-Stellen sich geändert haben', () => {
+    expect(staleCapabilityIds(IST, SAMPLE_TOM)).toEqual([])
+    expect(staleCapabilityIds(updateNode(IST, 'ZV03', { fte: 0.5 }), SAMPLE_TOM)).toEqual(['CAP02'])
+    expect(staleCapabilityIds(IST.slice(0, 0), SAMPLE_TOM)).toEqual(['CAP01', 'CAP02', 'CAP03', 'CAP04'])
+    expect(staleCapabilityIds([], [newCapability([])])).toEqual([])
+  })
+
+  it('ändert nur den benannten Funktionsblock und lässt die übrigen unberührt', () => {
+    const changed = updateCapability(SAMPLE_TOM, 'CAP02', { sollCutFte: 2, sollKeepFte: 2, rationale: 'Neu' })
+    expect(changed).not.toBe(SAMPLE_TOM)
+    expect(changed[1]).toMatchObject({ id: 'CAP02', sollCutFte: 2, sollKeepFte: 2, rationale: 'Neu', istFte: 4 })
+    expect(changed[0]).toBe(SAMPLE_TOM[0])
+    expect(changed[2]).toBe(SAMPLE_TOM[2])
+    expect(SAMPLE_TOM[1].sollCutFte).toBe(1)
+  })
+
+  it('gibt bei gleichen Werten oder unbekannter Kennung dieselbe Liste zurück (kein leerer Schritt für „Rückgängig“)', () => {
+    expect(updateCapability(SAMPLE_TOM, 'CAP02', { sollCutFte: SAMPLE_TOM[1].sollCutFte })).toBe(SAMPLE_TOM)
+    expect(updateCapability(SAMPLE_TOM, 'CAP02', {})).toBe(SAMPLE_TOM)
+    expect(updateCapability(SAMPLE_TOM, 'CAP99', { sollCutFte: 3 })).toBe(SAMPLE_TOM)
+    expect(updateCapability(SAMPLE_TOM, 'CAP02', { targetGrade: null })).not.toBe(SAMPLE_TOM)
+  })
+})
+
+describe('applyTomToSoll: Bestand erhalten (preserve)', () => {
+  const result = applyTomToSoll(IST, SAMPLE_TOM, { mode: 'preserve' })
+
+  it('lässt im Musterfall genau die 6,0 FTE der Bank SE im SOLL und legt 4 Personen in den Pool', () => {
+    expect(ids(result.soll)).toEqual(['ZV01', 'ZV02', 'ZV03', 'ZV04', 'ZV09', 'ZV10'])
+    expect(fteSum(result.soll)).toBe(6)
+    expect(result.soll[0].children.map((node) => node.id)).toEqual(['ZV02', 'ZV03', 'ZV04', 'ZV09', 'ZV10'])
+    expect(result.newVacancyIds).toEqual([])
+    expect(result.vacatedIds).toEqual([])
+    expect(result.notes).toEqual([])
+    // Das IST bleibt unberührt.
+    expect(ids(IST)).toHaveLength(10)
+
+    expect(result.sollPool.map((person) => [person.oldNodeId, person.name, person.transfer === true])).toEqual([
+      ['ZV05', 'Jan Klein', false],
+      ['ZV06', 'Petra Richter', true],
+      ['ZV07', 'Lukas Wolf', true],
+      ['ZV08', 'Nina Neumann', false],
+    ])
+  })
+
+  it('hält Person, Personalnummer und bisherige Stelle fest und nennt den Grund im Hinweis', () => {
+    expect(result.sollPool[0]).toEqual({
+      oldNodeId: 'ZV05',
+      name: 'Jan Klein',
+      personnelNumber: 'b20005',
+      oldTitle: 'Sachbearbeiter Inlands- & SEPA-Zahlungsverkehr',
+      oldGrade: 8,
+      oldLocation: 'FRA',
+      oldDepartment: 'Zahlungsverkehr',
+      isInternal: true,
+      note: 'Netto-Abbau laut SOLL-TOM, Funktionsblock „Inlands- & SEPA-Zahlungsverkehr“: keine Planstelle mehr im SOLL.',
+    })
+    expect(result.sollPool[1].note).toBe(
+      'Übergang an die Käufer-Gesellschaft laut SOLL-TOM (§ 613a BGB), Funktionsblock „Kredit- & Darlehensabwicklung ZV“.',
+    )
+  })
+
+  it('ergibt einen gültigen Baum, in dem niemand verloren geht', () => {
+    expect(buildTree(toRecords(result.soll)).issues).toEqual([])
+    const inSoll = flattenTree(result.soll).map((node) => node.personnelNumber)
+    const inPool = result.sollPool.map((person) => person.personnelNumber)
+    expect([...inSoll, ...inPool].sort()).toEqual(flattenTree(IST).map((node) => node.personnelNumber).sort())
+  })
+
+  it('zählt den Übergang nicht als Verbleibsanfrage und prüft die Weiterbeschäftigung nur bei Abbau', () => {
+    const { findings } = analyzeDiff(IST, result.soll, result.sollPool)
+    expect(findings.filter((finding) => finding.kind === 'VERBLEIB_POOL')).toHaveLength(4)
+    // Jan und Nina: Abbau. Petra und Lukas gehen über (§ 613a BGB) und zählen nicht beim Personalabbau (§ 111 BetrVG).
+    expect(countStaffReduction(findings, IST)).toBe(2)
+    expect(checkContinuedEmployment(findings, result.soll)).toBeNull()
+
+    const transfer = findings.find((finding) => finding.kind === 'VERBLEIB_POOL' && finding.transfer)!
+    const text = describeFinding(transfer, indexTree(IST), indexTree(result.soll))
+    expect(text.badge).toBe('Im Pool – Übergang vorgesehen (§ 613a BGB)')
+    expect(text.assessment).toContain('Übergang an die Käufer-Gesellschaft laut SOLL-TOM')
+    expect(text.assessment).toContain('Ein Übergang ist kein Personalabbau')
+  })
+
+  it('führt bei Abbau mit freien Stellen zum Prüfhinweis Weiterbeschäftigung', () => {
+    // Zwei neue Stellen im Inlandsblock, während Jan im Pool liegt: freie Stellen für die Weiterbeschäftigung prüfen.
+    const grown = SAMPLE_TOM.map((capability) => (capability.id === 'CAP02' ? { ...capability, sollNewFte: 2 } : capability))
+    const next = applyTomToSoll(IST, grown, { mode: 'preserve' })
+    const { findings } = analyzeDiff(IST, next.soll, next.sollPool)
+    expect(checkContinuedEmployment(findings, next.soll)?.detail).toBe(
+      '2 Mitarbeitende ohne Planstelle im Pool gegenüber 2 unbesetzten Vakanzen im SOLL.',
+    )
+  })
+})
+
+describe('applyTomToSoll: Tabula Rasa (Neubewerbung)', () => {
+  it('stellt 5 Vakanzen (§ 93) 9 Personen im Pool gegenüber, Führung bleibt direkt erhalten', () => {
+    const result = applyTomToSoll(IST, SAMPLE_TOM, { mode: 'tabulaRasa' })
+
+    expect(ids(result.soll)).toEqual(['ZV01', 'ZV02', 'ZV03', 'ZV04', 'ZV09', 'ZV10'])
+    const vacancies = flattenTree(result.soll).filter((node) => node.name === '')
+    expect(vacancies.map((node) => node.id)).toEqual(['ZV02', 'ZV03', 'ZV04', 'ZV09', 'ZV10'])
+    expect(vacancies.every((node) => node.personnelNumber === undefined)).toBe(true)
+    expect(result.vacatedIds).toEqual(['ZV02', 'ZV03', 'ZV04', 'ZV09', 'ZV10'])
+    expect(result.newVacancyIds).toEqual([])
+    expect(flattenTree(result.soll)[0]).toMatchObject({ id: 'ZV01', name: 'Martin Leiter' })
+
+    expect(result.sollPool.map((person) => person.oldNodeId)).toEqual([
+      'ZV02',
+      'ZV03',
+      'ZV04',
+      'ZV05',
+      'ZV06',
+      'ZV07',
+      'ZV08',
+      'ZV09',
+      'ZV10',
+    ])
+    // Bei der Neubewerbung geht niemand automatisch über: Alle müssen sich bewerben und zählen.
+    expect(result.sollPool.some((person) => person.transfer)).toBe(false)
+    expect(result.sollPool[0].note).toBe(
+      'Neubewerbung simuliert (Tabula Rasa), Funktionsblock „Inlands- & SEPA-Zahlungsverkehr“: Die Stelle wird neu ausgeschrieben (§ 93 BetrVG).',
+    )
+    expect(result.sollPool[3].note).toContain('Die Stelle entfällt laut SOLL-TOM (Übergang bzw. Abbau)')
+
+    const { findings } = analyzeDiff(IST, result.soll, result.sollPool)
+    expect(checkContinuedEmployment(findings, result.soll)?.detail).toBe(
+      '9 Mitarbeitende ohne Planstelle im Pool gegenüber 5 unbesetzten Vakanzen im SOLL.',
+    )
+    expect(countStaffReduction(findings, IST)).toBe(9)
+  })
+
+  it('macht auf Wunsch auch die Führung zur Vakanz: 6 Vakanzen, 10 Personen im Pool', () => {
+    const result = applyTomToSoll(IST, SAMPLE_TOM, { mode: 'tabulaRasa', keepLeaders: false })
+
+    expect(flattenTree(result.soll).filter((node) => node.name === '').map((node) => node.id)).toEqual([
+      'ZV01',
+      'ZV02',
+      'ZV03',
+      'ZV04',
+      'ZV09',
+      'ZV10',
+    ])
+    expect(result.sollPool).toHaveLength(10)
+    expect(result.sollPool[0].oldNodeId).toBe('ZV01')
+    const { findings } = analyzeDiff(IST, result.soll, result.sollPool)
+    expect(checkContinuedEmployment(findings, result.soll)?.detail).toContain('10 Mitarbeitende')
+  })
+
+  it('legt nur so viele Vakanzen an, wie das TOM an Verbleib und Aufbau vorsieht', () => {
+    const grown = SAMPLE_TOM.map((capability) => (capability.id === 'CAP04' ? { ...capability, sollNewFte: 1 } : capability))
+    const result = applyTomToSoll(IST, grown, { mode: 'tabulaRasa' })
+    expect(result.newVacancyIds).toEqual(['ZV11'])
+    expect(flattenTree(result.soll).filter((node) => node.name === '')).toHaveLength(6)
+    expect(result.sollPool).toHaveLength(9)
+  })
+})
+
+describe('applyTomToSoll: Rundung, neue Stellen und Sonderfälle', () => {
+  const ORG = tree(`
+ID;Name;Titel;Standort;Grade;Abteilung;Manager-ID;Personalnummer;FTE
+L1;Lena;Gruppenleitung;FRA;12;Kredit;;p1;
+A1;Anton;Sachbearbeiter Zinsen;FRA;9;;L1;p2;
+A2;Berta;Sachbearbeiterin Zinsen;FRA;9;;L1;p3;
+A3;Cäsar;Sachbearbeiter Zinsen;FRA;9;;L1;p4;
+A4;Dora;Sachbearbeiterin Zinsen;FRA;9;;L1;p5;
+`)
+  const [lead, zinsen] = reverseEngineerTom(ORG)
+  const plan = (change: Partial<TomCapability>): TomCapability[] => [lead, { ...zinsen, ...change }]
+
+  it('legt für Aufbau neue Vakanzen unter der Führungskraft an, Reste unter 1,0 als Teilzeitstelle', () => {
+    const result = applyTomToSoll(ORG, plan({ sollNewFte: 2.5 }), { mode: 'preserve' })
+
+    // Die Kennungen folgen dem Schema des IST (hier A1 bis A4).
+    expect(result.newVacancyIds).toEqual(['A5', 'A6', 'A7'])
+    const created = flattenTree(result.soll).filter((node) => result.newVacancyIds.includes(node.id))
+    expect(created.map((node) => [node.name, node.title, node.grade, node.location, node.managerId, node.fte])).toEqual([
+      ['', 'Zinsen', 9, 'FRA', 'L1', undefined],
+      ['', 'Zinsen', 9, 'FRA', 'L1', undefined],
+      ['', 'Zinsen', 9, 'FRA', 'L1', 0.5],
+    ])
+    expect(created.every((node) => node.department === '' && node.isInternal)).toBe(true)
+    expect(sumFte(created.map(fteOf))).toBe(2.5)
+    expect(result.sollPool).toEqual([])
+  })
+
+  it('rundet bei Bruchteilen auf ganze Stellen: Eine Stelle zählt ganz, bei genau halber Stelle zum Verbleib', () => {
+    const half = applyTomToSoll(ORG, plan({ sollKeepFte: 3.5, sollCutFte: 0.5 }), { mode: 'preserve' })
+    expect(ids(half.soll)).toEqual(['L1', 'A1', 'A2', 'A3', 'A4'])
+    expect(half.sollPool).toEqual([])
+    expect(half.newVacancyIds).toEqual([])
+    expect(half.notes).toEqual(['Funktionsblock „Zinsen“: Auf ganze Stellen gerundet – 4,0 statt 3,5 FTE Verbleib.'])
+
+    const less = applyTomToSoll(ORG, plan({ sollKeepFte: 3.4, sollCutFte: 0.6 }), { mode: 'preserve' })
+    // A4 liegt mit seiner Mitte (3,5) über 3,4 und entfällt; die fehlenden 0,4 FTE bleiben als Teilzeit-Vakanz erhalten.
+    expect(ids(less.soll)).toEqual(['L1', 'A1', 'A2', 'A3', 'A5'])
+    expect(less.sollPool.map((person) => person.oldNodeId)).toEqual(['A4'])
+    expect(flattenTree(less.soll).find((node) => node.id === 'A5')).toMatchObject({ name: '', fte: 0.4 })
+    expect(fteSum(less.soll)).toBe(4.4)
+    expect(less.notes).toEqual([])
+  })
+
+  it('rechnet Teilzeitstellen mit ihrem Stellenanteil', () => {
+    const part = updateNode(updateNode(ORG, 'A1', { fte: 0.5 }), 'A2', { fte: 0.5 })
+    const [partLead, partZinsen] = reverseEngineerTom(part)
+    expect(partZinsen.istFte).toBe(3)
+    const result = applyTomToSoll(part, [partLead, { ...partZinsen, sollKeepFte: 1, sollCutFte: 2 }], { mode: 'preserve' })
+    // Beide halben Stellen (zusammen 1,0) bleiben; die vollen Stellen A3 und A4 entfallen.
+    expect(ids(result.soll)).toEqual(['L1', 'A1', 'A2'])
+    expect(result.sollPool.map((person) => [person.oldNodeId, person.fte])).toEqual([
+      ['A3', undefined],
+      ['A4', undefined],
+    ])
+    expect(fteSum(result.soll)).toBe(2)
+
+    const away = applyTomToSoll(part, [partLead, { ...partZinsen, sollKeepFte: 2, sollCutFte: 1 }], { mode: 'preserve' })
+    expect(away.sollPool.map((person) => [person.oldNodeId, person.fte])).toEqual([['A4', undefined]])
+    const halfCut = applyTomToSoll(part, [partLead, { ...partZinsen, sollKeepFte: 2.5, sollCutFte: 0.5 }], { mode: 'preserve' })
+    // Die Mitte von A4 liegt genau bei 2,5: Die Stelle zählt zum Verbleib.
+    expect(halfCut.sollPool).toEqual([])
+    expect(halfCut.notes).toEqual(['Funktionsblock „Zinsen“: Auf ganze Stellen gerundet – 3,0 statt 2,5 FTE Verbleib.'])
+    const partTime = applyTomToSoll(part, [partLead, { ...partZinsen, sollKeepFte: 0, sollCutFte: 3 }], { mode: 'preserve' })
+    expect(partTime.sollPool.find((person) => person.oldNodeId === 'A1')?.fte).toBe(0.5)
+  })
+
+  it('lässt zuerst vakante Stellen entfallen, bevor eine Person betroffen ist', () => {
+    const withVacancy = tree(`
+ID;Name;Titel;Standort;Manager-ID;Personalnummer
+L1;Lena;Gruppenleitung;FRA;;p1
+A1;vakant;Sachbearbeiter Zinsen;FRA;L1;
+A2;Berta;Sachbearbeiterin Zinsen;FRA;L1;p3
+A3;Cäsar;Sachbearbeiter Zinsen;FRA;L1;p4
+`)
+    const [first, second] = reverseEngineerTom(withVacancy)
+    const result = applyTomToSoll(withVacancy, [first, { ...second, sollKeepFte: 2, sollCutFte: 1 }], { mode: 'preserve' })
+    expect(ids(result.soll)).toEqual(['L1', 'A2', 'A3'])
+    expect(result.sollPool).toEqual([])
+  })
+
+  it('ordnet nicht zugeordnetes Volumen dem Abbau zu und legt bei zu viel Zuordnung neue Vakanzen an', () => {
+    const open = applyTomToSoll(ORG, plan({ sollKeepFte: 2 }), { mode: 'preserve' })
+    expect(open.sollPool.map((person) => person.oldNodeId)).toEqual(['A3', 'A4'])
+    expect(open.notes).toEqual(['Funktionsblock „Zinsen“: 2,0 FTE sind keinem Ziel zugeordnet und gelten als Abbau.'])
+
+    const surplus = applyTomToSoll(ORG, plan({ sollKeepFte: 5 }), { mode: 'preserve' })
+    expect(surplus.newVacancyIds).toEqual(['A5'])
+    expect(ids(surplus.soll)).toEqual(['L1', 'A1', 'A2', 'A3', 'A4', 'A5'])
+    expect(surplus.notes).toEqual(['Funktionsblock „Zinsen“: 1,0 FTE mehr zugeordnet als im IST vorhanden.'])
+  })
+
+  it('lässt unterstellte Stellen aufrücken, wenn eine Führungsstelle entfällt', () => {
+    const [leadBlock, others] = reverseEngineerTom(ORG)
+    const result = applyTomToSoll(ORG, [{ ...leadBlock, sollKeepFte: 0, sollCutFte: 1 }, others], { mode: 'preserve' })
+    expect(ids(result.soll)).toEqual(['A1', 'A2', 'A3', 'A4'])
+    expect(result.soll.map((node) => node.managerId)).toEqual([null, null, null, null])
+    expect(result.sollPool.map((person) => person.oldNodeId)).toEqual(['L1'])
+  })
+
+  it('legt Vakanzen eines Funktionsblocks ohne IST-Stellen unter der obersten Stelle der Abteilung an', () => {
+    const handmade: TomCapability = { ...newCapability(reverseEngineerTom(ORG)), name: 'Datenanalyse', department: 'Kredit', sollNewFte: 1 }
+    const result = applyTomToSoll(ORG, [handmade], { mode: 'preserve' })
+    expect(result.newVacancyIds).toEqual(['A5'])
+    expect(flattenTree(result.soll).find((node) => node.id === 'A5')).toMatchObject({
+      title: 'Datenanalyse',
+      managerId: 'L1',
+      location: 'FRA',
+      name: '',
+    })
+
+    const topLevel = applyTomToSoll(ORG, [{ ...handmade, department: '' }], { mode: 'preserve' })
+    expect(flattenTree(topLevel.soll).find((node) => node.id === 'A5')?.managerId).toBeNull()
+    const unknown = applyTomToSoll(ORG, [{ ...handmade, department: 'Gibt es nicht' }], { mode: 'preserve' })
+    expect(flattenTree(unknown.soll).find((node) => node.id === 'A5')?.managerId).toBeNull()
+  })
+
+  it('lässt Stellen außerhalb der Funktionsblöcke und externe Stellen unverändert', () => {
+    const mixed = tree(`
+ID;Name;Titel;Standort;Manager-ID;INT/EXT
+L1;Lena;Gruppenleitung;FRA;;INT
+A1;Anton;Sachbearbeiter Zinsen;FRA;L1;INT
+X1;Karl Extern;Sachbearbeiter Zinsen;FRA;L1;EXT
+B1;Bea;Referent Recht;FRA;L1;INT
+`)
+    const capabilities = reverseEngineerTom(mixed).filter((capability) => capability.name === 'Zinsen')
+    expect(capabilities).toHaveLength(1)
+    const result = applyTomToSoll(mixed, [{ ...capabilities[0], sollKeepFte: 0, sollCutFte: 1 }], { mode: 'preserve' })
+    expect(ids(result.soll)).toEqual(['L1', 'X1', 'B1'])
+    expect(result.sollPool.map((person) => person.oldNodeId)).toEqual(['A1'])
+  })
+
+  it('übersteht veraltete Verweise und doppelt zugeordnete Stellen mit Hinweis', () => {
+    const stale: TomCapability[] = [
+      { ...zinsen, sourceNodeIds: ['A1', 'GIBT-ES-NICHT'], istFte: 2, sollKeepFte: 2 },
+      { ...zinsen, id: 'CAP09', sourceNodeIds: ['A1', 'A2'], istFte: 2, sollKeepFte: 0, sollCutFte: 2 },
+    ]
+    const result = applyTomToSoll(ORG, stale, { mode: 'preserve' })
+    expect(result.notes).toEqual([
+      'Funktionsblock „Zinsen“: Stellen des IST fehlen oder sind schon zugeordnet. Das TOM ggf. neu ableiten.',
+      'Funktionsblock „Zinsen“: Stellen des IST fehlen oder sind schon zugeordnet. Das TOM ggf. neu ableiten.',
+    ])
+    // A1 gehört zum ersten Block und bleibt; A2 trifft der zweite Block. Der erste Block meldet 1,0 FTE als fehlend (A5).
+    expect(ids(result.soll)).toEqual(['L1', 'A1', 'A3', 'A4', 'A5'])
+    expect(result.newVacancyIds).toEqual(['A5'])
+    expect(result.sollPool.map((person) => person.oldNodeId)).toEqual(['A2'])
+  })
+
+  it('kommt mit leerem TOM und leerer Organisation zurecht', () => {
+    const unchanged = applyTomToSoll(ORG, [], { mode: 'preserve' })
+    expect(unchanged.soll).toEqual(ORG)
+    expect(unchanged.sollPool).toEqual([])
+    expect(applyTomToSoll([], [], { mode: 'tabulaRasa' })).toEqual({ soll: [], sollPool: [], newVacancyIds: [], vacatedIds: [], notes: [] })
+    const fresh = applyTomToSoll([], [{ ...newCapability([]), sollNewFte: 1 }], { mode: 'preserve' })
+    expect(fresh.newVacancyIds).toEqual(['P001'])
+    expect(ids(fresh.soll)).toEqual(['P001'])
+  })
+
+  it('vergibt neue Kennungen im Schema des IST', () => {
+    const result = applyTomToSoll(IST, SAMPLE_TOM.map((capability) => ({ ...capability, sollNewFte: capability.id === 'CAP02' ? 2 : 0 })), {
+      mode: 'preserve',
+    })
+    expect(result.newVacancyIds).toEqual(['ZV11', 'ZV12'])
+    expect(flattenTree(result.soll).find((node) => node.id === 'ZV11')).toMatchObject({
+      title: 'Inlands- & SEPA-Zahlungsverkehr',
+      grade: 9,
+      managerId: 'ZV01',
+      department: '',
+    })
+  })
+})

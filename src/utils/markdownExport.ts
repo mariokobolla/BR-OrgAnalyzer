@@ -1,7 +1,8 @@
 import { Document, isMap, isSeq, parse } from 'yaml'
-import type { DiffResult, EmployeeNode, MeetingMeta, OrgTree, PoolPerson } from '../types.ts'
+import type { DiffResult, EmployeeNode, MeetingMeta, OrgTree, PoolPerson, TomCapability } from '../types.ts'
 import { displayName, isVacant, normalizeLocation } from './betrvg.ts'
 import { managerLabel, type NodeIndex } from './findingText.ts'
+import { FTE_MAX, FTE_MIN, formatFte, isValidFte, normalizeFte, roundFte } from './fte.ts'
 import { SEVERITY_LABELS } from './governanceCheck.ts'
 import {
   CASE_FIELDS,
@@ -11,6 +12,7 @@ import {
   ISO_DATE,
   SECTION_TITLES,
   SPAN_COLUMNS,
+  TOM_COLUMNS,
   VACANCY_COLUMNS,
   buildMeetingDocument,
   type DocumentOptions,
@@ -28,6 +30,8 @@ export interface ImportedBoard {
   soll: OrgTree
   /** Mitarbeiter-Pool des SOLL; leer, wenn die Datei keinen `soll_pool` enthält */
   sollPool: PoolPerson[]
+  /** Funktionsblöcke des TOM; leer, wenn die Datei kein `tom` enthält */
+  tom: TomCapability[]
 }
 
 /** Maskiert Zeichen, die Markdown als Formatierung, Tabellenspalte oder HTML deuten würde. */
@@ -52,11 +56,31 @@ function recordToYaml(record: NodeRecord) {
     titel: record.title,
     // Ebenso die Strukturrolle: Fehlt sie, wird sie beim Prüfen aus dem Titel abgeleitet.
     ...(record.structureRole ? { strukturrolle: record.structureRole } : {}),
+    // Ebenso der Stellenanteil: Er steht nur bei Teilzeitstellen im Frontmatter.
+    ...(record.fte !== undefined ? { fte: record.fte } : {}),
     grade: record.grade,
     standort: record.location,
     abteilung: record.department,
     intern: record.isInternal,
     manager: record.managerId,
+  }
+}
+
+function capabilityToYaml(capability: TomCapability) {
+  return {
+    id: capability.id,
+    name: capability.name,
+    abteilung: capability.department,
+    standort: capability.location,
+    grade: capability.targetGrade,
+    ist_fte: capability.istFte,
+    verbleib_fte: capability.sollKeepFte,
+    uebergang_fte: capability.sollTransferFte,
+    abbau_fte: capability.sollCutFte,
+    aufbau_fte: capability.sollNewFte,
+    // Die Stellen des IST, aus denen der Funktionsblock besteht (leer bei einem von Hand angelegten Block).
+    stellen: capability.sourceNodeIds,
+    begruendung: capability.rationale,
   }
 }
 
@@ -71,6 +95,10 @@ function poolToYaml(person: PoolPerson) {
     standort: person.oldLocation,
     abteilung: person.oldDepartment,
     intern: person.isInternal,
+    // Nur gesetzte Angaben: Pools ohne Teilzeit, Hinweis und Übergang bleiben unverändert und mit älteren Ständen vergleichbar.
+    ...(person.fte !== undefined ? { fte: person.fte } : {}),
+    ...(person.note ? { notiz: person.note } : {}),
+    ...(person.transfer ? { uebergang: true } : {}),
   }
 }
 
@@ -104,10 +132,12 @@ function renderFrontmatter(document: MeetingDocument): string {
     soll: toRecords(document.newTree).map(recordToYaml),
     // Nur mit Personen im Pool: Dateien ohne Pool bleiben unverändert und mit älteren Ständen vergleichbar.
     ...(pool.length > 0 ? { soll_pool: pool.map(poolToYaml) } : {}),
+    // Ebenso das TOM: Ohne Funktionsblöcke bleibt das Frontmatter unverändert.
+    ...(document.tom ? { tom: document.tom.capabilities.map(capabilityToYaml) } : {}),
   })
 
   // Eine Zeile je Stelle bzw. Person hält das Frontmatter kompakt und Git-Diffs lesbar.
-  for (const key of ['ist', 'soll', 'soll_pool']) {
+  for (const key of ['ist', 'soll', 'soll_pool', 'tom']) {
     const list = frontmatter.get(key)
     if (isSeq(list)) {
       for (const item of list.items) if (isMap(item)) item.flow = true
@@ -271,16 +301,45 @@ function renderGovernance(document: MeetingDocument): string[] {
   return lines
 }
 
+/** Abschnitt „TOM- und FTE-Bilanz“; ohne Funktionsblöcke gibt es ihn nicht. */
+function renderTom(document: MeetingDocument): string[] {
+  const { tom } = document
+  if (!tom) return []
+  const lines = [`## ${document.titles.tom}`, '', `*${DOCUMENT_TEXT.tomIntro}*`, '']
+  const cells = (row: (typeof tom.rows)[number], bold = false) => {
+    const mark = (text: string) => (bold ? `**${text}**` : text)
+    return tableRow([
+      mark(esc(row.name)),
+      mark(row.istFte),
+      mark(row.keepFte),
+      mark(row.transferFte),
+      mark(row.cutFte),
+      mark(row.newFte),
+      esc(row.rationale),
+    ])
+  }
+  lines.push(tableRow(TOM_COLUMNS), tableRow(['---', '---:', '---:', '---:', '---:', '---:', '---']))
+  for (const row of tom.rows) lines.push(cells(row))
+  lines.push(cells(tom.total, true))
+  // Prüfhinweis als Zitatblock; die HTML-Fassungen setzen ihn gelb ab (index.css, markdownHtml.ts).
+  if (tom.alert) lines.push('', `> **${tom.alert.title}:** ${tom.alert.detail}`)
+  if (tom.unbalanced.length > 0) {
+    lines.push('', `**${DOCUMENT_TEXT.tomUnbalanced}:** ${tom.unbalanced.map(esc).join('; ')}`)
+  }
+  lines.push('', DOCUMENT_TEXT.tomNote)
+  return lines
+}
+
 function renderTree(document: MeetingDocument): string[] {
-  const lines = [`## ${SECTION_TITLES.tree}`, '', '```text', ...document.tree]
+  const lines = [`## ${document.titles.tree}`, '', '```text', ...document.tree]
   if (document.removed.length > 0) lines.push('', DOCUMENT_TEXT.removedTitle, ...document.removed)
   lines.push('```', '', 'Legende: `[+]` neu · `[~]` geändert · `[-]` entfällt · `[INT]`/`[EXT]` intern/extern · `[G…]` Grade')
   return lines
 }
 
-function renderNotes(): string[] {
+function renderNotes(document: MeetingDocument): string[] {
   return [
-    `## ${SECTION_TITLES.notes}`,
+    `## ${document.titles.notes}`,
     '',
     `*(${DOCUMENT_TEXT.notesHint})*`,
     '',
@@ -311,10 +370,14 @@ export function exportToMeetingMarkdown(
     renderSpans(document),
     renderHints(document),
     renderGovernance(document),
+    renderTom(document),
     renderTree(document),
-    renderNotes(),
+    renderNotes(document),
   ]
-  return `${renderFrontmatter(document)}\n\n${sections.map((lines) => lines.join('\n')).join('\n\n')}\n`
+  return `${renderFrontmatter(document)}\n\n${sections
+    .filter((lines) => lines.length > 0)
+    .map((lines) => lines.join('\n'))
+    .join('\n\n')}\n`
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -323,6 +386,15 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function readString(value: unknown): string {
   return typeof value === 'string' ? value : typeof value === 'number' ? String(value) : ''
+}
+
+/** Liest den optionalen Stellenanteil; Vollzeit (1,0) und eine fehlende Angabe ergeben `undefined`. */
+function readFte(value: unknown, where: string): number | undefined {
+  if (value === undefined || value === null || value === '') return undefined
+  if (!isValidFte(value)) {
+    throw new Error(`${where}: „fte“ muss eine Zahl von ${formatFte(FTE_MIN)} bis ${formatFte(FTE_MAX)} sein.`)
+  }
+  return normalizeFte(value)
 }
 
 function readTree(value: unknown, key: string): OrgTree {
@@ -343,12 +415,14 @@ function readTree(value: unknown, key: string): OrgTree {
           `${STRUCTURE_ROLES.join(', ')} sein.`,
       )
     }
+    const fte = readFte(item.fte, `Abschnitt „${key}“, Eintrag ${index + 1}`)
     return {
       id: readString(item.id),
       name: readString(item.name),
       ...(personnelNumber === '' ? {} : { personnelNumber }),
       title: readString(item.titel),
       ...(structureRole === null ? {} : { structureRole }),
+      ...(fte === undefined ? {} : { fte }),
       grade,
       location: readString(item.standort),
       department: readString(item.abteilung),
@@ -378,6 +452,8 @@ function readPool(value: unknown): PoolPerson[] {
     const name = readString(item.name).trim()
     const personnelNumber = readString(item.personalnummer).trim()
     if (isVacant({ name, personnelNumber })) throw new Error(`${where}: Name oder Personalnummer fehlt.`)
+    const fte = readFte(item.fte, where)
+    const note = readString(item.notiz).trim()
     return {
       oldNodeId: readString(item.stelle).trim(),
       name,
@@ -387,6 +463,53 @@ function readPool(value: unknown): PoolPerson[] {
       oldLocation: normalizeLocation(readString(item.standort)),
       oldDepartment: readString(item.abteilung),
       isInternal: item.intern !== false,
+      ...(fte === undefined ? {} : { fte }),
+      ...(note === '' ? {} : { note }),
+      ...(item.uebergang === true ? { transfer: true } : {}),
+    }
+  })
+}
+
+/** Liest eine Menge in FTE aus dem Frontmatter: 0 oder mehr, auf zwei Nachkommastellen gerundet; fehlend = 0. */
+function readAmount(value: unknown, where: string, key: string): number {
+  if (value === undefined || value === null || value === '') return 0
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > 1_000_000) {
+    throw new Error(`${where}: „${key}“ muss eine Zahl von 0 bis 1000000 sein.`)
+  }
+  return roundFte(value)
+}
+
+/** Liest das optionale TOM; ältere Dateien ohne `tom` haben keine Funktionsblöcke. */
+function readTom(value: unknown): TomCapability[] {
+  if (value === undefined || value === null) return []
+  if (!Array.isArray(value)) throw new Error('Im Frontmatter ist „tom“ keine Liste.')
+  const ids = new Set<string>()
+  return value.map((item, index): TomCapability => {
+    const where = `Abschnitt „tom“, Eintrag ${index + 1}`
+    if (!isRecord(item)) throw new Error(`${where}: kein gültiger Datensatz.`)
+    const id = readString(item.id).trim()
+    if (id === '') throw new Error(`${where}: „id“ fehlt.`)
+    if (ids.has(id)) throw new Error(`${where}: Kennung „${id}“ ist doppelt vergeben.`)
+    ids.add(id)
+    const grade = item.grade ?? null
+    if (grade !== null && typeof grade !== 'number') {
+      throw new Error(`${where}: „grade“ muss eine Zahl oder leer sein.`)
+    }
+    const sources = item.stellen ?? []
+    if (!Array.isArray(sources)) throw new Error(`${where}: „stellen“ muss eine Liste sein.`)
+    return {
+      id,
+      name: readString(item.name),
+      department: readString(item.abteilung),
+      location: normalizeLocation(readString(item.standort)),
+      targetGrade: grade,
+      istFte: readAmount(item.ist_fte, where, 'ist_fte'),
+      sollKeepFte: readAmount(item.verbleib_fte, where, 'verbleib_fte'),
+      sollTransferFte: readAmount(item.uebergang_fte, where, 'uebergang_fte'),
+      sollCutFte: readAmount(item.abbau_fte, where, 'abbau_fte'),
+      sollNewFte: readAmount(item.aufbau_fte, where, 'aufbau_fte'),
+      sourceNodeIds: sources.map((source) => readString(source).trim()).filter((source) => source !== ''),
+      rationale: readString(item.begruendung),
     }
   })
 }
@@ -416,5 +539,6 @@ export function importFromMeetingMarkdown(markdown: string): ImportedBoard {
     ist: readTree(data.ist, 'ist'),
     soll: readTree(data.soll, 'soll'),
     sollPool: readPool(data.soll_pool),
+    tom: readTom(data.tom),
   }
 }

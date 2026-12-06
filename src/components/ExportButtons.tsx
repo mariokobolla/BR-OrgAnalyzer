@@ -1,5 +1,14 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { ChevronDown, ClipboardCopy, FileDown, FileText, LoaderCircle, Mail, Printer } from 'lucide-react'
+import {
+  ChevronDown,
+  ClipboardCopy,
+  FileCode,
+  FileDown,
+  FileText,
+  LoaderCircle,
+  Mail,
+  Printer,
+} from 'lucide-react'
 import { BUTTON_PRIMARY, BUTTON_SECONDARY } from './ui.ts'
 
 interface ExportButtonsProps {
@@ -12,6 +21,7 @@ interface ExportButtonsProps {
   onOutlookDraft: () => void
   onCopyMail: () => void
   onMarkdown: () => void
+  onXml: () => void
 }
 
 /** Breite des Outlook-Menüs in Pixeln, passend zur Klasse w-64 */
@@ -22,7 +32,7 @@ const MENU_ITEM =
   'focus-visible:bg-slate-100 focus-visible:outline-none'
 
 /**
- * Exportbereich der Kopfzeile: Druckvorschau, Word, Outlook (Auswahlmenü) und Markdown.
+ * Exportbereich der Kopfzeile: Druckvorschau, Word, Outlook (Auswahlmenü), Markdown und XML.
  * Die Schaltflächen stehen ohne eigenen Rahmen direkt in der Leiste und brechen dort mit um.
  */
 export function ExportButtons({
@@ -33,6 +43,7 @@ export function ExportButtons({
   onOutlookDraft,
   onCopyMail,
   onMarkdown,
+  onXml,
 }: ExportButtonsProps) {
   /** Kante der Outlook-Schaltfläche, an der das geöffnete Menü ausgerichtet ist */
   const [menuAnchor, setMenuAnchor] = useState<'left' | 'right' | null>(null)
@@ -150,6 +161,17 @@ export function ExportButtons({
       >
         <FileDown size={16} aria-hidden />
         Markdown (.md)
+      </button>
+
+      <button
+        type="button"
+        className={BUTTON_SECONDARY}
+        onClick={onXml}
+        disabled={disabled}
+        title="Sichert den gesamten Datenstand (IST, SOLL, Pool und TOM) lokal als XML-Datei. „XML öffnen“ lädt sie wieder."
+      >
+        <FileCode size={16} aria-hidden />
+        XML speichern (.xml)
       </button>
     </>
   )

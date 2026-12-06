@@ -1,0 +1,287 @@
+// @vitest-environment jsdom
+import { describe, expect, it } from 'vitest'
+import type { MeetingMeta, PoolPerson, TomCapability } from '../types.ts'
+import { IST, META, buildSoll } from './testScenario.ts'
+import { flattenTree } from './tree.ts'
+import { addNode, updateNode } from './treeEdit.ts'
+import { XML_FORMAT_VERSION, exportToXml, importFromXml, xmlFileName, type XmlBoardState } from './xmlSerialization.ts'
+
+const TOM: TomCapability[] = [
+  {
+    id: 'CAP01',
+    name: 'Inlands- & SEPA-Zahlungsverkehr',
+    department: 'Ordering',
+    location: 'FRA',
+    targetGrade: 9,
+    istFte: 4,
+    sollKeepFte: 3,
+    sollTransferFte: 0,
+    sollCutFte: 1,
+    sollNewFte: 0.5,
+    sourceNodeIds: ['P003', 'P004'],
+    rationale: 'Volumenrückgang nach Verkauf\nzweite Zeile mit <Sonderzeichen> & „Anführungszeichen“',
+  },
+  {
+    id: 'CAP02',
+    name: 'Neuer Block',
+    department: '',
+    location: 'DUS',
+    targetGrade: null,
+    istFte: 0,
+    sollKeepFte: 0,
+    sollTransferFte: 0,
+    sollCutFte: 0,
+    sollNewFte: 2.25,
+    sourceNodeIds: [],
+    rationale: '',
+  },
+]
+
+const POOL: PoolPerson[] = [
+  {
+    oldNodeId: 'P003',
+    name: 'Carla Ärger',
+    personnelNumber: '0001234',
+    oldTitle: 'Sachbearbeiterin',
+    oldGrade: 9,
+    oldLocation: 'FRA',
+    oldDepartment: 'Ordering',
+    isInternal: true,
+    fte: 0.5,
+    note: 'Netto-Abbau lt. SOLL-TOM: „Inland & SEPA“',
+    transfer: true,
+  },
+  { oldNodeId: '', name: '', personnelNumber: 'x123456', oldTitle: '', oldGrade: null, oldLocation: 'PAR', oldDepartment: '', isInternal: false },
+]
+
+function state(): XmlBoardState {
+  const soll = updateNode(updateNode(buildSoll(), 'P004', { fte: 0.6, structureRole: 'fachstruktur' }), 'P001', {
+    personnelNumber: 'b10003',
+  })
+  return { meta: META, ist: IST, soll, sollPool: POOL, tom: TOM }
+}
+
+const CREATED = '2026-12-06'
+
+describe('XML-Speicherung: exportToXml und importFromXml', () => {
+  it('stellt Sitzungsdaten, IST, SOLL, Pool und TOM unverändert wieder her', () => {
+    const original = state()
+    const imported = importFromXml(exportToXml(original, { createdAt: CREATED }))
+
+    expect(imported.meta).toEqual(original.meta)
+    expect(imported.ist).toEqual(original.ist)
+    expect(imported.soll).toEqual(original.soll)
+    expect(imported.sollPool).toEqual(original.sollPool)
+    expect(imported.tom).toEqual(original.tom)
+    expect(flattenTree(imported.soll).find((node) => node.id === 'P004')).toMatchObject({
+      fte: 0.6,
+      structureRole: 'fachstruktur',
+    })
+  })
+
+  it('schreibt ein lesbares Dokument mit Kopf, Wurzelelement und den fünf Abschnitten', () => {
+    const xml = exportToXml(state(), { createdAt: CREATED })
+
+    expect(xml.startsWith('<?xml version="1.0" encoding="UTF-8"?>\n<brOrgBoard formatVersion="2" createdAt="2026-12-06">\n')).toBe(true)
+    expect(XML_FORMAT_VERSION).toBe(2)
+    expect(xml.endsWith('</brOrgBoard>\n')).toBe(true)
+    const order = ['<meta>', '<istOrg>', '<tom>', '<sollOrg>', '<sollPool>'].map((tag) => xml.indexOf(tag))
+    expect(order.every((position) => position > 0)).toBe(true)
+    expect([...order].sort((a, b) => a - b)).toEqual(order)
+
+    // Eingerückt und geschachtelt: Die Unterstellung steht in der Verschachtelung, nicht in einem Attribut.
+    expect(xml).toContain('\n    <node id="P001" name="Anna" title="Bereichsleitung" grade="14" location="FRA" department="PWM" isInternal="true">\n      <node id="P002"')
+    expect(xml).toContain('<titel>Reorganisation PWM</titel>')
+    expect(xml).toContain('<sitzungsdatum>2026-12-09</sitzungsdatum>')
+  })
+
+  it('schreibt optionale Angaben nur, wenn sie gesetzt sind', () => {
+    const plain = exportToXml({ meta: META, ist: IST, soll: IST, sollPool: [], tom: [] }, { createdAt: CREATED })
+    expect(plain).not.toMatch(/personnelNumber|structureRole|fte=|manager|<source|<rationale|<poolPerson|<capability/)
+    expect(plain).toMatch(/<tom\s*\/>/)
+    expect(plain).toMatch(/<sollPool\s*\/>/)
+
+    const detailed = exportToXml(state(), { createdAt: CREATED })
+    expect(detailed).toContain('personnelNumber="b10003"')
+    expect(detailed).toContain('personnelNumber="0001234"')
+    expect(detailed).toContain('fte="0.6" structureRole="fachstruktur"')
+    expect(detailed.match(/transfer="true"/g)).toHaveLength(1)
+  })
+
+  it('maskiert Sonderzeichen über die DOM-Schnittstellen und übersteht Umlaute, Anführungszeichen und Emoji', () => {
+    const tricky: MeetingMeta = { title: 'Müller & Söhne <Süd> "Test" \'x\' 😀', division: '<![CDATA[x]]>', meetingDate: '', agendaItem: 'a]]>b' }
+    const ist = addNode(IST, 'P001', 'P010', {
+      name: 'Ärztin & <Dr.> "Eva" Öztürk',
+      title: "Referent's <b>fett</b> & so",
+      grade: 10,
+      location: 'FRA',
+      department: 'Recht & Compliance',
+      isInternal: true,
+    })
+    const xml = exportToXml({ meta: tricky, ist, soll: ist, sollPool: [], tom: TOM }, { createdAt: CREATED })
+
+    expect(xml).toContain('Müller &amp; Söhne &lt;Süd&gt; "Test" \'x\' 😀')
+    expect(xml).toContain('name="Ärztin &amp; &lt;Dr.&gt; &quot;Eva&quot; Öztürk"')
+    expect(xml).not.toContain('<b>fett</b>')
+    const imported = importFromXml(xml)
+    expect(imported.meta).toEqual(tricky)
+    expect(imported.ist).toEqual(ist)
+    expect(imported.tom).toEqual(TOM)
+  })
+
+  it('verwirft Zeichen, die XML nicht kennt, statt eine ungültige Datei zu schreiben', () => {
+    const ist = addNode(IST, 'P001', 'P010', {
+      name: 'Anna\u0001 Test\u000B',
+      title: 'Titel\uFFFE',
+      grade: null,
+      location: 'FRA',
+      department: '',
+      isInternal: true,
+    })
+    const imported = importFromXml(exportToXml({ meta: META, ist, soll: ist, sollPool: [], tom: [] }))
+    expect(flattenTree(imported.ist).find((node) => node.id === 'P010')).toMatchObject({ name: 'Anna Test', title: 'Titel' })
+  })
+
+  it('ersetzt Zeilenumbrüche in Attributen durch Leerzeichen, erhält sie aber in der Begründung', () => {
+    const ist = addNode(IST, 'P001', 'P010', {
+      name: 'Anna',
+      title: 'Zeile 1\nZeile 2',
+      grade: null,
+      location: 'FRA',
+      department: '',
+      isInternal: true,
+    })
+    const imported = importFromXml(exportToXml({ meta: META, ist, soll: ist, sollPool: [], tom: TOM }))
+    expect(flattenTree(imported.ist).find((node) => node.id === 'P010')?.title).toBe('Zeile 1 Zeile 2')
+    expect(imported.tom[0].rationale).toBe(TOM[0].rationale)
+  })
+
+  it('stellt eine leere Organisation wieder her', () => {
+    const imported = importFromXml(exportToXml({ meta: { ...META, meetingDate: '' }, ist: [], soll: [], sollPool: [], tom: [] }))
+    expect(imported).toEqual({ meta: { ...META, meetingDate: '' }, ist: [], soll: [], sollPool: [], tom: [] })
+  })
+
+  it('öffnet ältere und handgeschriebene Dateien ohne tom, sollPool und meta mit leeren Angaben', () => {
+    const imported = importFromXml(
+      '<brOrgBoard><istOrg><node id="A" name="Anna" location="Frankfurt"><node id="B" location="FRA"/></node></istOrg><sollOrg/></brOrgBoard>',
+    )
+    expect(imported.tom).toEqual([])
+    expect(imported.sollPool).toEqual([])
+    expect(imported.soll).toEqual([])
+    expect(imported.meta).toEqual({ title: '', division: '', meetingDate: '', agendaItem: '' })
+    // Ohne Attribute gelten Standardwerte; der Standort wird wie überall normalisiert, die Unterstellung folgt der Schachtelung.
+    expect(imported.ist[0]).toMatchObject({ id: 'A', location: 'FRA', isInternal: true, grade: null, isBrRelevant: true })
+    expect(imported.ist[0].children[0]).toMatchObject({ id: 'B', managerId: 'A', name: '' })
+    expect(importFromXml('<?xml version="1.0"?><brOrgBoard formatVersion="1"><istOrg/><sollOrg/></brOrgBoard>').ist).toEqual([])
+    expect(importFromXml('\uFEFF<brOrgBoard><istOrg/><sollOrg/></brOrgBoard>').ist).toEqual([])
+  })
+
+  it('liest ein ungültiges Sitzungsdatum als leer und ignoriert unbekannte Elemente', () => {
+    const imported = importFromXml(
+      '<brOrgBoard><meta><titel> Titel </titel><sitzungsdatum>morgen</sitzungsdatum></meta><zukunft x="1"/><istOrg/><sollOrg/></brOrgBoard>',
+    )
+    expect(imported.meta).toEqual({ title: 'Titel', division: '', meetingDate: '', agendaItem: '' })
+  })
+})
+
+describe('XML-Speicherung: Fehlerfälle', () => {
+  const file = (body: string, root = 'brOrgBoard') => `<${root}>${body}</${root}>`
+  const ORG = '<istOrg/><sollOrg/>'
+
+  it('weist leere, kaputte und fremde Dateien mit deutscher Meldung ab', () => {
+    expect(() => importFromXml('')).toThrow('Die XML-Datei ist leer.')
+    expect(() => importFromXml('   \n ')).toThrow('Die XML-Datei ist leer.')
+    expect(() => importFromXml('<brOrgBoard><istOrg></brOrgBoard>')).toThrow('Die Datei ist kein gültiges XML')
+    expect(() => importFromXml('kein xml')).toThrow('Die Datei ist kein gültiges XML')
+    expect(() => importFromXml(file(ORG, 'andere'))).toThrow('Das Wurzelelement muss „brOrgBoard“ heißen (gefunden: „andere“)')
+    expect(() => importFromXml('---\nist: []\n---')).toThrow('kein gültiges XML')
+  })
+
+  it('lehnt DOCTYPE und Entitäten ab', () => {
+    const bomb = '<?xml version="1.0"?><!DOCTYPE x [<!ENTITY a "aaaa">]><brOrgBoard><istOrg/><sollOrg/></brOrgBoard>'
+    expect(() => importFromXml(bomb)).toThrow('DOCTYPE- oder ENTITY-Deklaration')
+    expect(() => importFromXml('<!doctype html><brOrgBoard/>')).toThrow('DOCTYPE')
+  })
+
+  it('lehnt unbekannte Formatversionen ab', () => {
+    for (const version of ['3', '0', 'zwei', '2.5', '']) {
+      expect(() => importFromXml(`<brOrgBoard formatVersion="${version}"><istOrg/><sollOrg/></brOrgBoard>`), version).toThrow(
+        `Das Dateiformat „${version}“ wird nicht unterstützt (unterstützt: 1 bis 2)`,
+      )
+    }
+  })
+
+  it('verlangt die Abschnitte IST und SOLL', () => {
+    expect(() => importFromXml(file('<sollOrg/>'))).toThrow('In der XML-Datei fehlt der Abschnitt „istOrg“.')
+    expect(() => importFromXml(file('<istOrg/>'))).toThrow('In der XML-Datei fehlt der Abschnitt „sollOrg“.')
+  })
+
+  it('weist ungültige Werte mit Abschnitt und Stelle ab', () => {
+    const org = (attributes: string) => file(`<istOrg><node id="A" location="FRA"/><node id="B" ${attributes}/></istOrg><sollOrg/>`)
+    expect(() => importFromXml(org('grade="hoch"'))).toThrow('Abschnitt „istOrg“, Stelle 2: „grade“ muss eine ganze Zahl oder leer sein.')
+    expect(() => importFromXml(org('isInternal="vielleicht"'))).toThrow('Stelle 2: „isInternal“ muss true oder false sein.')
+    expect(() => importFromXml(org('structureRole="chef"'))).toThrow('Stelle 2: „structureRole“ muss leer oder eine der Rollen')
+    for (const fte of ['1.5', '0', '0,5', 'halb', '-1']) {
+      expect(() => importFromXml(org(`fte="${fte}"`)), fte).toThrow('Stelle 2: „fte“ muss eine Zahl von 0,1 bis 1,0 sein.')
+    }
+    expect(() => importFromXml(file('<istOrg><node location="FRA"/></istOrg><sollOrg/>'))).toThrow('Stelle 1: Das Attribut „id“ fehlt.')
+    expect(importFromXml(org('fte="1"')).ist[1]).not.toHaveProperty('fte')
+    expect(importFromXml(org('structureRole="Teamleiter" fte="0.5"')).ist[1]).toMatchObject({ structureRole: 'teamleitung', fte: 0.5 })
+  })
+
+  it('meldet doppelte Kennungen und Personalnummern wie die übrigen Importe', () => {
+    expect(() => importFromXml(file('<istOrg><node id="A"/><node id="A"/></istOrg><sollOrg/>'))).toThrow('ID „A“ ist doppelt vergeben.')
+    expect(() =>
+      importFromXml(file('<istOrg><node id="A" name="x" personnelNumber="b1"/><node id="B" name="y" personnelNumber="B1"/></istOrg><sollOrg/>')),
+    ).toThrow('Personalnummer „B1“ ist doppelt vergeben')
+  })
+
+  it('prüft Personen im Pool und Funktionsblöcke des TOM', () => {
+    const pool = (attributes: string) => file(`${ORG}<sollPool><poolPerson id="A" name="Anna"/><poolPerson ${attributes}/></sollPool>`)
+    expect(() => importFromXml(pool('id="B"'))).toThrow('Abschnitt „sollPool“, Person 2: Name oder Personalnummer fehlt.')
+    expect(() => importFromXml(pool('name="vakant"'))).toThrow('Person 2: Name oder Personalnummer fehlt.')
+    expect(() => importFromXml(pool('name="B" fte="2"'))).toThrow('Person 2: „fte“ muss eine Zahl von 0,1 bis 1,0 sein.')
+    expect(() => importFromXml(pool('name="B" transfer="ja"'))).toThrow('Person 2: „transfer“ muss true oder false sein.')
+    expect(importFromXml(pool('name="B"')).sollPool[1]).toEqual({
+      oldNodeId: '',
+      name: 'B',
+      oldTitle: '',
+      oldGrade: null,
+      oldLocation: '',
+      oldDepartment: '',
+      isInternal: true,
+    })
+
+    const tom = (items: string) => file(`${ORG}<tom>${items}</tom>`)
+    expect(() => importFromXml(tom('<capability name="x"/>'))).toThrow('Abschnitt „tom“, Funktionsblock 1: Das Attribut „id“ fehlt.')
+    expect(() => importFromXml(tom('<capability id="C"/><capability id="C"/>'))).toThrow('Funktionsblock 2: Kennung „C“ ist doppelt vergeben.')
+    expect(() => importFromXml(tom('<capability id="C" istFte="viel"/>'))).toThrow('„istFte“ muss eine Zahl von 0 bis 1000000 sein')
+    expect(() => importFromXml(tom('<capability id="C" sollCutFte="-1"/>'))).toThrow('„sollCutFte“ muss eine Zahl')
+    expect(() => importFromXml(tom('<capability id="C" targetGrade="x"/>'))).toThrow('„targetGrade“ muss eine ganze Zahl oder leer sein.')
+    expect(importFromXml(tom('<capability id="C" sollNewFte="0.1" istFte="2.456"><source id="A"/><source/></capability>')).tom).toEqual([
+      {
+        id: 'C',
+        name: '',
+        department: '',
+        location: '',
+        targetGrade: null,
+        istFte: 2.46,
+        sollKeepFte: 0,
+        sollTransferFte: 0,
+        sollCutFte: 0,
+        sollNewFte: 0.1,
+        sourceNodeIds: ['A'],
+        rationale: '',
+      },
+    ])
+  })
+})
+
+describe('xmlFileName', () => {
+  it('bildet BR-OrgBoard_<Titel>_<Datum>.xml mit Sitzungsdatum, sonst Erstellungsdatum', () => {
+    expect(xmlFileName({ ...META, title: 'Reorg Geschäftsfeld Süd/West' }, '2026-12-05')).toBe(
+      'BR-OrgBoard_Reorg-Geschaeftsfeld-Sued-West_2026-12-09.xml',
+    )
+    expect(xmlFileName({ ...META, title: '', meetingDate: '' }, '2026-12-05')).toBe('BR-OrgBoard_Reorganisation_2026-12-05.xml')
+  })
+})

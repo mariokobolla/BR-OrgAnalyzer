@@ -12,8 +12,9 @@ dist
 dist-ssr
 *.local
 
-# Personaldaten gehören nicht in dieses Repository: exportierte Vorlagen und HR-Exporte
+# Personaldaten gehören nicht in dieses Repository: exportierte Vorlagen, XML-Datenstände und HR-Exporte
 BR-Vorlage_*
+BR-OrgBoard_*.xml
 *.csv
 
 # Editor directories and files

@@ -1,0 +1,389 @@
+import type { EmployeeNode, MeetingMeta, OrgTree, PoolPerson, TomCapability } from '../types.ts'
+import { isVacant, normalizeLocation } from './betrvg.ts'
+import { FTE_MAX, FTE_MIN, formatFte, isValidFte, normalizeFte, roundFte } from './fte.ts'
+import { EMPTY_META, ISO_DATE, fileNameSlug, todayIso } from './meetingDocument.ts'
+import { STRUCTURE_ROLES, parseStructureRole } from './structureRole.ts'
+import { buildTree, type NodeRecord } from './treeEdit.ts'
+
+/**
+ * Lokale Speicherung des gesamten Datenstands als XML: Sitzungsdaten, IST- und SOLL-Organisation, Mitarbeiter-Pool und
+ * TOM in einer Datei. Gelesen und geschrieben wird über die eingebauten Browser-Schnittstellen `DOMParser`,
+ * `XMLSerializer` und `document.implementation`: Die DOM-Schnittstellen maskieren Sonderzeichen selbst, Inhalte werden
+ * nie als Text zusammengesetzt. Es werden keine Daten übertragen.
+ *
+ * ```xml
+ * <brOrgBoard formatVersion="2" createdAt="2026-12-06">
+ *   <meta><titel/><fachbereich/><sitzungsdatum/><top/></meta>
+ *   <istOrg><node id="P001" …><node id="P002" …/></node></istOrg>
+ *   <tom><capability id="CAP01" …><source id="P002"/><rationale>…</rationale></capability></tom>
+ *   <sollOrg>…</sollOrg>
+ *   <sollPool><poolPerson id="P003" …/></sollPool>
+ * </brOrgBoard>
+ * ```
+ *
+ * Die Unterstellung ergibt sich aus der Schachtelung der `node`-Elemente. Optionale Angaben stehen nur, wenn sie gesetzt
+ * sind (Personalnummer, Strukturrolle, Stellenanteil unter 1,0, Hinweis, Übergang); ältere Dateien ohne `tom` oder
+ * `sollPool` öffnen mit leerem TOM bzw. Pool.
+ */
+
+/** Version des XML-Formats (die Markdown-Vorlage trägt ihre eigene `format_version`). */
+export const XML_FORMAT_VERSION = 2
+
+const ROOT = 'brOrgBoard'
+
+/** Der gesamte Datenstand einer Sitzung. */
+export interface XmlBoardState {
+  meta: MeetingMeta
+  ist: OrgTree
+  soll: OrgTree
+  sollPool: readonly PoolPerson[]
+  tom: readonly TomCapability[]
+}
+
+/** Dateiname: BR-OrgBoard_<Titel>_<Sitzungsdatum bzw. Erstellungsdatum>.xml */
+export function xmlFileName(meta: MeetingMeta, createdAt: string = todayIso()): string {
+  const date = ISO_DATE.test(meta.meetingDate) ? meta.meetingDate : createdAt
+  return `BR-OrgBoard_${fileNameSlug(meta.title) || 'Reorganisation'}_${date}.xml`
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Export
+
+type Attributes = Record<string, string | number | boolean | null | undefined>
+
+/** Entfernt Zeichen, die XML 1.0 nicht kennt (Steuerzeichen außer Tabulator und Zeilenumbruch, einzelne Surrogate). */
+function xmlText(value: string): string {
+  let result = ''
+  for (const char of value) {
+    const code = char.codePointAt(0) ?? 0
+    const legal =
+      code === 0x9 ||
+      code === 0xa ||
+      code === 0xd ||
+      (code >= 0x20 && code <= 0xd7ff) ||
+      (code >= 0xe000 && code <= 0xfffd) ||
+      (code >= 0x10000 && code <= 0x10ffff)
+    if (legal) result += char
+  }
+  return result
+}
+
+/** Einzeiliger Attributwert: Zeilenumbrüche würde ein XML-Leser zu Leerzeichen vereinheitlichen. */
+function oneLine(value: string): string {
+  return value.replace(/\s*\r?\n\s*/g, ' ')
+}
+
+function element(doc: XMLDocument, name: string, attributes: Attributes = {}, text?: string): Element {
+  const created = doc.createElement(name)
+  for (const [key, value] of Object.entries(attributes)) {
+    if (value === undefined || value === null || value === '') continue
+    created.setAttribute(key, oneLine(xmlText(String(value))))
+  }
+  if (text !== undefined) created.appendChild(doc.createTextNode(xmlText(text)))
+  return created
+}
+
+function nodeElement(doc: XMLDocument, node: EmployeeNode): Element {
+  const created = element(doc, 'node', {
+    id: node.id,
+    personnelNumber: node.personnelNumber,
+    name: node.name,
+    title: node.title,
+    grade: node.grade,
+    location: node.location,
+    department: node.department,
+    isInternal: node.isInternal,
+    fte: node.fte,
+    structureRole: node.structureRole,
+  })
+  for (const child of node.children) created.appendChild(nodeElement(doc, child))
+  return created
+}
+
+function orgElement(doc: XMLDocument, name: string, tree: OrgTree): Element {
+  const section = element(doc, name)
+  for (const node of tree) section.appendChild(nodeElement(doc, node))
+  return section
+}
+
+function poolElement(doc: XMLDocument, pool: readonly PoolPerson[]): Element {
+  const section = element(doc, 'sollPool')
+  for (const person of pool) {
+    section.appendChild(
+      element(doc, 'poolPerson', {
+        id: person.oldNodeId,
+        personnelNumber: person.personnelNumber,
+        name: person.name,
+        oldTitle: person.oldTitle,
+        oldGrade: person.oldGrade,
+        oldLocation: person.oldLocation,
+        oldDepartment: person.oldDepartment,
+        isInternal: person.isInternal,
+        fte: person.fte,
+        note: person.note,
+        transfer: person.transfer ? true : undefined,
+      }),
+    )
+  }
+  return section
+}
+
+function tomElement(doc: XMLDocument, capabilities: readonly TomCapability[]): Element {
+  const section = element(doc, 'tom')
+  for (const capability of capabilities) {
+    const created = element(doc, 'capability', {
+      id: capability.id,
+      name: capability.name,
+      department: capability.department,
+      location: capability.location,
+      targetGrade: capability.targetGrade,
+      istFte: capability.istFte,
+      sollKeepFte: capability.sollKeepFte,
+      sollTransferFte: capability.sollTransferFte,
+      sollCutFte: capability.sollCutFte,
+      sollNewFte: capability.sollNewFte,
+    })
+    for (const id of capability.sourceNodeIds) created.appendChild(element(doc, 'source', { id }))
+    // Die Begründung kann mehrzeilig sein und steht deshalb als Text, nicht als Attribut.
+    if (capability.rationale.trim() !== '') created.appendChild(element(doc, 'rationale', {}, capability.rationale))
+    section.appendChild(created)
+  }
+  return section
+}
+
+/** Rückt die Elemente ein, damit die Datei lesbar bleibt; Elemente mit Text (z. B. `titel`) bleiben unverändert. */
+function indent(doc: XMLDocument, parent: Element, depth: number): void {
+  const children = Array.from(parent.children)
+  if (children.length === 0) return
+  for (const child of children) {
+    parent.insertBefore(doc.createTextNode(`\n${'  '.repeat(depth + 1)}`), child)
+    indent(doc, child, depth + 1)
+  }
+  parent.appendChild(doc.createTextNode(`\n${'  '.repeat(depth)}`))
+}
+
+/** Erzeugt die XML-Datei zum gesamten Datenstand: Sitzungsdaten, IST, TOM, SOLL und Mitarbeiter-Pool. */
+export function exportToXml(state: XmlBoardState, options: { createdAt?: string } = {}): string {
+  const doc = document.implementation.createDocument(null, ROOT, null)
+  const root = doc.documentElement
+  root.setAttribute('formatVersion', String(XML_FORMAT_VERSION))
+  root.setAttribute('createdAt', options.createdAt ?? todayIso())
+
+  const meta = element(doc, 'meta')
+  meta.appendChild(element(doc, 'titel', {}, state.meta.title))
+  meta.appendChild(element(doc, 'fachbereich', {}, state.meta.division))
+  meta.appendChild(element(doc, 'sitzungsdatum', {}, state.meta.meetingDate))
+  meta.appendChild(element(doc, 'top', {}, state.meta.agendaItem))
+
+  root.appendChild(meta)
+  root.appendChild(orgElement(doc, 'istOrg', state.ist))
+  root.appendChild(tomElement(doc, state.tom))
+  root.appendChild(orgElement(doc, 'sollOrg', state.soll))
+  root.appendChild(poolElement(doc, state.sollPool))
+  indent(doc, root, 0)
+
+  const body = new XMLSerializer().serializeToString(doc).replace(/^<\?xml[^>]*\?>\s*/, '')
+  return `<?xml version="1.0" encoding="UTF-8"?>\n${body}\n`
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Import
+
+const MAX_FTE_AMOUNT = 1_000_000
+
+function childElements(parent: Element, name: string): Element[] {
+  return Array.from(parent.children).filter((child) => child.localName === name)
+}
+
+function attribute(item: Element, name: string): string {
+  return (item.getAttribute(name) ?? '').trim()
+}
+
+function childText(parent: Element, name: string): string {
+  return (childElements(parent, name)[0]?.textContent ?? '').trim()
+}
+
+function readGrade(value: string, where: string, name: string): number | null {
+  if (value === '') return null
+  if (!/^\d{1,3}$/.test(value)) throw new Error(`${where}: „${name}“ muss eine ganze Zahl oder leer sein.`)
+  return Number(value)
+}
+
+function readBoolean(value: string, fallback: boolean, where: string, name: string): boolean {
+  if (value === '') return fallback
+  if (value === 'true' || value === '1') return true
+  if (value === 'false' || value === '0') return false
+  throw new Error(`${where}: „${name}“ muss true oder false sein.`)
+}
+
+/** Stellenanteil einer Stelle oder Person; Vollzeit und fehlende Angabe ergeben `undefined`. */
+function readFte(value: string, where: string): number | undefined {
+  if (value === '') return undefined
+  const number = /^\d+(?:\.\d+)?$/.test(value) ? Number(value) : Number.NaN
+  if (!isValidFte(number)) {
+    throw new Error(`${where}: „fte“ muss eine Zahl von ${formatFte(FTE_MIN)} bis ${formatFte(FTE_MAX)} sein.`)
+  }
+  return normalizeFte(number)
+}
+
+/** Stellenvolumen eines Funktionsblocks: 0 oder mehr, auf zwei Nachkommastellen gerundet; fehlende Angabe = 0. */
+function readAmount(value: string, where: string, name: string): number {
+  if (value === '') return 0
+  const number = /^\d+(?:\.\d+)?$/.test(value) ? Number(value) : Number.NaN
+  if (!Number.isFinite(number) || number > MAX_FTE_AMOUNT) {
+    throw new Error(`${where}: „${name}“ muss eine Zahl von 0 bis ${MAX_FTE_AMOUNT} sein (z. B. 2.5).`)
+  }
+  return roundFte(number)
+}
+
+function readOrg(section: Element | undefined, key: string): OrgTree {
+  if (!section) throw new Error(`In der XML-Datei fehlt der Abschnitt „${key}“.`)
+  const records: NodeRecord[] = []
+  const walk = (parent: Element, managerId: string | null) => {
+    for (const item of childElements(parent, 'node')) {
+      const where = `Abschnitt „${key}“, Stelle ${records.length + 1}`
+      const id = attribute(item, 'id')
+      if (id === '') throw new Error(`${where}: Das Attribut „id“ fehlt.`)
+      const role = parseStructureRole(attribute(item, 'structureRole'))
+      if (role === undefined) {
+        throw new Error(`${where}: „structureRole“ muss leer oder eine der Rollen ${STRUCTURE_ROLES.join(', ')} sein.`)
+      }
+      const fte = readFte(attribute(item, 'fte'), where)
+      const personnelNumber = attribute(item, 'personnelNumber')
+      records.push({
+        id,
+        name: attribute(item, 'name'),
+        ...(personnelNumber === '' ? {} : { personnelNumber }),
+        title: attribute(item, 'title'),
+        ...(role === null ? {} : { structureRole: role }),
+        ...(fte === undefined ? {} : { fte }),
+        grade: readGrade(attribute(item, 'grade'), where, 'grade'),
+        location: attribute(item, 'location'),
+        department: attribute(item, 'department'),
+        isInternal: readBoolean(attribute(item, 'isInternal'), true, where, 'isInternal'),
+        managerId,
+      })
+      walk(item, id)
+    }
+  }
+  walk(section, null)
+
+  const { tree, issues } = buildTree(records)
+  if (issues.length > 0) {
+    const details = issues.map((issue) => `Stelle ${issue.index + 1}: ${issue.message}`).join(' ')
+    throw new Error(`Abschnitt „${key}“ ist fehlerhaft. ${details}`)
+  }
+  return tree
+}
+
+function readPool(section: Element | undefined): PoolPerson[] {
+  if (!section) return []
+  return childElements(section, 'poolPerson').map((item, index): PoolPerson => {
+    const where = `Abschnitt „sollPool“, Person ${index + 1}`
+    const name = attribute(item, 'name')
+    const personnelNumber = attribute(item, 'personnelNumber')
+    if (isVacant({ name, personnelNumber })) throw new Error(`${where}: Name oder Personalnummer fehlt.`)
+    const fte = readFte(attribute(item, 'fte'), where)
+    const note = attribute(item, 'note')
+    return {
+      oldNodeId: attribute(item, 'id'),
+      name,
+      ...(personnelNumber === '' ? {} : { personnelNumber }),
+      oldTitle: attribute(item, 'oldTitle'),
+      oldGrade: readGrade(attribute(item, 'oldGrade'), where, 'oldGrade'),
+      oldLocation: normalizeLocation(attribute(item, 'oldLocation')),
+      oldDepartment: attribute(item, 'oldDepartment'),
+      isInternal: readBoolean(attribute(item, 'isInternal'), true, where, 'isInternal'),
+      ...(fte === undefined ? {} : { fte }),
+      ...(note === '' ? {} : { note }),
+      ...(readBoolean(attribute(item, 'transfer'), false, where, 'transfer') ? { transfer: true } : {}),
+    }
+  })
+}
+
+function readTom(section: Element | undefined): TomCapability[] {
+  if (!section) return []
+  const ids = new Set<string>()
+  return childElements(section, 'capability').map((item, index): TomCapability => {
+    const where = `Abschnitt „tom“, Funktionsblock ${index + 1}`
+    const id = attribute(item, 'id')
+    if (id === '') throw new Error(`${where}: Das Attribut „id“ fehlt.`)
+    if (ids.has(id)) throw new Error(`${where}: Kennung „${id}“ ist doppelt vergeben.`)
+    ids.add(id)
+    const amount = (name: string) => readAmount(attribute(item, name), where, name)
+    return {
+      id,
+      name: attribute(item, 'name'),
+      department: attribute(item, 'department'),
+      location: normalizeLocation(attribute(item, 'location')),
+      targetGrade: readGrade(attribute(item, 'targetGrade'), where, 'targetGrade'),
+      istFte: amount('istFte'),
+      sollKeepFte: amount('sollKeepFte'),
+      sollTransferFte: amount('sollTransferFte'),
+      sollCutFte: amount('sollCutFte'),
+      sollNewFte: amount('sollNewFte'),
+      sourceNodeIds: childElements(item, 'source')
+        .map((source) => attribute(source, 'id'))
+        .filter((sourceId) => sourceId !== ''),
+      rationale: childText(item, 'rationale'),
+    }
+  })
+}
+
+function readMeta(section: Element | undefined): MeetingMeta {
+  if (!section) return { ...EMPTY_META }
+  const date = childText(section, 'sitzungsdatum')
+  return {
+    title: childText(section, 'titel'),
+    division: childText(section, 'fachbereich'),
+    meetingDate: ISO_DATE.test(date) ? date : '',
+    agendaItem: childText(section, 'top'),
+  }
+}
+
+/** Liest eine mit `exportToXml` erzeugte Datei wieder ein. Wirft einen Error mit deutscher Meldung. */
+export function importFromXml(xml: string): XmlBoardState {
+  const text = xml.replace(/^\uFEFF/, '')
+  if (text.trim() === '') throw new Error('Die XML-Datei ist leer.')
+  // Entitäten und externe Definitionen kennt das Format nicht; sie abzulehnen schließt Entitätsbomben aus.
+  if (/<!DOCTYPE|<!ENTITY/i.test(text)) {
+    throw new Error('Die XML-Datei enthält eine DOCTYPE- oder ENTITY-Deklaration. Das Format erlaubt sie nicht.')
+  }
+
+  const doc = new DOMParser().parseFromString(text, 'application/xml')
+  const failure = doc.getElementsByTagName('parsererror')[0]
+  if (failure) {
+    // Die Standardtexte der Browser (Chromium) rahmen die eigentliche Fehlerstelle nur ein.
+    const detail = (failure.textContent ?? '')
+      .replace(/This page contains the following errors:/i, '')
+      .replace(/Below is a rendering of the page up to the first error\./i, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 200)
+    throw new Error(`Die Datei ist kein gültiges XML${detail === '' ? '.' : `: ${detail}`}`)
+  }
+
+  const root = doc.documentElement
+  if (!root || root.localName !== ROOT) {
+    throw new Error(
+      `Das Wurzelelement muss „${ROOT}“ heißen${root ? ` (gefunden: „${root.localName}“)` : ''}. ` +
+        'Bitte eine mit BR-OrgBoard erzeugte XML-Datei wählen.',
+    )
+  }
+  const version = root.getAttribute('formatVersion')
+  if (version !== null && (!/^\d+$/.test(version.trim()) || Number(version) < 1 || Number(version) > XML_FORMAT_VERSION)) {
+    throw new Error(
+      `Das Dateiformat „${version}“ wird nicht unterstützt (unterstützt: 1 bis ${XML_FORMAT_VERSION}). ` +
+        'Bitte BR-OrgBoard aktualisieren oder die Datei neu erzeugen.',
+    )
+  }
+
+  const section = (name: string) => childElements(root, name)[0]
+  return {
+    meta: readMeta(section('meta')),
+    ist: readOrg(section('istOrg'), 'istOrg'),
+    soll: readOrg(section('sollOrg'), 'sollOrg'),
+    sollPool: readPool(section('sollPool')),
+    tom: readTom(section('tom')),
+  }
+}

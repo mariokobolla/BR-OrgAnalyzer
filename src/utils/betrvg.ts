@@ -510,6 +510,8 @@ export function analyzeDiff(oldTree: OrgTree, newTree: OrgTree, pool: readonly P
       oldLocation: node.location,
       oldDepartment: node.department.trim(),
       isInternal: node.isInternal,
+      ...(pool[index].transfer ? { transfer: true } : {}),
+      ...(pool[index].note ? { note: pool[index].note } : {}),
     })
   })
 
@@ -540,12 +542,13 @@ export function groupFindingsByNode(findings: readonly DiffFinding[]): Map<strin
 /**
  * Verbleibsanfrage: Eigenpersonal, dessen Stelle oder Besetzung im SOLL entfällt, ohne dass es auf einer anderen
  * Stelle weitergeführt wird, oder das im Mitarbeiter-Pool ohne Planstelle geführt wird. Bekannte Externe zählen
- * nicht, weil sie nicht in einem Arbeitsverhältnis zum Arbeitgeber stehen. Wer im Pool liegt, zählt nur dort: Der
- * Wegfall seiner bisherigen Stelle ist dann keine eigene Verbleibsanfrage (`personInPool`).
+ * nicht, weil sie nicht in einem Arbeitsverhältnis zum Arbeitgeber stehen, ebenso wenig Personen im Pool, die im
+ * Betriebsübergang (§ 613a BGB) übergehen (`transfer`): Ein Übergang ist kein Personalabbau. Wer im Pool liegt, zählt
+ * nur dort: Der Wegfall seiner bisherigen Stelle ist dann keine eigene Verbleibsanfrage (`personInPool`).
  * @param oldById Stellen des IST-Zustands; bei „Besetzung entfällt“ steht dort die bisherige Besetzung der Stelle
  */
 export function isStaffReduction(finding: DiffFinding, oldById: ReadonlyMap<string, EmployeeNode>): boolean {
-  if (finding.kind === 'VERBLEIB_POOL') return finding.isInternal
+  if (finding.kind === 'VERBLEIB_POOL') return finding.isInternal && finding.transfer !== true
   return (
     finding.kind === 'WEGFALL' &&
     !finding.personInPool &&
@@ -592,7 +595,8 @@ export interface ContinuedEmployment {
  */
 export function checkContinuedEmployment(findings: readonly DiffFinding[], newTree: OrgTree): ContinuedEmployment | null {
   const poolPersons = findings.filter(
-    (finding) => finding.kind === 'VERBLEIB_POOL' && finding.brRelevant && finding.isInternal,
+    (finding) =>
+      finding.kind === 'VERBLEIB_POOL' && finding.brRelevant && finding.isInternal && finding.transfer !== true,
   ).length
   const vacancies = flattenTree(newTree).filter((node) => isVacant(node) && node.isInternal).length
   if (poolPersons === 0 || vacancies === 0) return null

@@ -21,7 +21,7 @@ import {
   type IRunOptions,
   type ParagraphChild,
 } from 'docx'
-import type { DiffResult, MeetingMeta, OrgTree } from '../types.ts'
+import type { DiffResult, MeetingMeta, OrgTree, TomCapability } from '../types.ts'
 import { downloadBlob } from './download.ts'
 import { SEVERITY_LABELS } from './governanceCheck.ts'
 import {
@@ -32,6 +32,7 @@ import {
   NOTE_LINES,
   SECTION_TITLES,
   SPAN_COLUMNS,
+  TOM_COLUMNS,
   VACANCY_COLUMNS,
   agendaLabel,
   buildMeetingDocument,
@@ -493,6 +494,59 @@ function governanceSection(document: MeetingDocument): Block[] {
   return blocks
 }
 
+/** Abschnitt „TOM- und FTE-Bilanz“: Tabelle mit Summenzeile, Hinweis zu Betriebsänderung und Sozialplan; sonst nichts. */
+function tomSection(document: MeetingDocument): Block[] {
+  const { tom } = document
+  if (!tom) return []
+
+  const widths = [2700, 800, 900, 900, 900, 800, CONTENT_WIDTH - 7000]
+  const numbers = (row: (typeof tom.rows)[number], fill?: string, bold = false) => [
+    cell(row.istFte, widths[1], { center: true, fill, bold }),
+    cell(row.keepFte, widths[2], { center: true, fill, bold }),
+    cell(row.transferFte, widths[3], { center: true, fill, bold }),
+    cell(row.cutFte, widths[4], { center: true, fill, bold }),
+    cell(row.newFte, widths[5], { center: true, fill, bold }),
+  ]
+  const blocks: Block[] = [
+    heading(document.titles.tom, 1),
+    para([run(DOCUMENT_TEXT.tomIntro, { italics: true, color: MUTED })], { spacing: { after: 100 } }),
+    grid(widths, [
+      headerRow(TOM_COLUMNS, widths),
+      ...tom.rows.map(
+        (row) =>
+          new TableRow({
+            cantSplit: true,
+            children: [cell(row.name, widths[0]), ...numbers(row), cell(row.rationale, widths[6])],
+          }),
+      ),
+      new TableRow({
+        cantSplit: true,
+        children: [
+          cell(tom.total.name, widths[0], { fill: LABEL_FILL, bold: true }),
+          ...numbers(tom.total, LABEL_FILL, true),
+          cell('', widths[6], { fill: LABEL_FILL }),
+        ],
+      }),
+    ]),
+  ]
+  if (tom.alert) {
+    blocks.push(
+      // Gelber Kasten wie in der Vorschau; zwischen zwei Tabellen braucht Word einen Absatz, sonst verschmelzen sie.
+      para([run('', { size: 2 })], { spacing: { after: 120 } }),
+      box([para([run(`${tom.alert.title}: `, { bold: true, color: AMBER }), run(tom.alert.detail)])], AMBER_FILL, AMBER),
+    )
+  }
+  if (tom.unbalanced.length > 0) {
+    blocks.push(
+      para([run(`${DOCUMENT_TEXT.tomUnbalanced}: `, { bold: true }), run(tom.unbalanced.join('; '))], {
+        spacing: { before: 120 },
+      }),
+    )
+  }
+  blocks.push(para([run(DOCUMENT_TEXT.tomNote, { italics: true, color: MUTED })], { spacing: { before: 120 } }))
+  return blocks
+}
+
 function treeSection(document: MeetingDocument): Block[] {
   const texts = [...document.tree]
   if (document.removed.length > 0) texts.push('', DOCUMENT_TEXT.removedTitle, ...document.removed)
@@ -513,19 +567,19 @@ function treeSection(document: MeetingDocument): Block[] {
   })
 
   return [
-    heading(SECTION_TITLES.tree, 1, true),
+    heading(document.titles.tree, 1, true),
     box(lines, 'F8FAFC'),
     para([run(DOCUMENT_TEXT.treeLegend, { size: SIZE.small, color: MUTED })], { spacing: { before: 100 } }),
   ]
 }
 
-function notesSection(): Block[] {
+function notesSection(document: MeetingDocument): Block[] {
   // Ohne „between“ zieht Word gleich gerahmte Absätze zu einem Block mit einer einzigen Linie zusammen.
   const ruled = Array.from({ length: NOTE_LINES }, () =>
     para('', { spacing: { before: 280, after: 0 }, border: { bottom: LINE, between: LINE } }),
   )
   return [
-    heading(SECTION_TITLES.notes, 1),
+    heading(document.titles.notes, 1),
     para([run(DOCUMENT_TEXT.notesHint, { italics: true, color: MUTED })]),
     ...ruled,
     para([run(DOCUMENT_TEXT.disclaimer, { italics: true, size: SIZE.small, color: MUTED })], {
@@ -583,23 +637,25 @@ export function buildWordDocument(document: MeetingDocument): Document {
           ...spanSection(document),
           ...hintSection(document),
           ...governanceSection(document),
+          ...tomSection(document),
           ...treeSection(document),
-          ...notesSection(),
+          ...notesSection(document),
         ],
       },
     ],
   })
 }
 
-/** Erzeugt die Word-Datei als Blob. */
+/** Erzeugt die Word-Datei als Blob. Mit `tom` enthält sie den Abschnitt „TOM- und FTE-Bilanz“. */
 export function createWordBlob(
   ist: OrgTree,
   soll: OrgTree,
   diff: DiffResult,
   meta: MeetingMeta,
   createdAt?: string,
+  tom?: readonly TomCapability[],
 ): Promise<Blob> {
-  return Packer.toBlob(buildWordDocument(buildMeetingDocument(ist, soll, diff, { meta, createdAt })))
+  return Packer.toBlob(buildWordDocument(buildMeetingDocument(ist, soll, diff, { meta, createdAt, tom })))
 }
 
 /** Lädt die Beschlussvorlage als BR-Vorlage_<Titel>_<Datum>.docx herunter und gibt den Dateinamen zurück. */
@@ -608,8 +664,9 @@ export async function downloadWordDocument(
   soll: OrgTree,
   diff: DiffResult,
   meta: MeetingMeta,
+  tom?: readonly TomCapability[],
 ): Promise<string> {
   const fileName = meetingFileName(meta, undefined, 'docx')
-  downloadBlob(fileName, await createWordBlob(ist, soll, diff, meta))
+  downloadBlob(fileName, await createWordBlob(ist, soll, diff, meta, undefined, tom))
   return fileName
 }

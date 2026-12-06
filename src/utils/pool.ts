@@ -37,6 +37,7 @@ function toPoolPerson(node: EmployeeNode, soll: OrgTree, ist: OrgTree): PoolPers
     oldLocation: position.location,
     oldDepartment: effectiveDepartments(origin ? ist : soll).get(position.id) ?? '',
     isInternal: node.isInternal,
+    ...(node.fte !== undefined ? { fte: node.fte } : {}),
   }
 }
 

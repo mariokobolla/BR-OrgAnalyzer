@@ -174,6 +174,42 @@ P001; Anna; Bereichsleitung; FRA
   })
 })
 
+describe('Stellenanteil (FTE)', () => {
+  it('wird nur bei Teilzeit gespeichert und auf zwei Nachkommastellen gerundet', () => {
+    const half = updateNode(TREE, 'P002', { fte: 0.5 })
+    expect(nodeOf(half, 'P002').fte).toBe(0.5)
+    expect(nodeOf(half, 'P001')).not.toHaveProperty('fte')
+    expect(nodeOf(updateNode(TREE, 'P002', { fte: 0.504 }), 'P002').fte).toBe(0.5)
+    // Vollzeit, „kein Wert“ und ungültige Werte entfernen das Feld wieder.
+    for (const value of [1, undefined, 0, 1.5, Number.NaN, '0,5' as never]) {
+      expect(nodeOf(updateNode(half, 'P002', { fte: value }), 'P002'), String(value)).not.toHaveProperty('fte')
+    }
+  })
+
+  it('bleibt beim Anlegen sowie beim Umwandeln in Datensätze und zurück erhalten', () => {
+    const added = addNode(TREE, 'P001', 'P006', { ...ATTRIBUTES, fte: 0.6 })
+    expect(nodeOf(added, 'P006').fte).toBe(0.6)
+    expect(nodeOf(addNode(TREE, 'P001', 'P006', { ...ATTRIBUTES, fte: 1 }), 'P006')).not.toHaveProperty('fte')
+
+    const records = toRecords(added)
+    expect(records.find((record) => record.id === 'P006')?.fte).toBe(0.6)
+    expect(records.find((record) => record.id === 'P001')).not.toHaveProperty('fte')
+    expect(buildTree(records).tree).toEqual(added)
+  })
+
+  it('bleibt bei der Besetzung einer Vakanz an der Stelle, nicht an der Person', () => {
+    const staffing = parseQuickInput(`
+P001; Anna; Bereichsleitung; FRA
+  P002; Bernd; Sachbearbeiter; FRA
+  P003; N.N.; Sachbearbeiter; FRA
+`).tree
+    const withShares = updateNode(updateNode(staffing, 'P002', { fte: 0.5 }), 'P003', { fte: 0.8 })
+    const filled = fillVacancy(withShares, 'P002', 'P003', { backfill: true })
+    expect(nodeOf(filled, 'P003')).toMatchObject({ name: 'Bernd', fte: 0.8 })
+    expect(nodeOf(filled, 'P002')).toMatchObject({ name: '', fte: 0.5 })
+  })
+})
+
 describe('canFillVacancy und fillVacancy', () => {
   const STAFFING = parseQuickInput(`
 P001; Anna; Bereichsleitung; FRA; 14; PWM

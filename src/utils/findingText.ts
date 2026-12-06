@@ -148,6 +148,18 @@ const POOL_EXTERNAL_ASSESSMENT =
   '(§ 92 BetrVG) und sich über den Fremdpersonaleinsatz unterrichten lassen (§ 80 Abs. 2 BetrVG). Externe zählen ' +
   'nicht beim Personalabbau.'
 
+const POOL_TRANSFER_ASSESSMENT =
+  'Person ohne Planstelle im SOLL, Übergang im Betriebsübergang vorgesehen (§ 613a BGB): Der Arbeitgeber muss die ' +
+  'Beschäftigten vor dem Übergang unterrichten (§ 613a Abs. 5 BGB); sie können dem Übergang widersprechen (§ 613a ' +
+  'Abs. 6 BGB). Ein Übergang ist kein Personalabbau und zählt nicht als Verbleibsanfrage; ob eine Betriebsänderung ' +
+  'vorliegt (Spaltung, § 111 BetrVG), prüfen.'
+
+/** Bewertung einer Person im Pool; ein Hinweis zum Grund (z. B. aus der TOM-Planung) steht vorn. */
+function poolAssessment(finding: PoolFinding): string {
+  const base = finding.transfer ? POOL_TRANSFER_ASSESSMENT : finding.isInternal ? POOL_ASSESSMENT : POOL_EXTERNAL_ASSESSMENT
+  return finding.note ? `${finding.note} ${base}` : base
+}
+
 const POOL_DEPARTURE_ASSESSMENT =
   'Die bisherige Besetzung ist ohne Planstelle im Mitarbeiter-Pool geführt. Die Verbleibsanfrage und die Zählung beim ' +
   'Personalabbau stehen beim Eintrag der Person im Pool.'
@@ -412,16 +424,18 @@ export function describeFinding(finding: DiffFinding, oldById: NodeIndex, newByI
     case 'VERBLEIB_POOL':
       return {
         measure: 'Mitarbeiter-Pool',
-        badge: 'Im Pool – Verbleib ungeklärt',
-        reason: 'Person ohne Planstelle / Verbleib ungeklärt',
+        badge: finding.transfer ? 'Im Pool – Übergang vorgesehen (§ 613a BGB)' : 'Im Pool – Verbleib ungeklärt',
+        reason: finding.transfer
+          ? 'Person ohne Planstelle, Übergang im Betriebsübergang vorgesehen'
+          : 'Person ohne Planstelle / Verbleib ungeklärt',
         before: `bisher ${formerPositionLabel({
           oldNodeId: finding.nodeId,
           oldTitle: finding.oldTitle,
           oldGrade: finding.oldGrade,
           oldLocation: finding.oldLocation,
         })}`,
-        after: 'ohne Planstelle, Verbleib ungeklärt',
-        assessment: finding.isInternal ? POOL_ASSESSMENT : POOL_EXTERNAL_ASSESSMENT,
+        after: finding.transfer ? 'ohne Planstelle, Übergang vorgesehen' : 'ohne Planstelle, Verbleib ungeklärt',
+        assessment: poolAssessment(finding),
       }
   }
 }

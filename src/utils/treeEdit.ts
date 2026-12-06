@@ -1,5 +1,6 @@
 import type { EmployeeNode, OrgTree } from '../types.ts'
 import { isBrLocation, isVacancyMarker, isVacant, normalizeLocation, normalizePersonnelNumber } from './betrvg.ts'
+import { normalizeFte } from './fte.ts'
 import { isStructureRole } from './structureRole.ts'
 import { flattenTree, isInSubtree } from './tree.ts'
 
@@ -9,7 +10,7 @@ export type NodeRecord = Omit<EmployeeNode, 'children' | 'isBrRelevant'>
 /** Bearbeitbare fachliche Attribute einer Stelle. */
 export type NodeAttributes = Pick<
   EmployeeNode,
-  'name' | 'personnelNumber' | 'title' | 'structureRole' | 'grade' | 'location' | 'department' | 'isInternal'
+  'name' | 'personnelNumber' | 'title' | 'structureRole' | 'fte' | 'grade' | 'location' | 'department' | 'isInternal'
 >
 
 export interface BuildIssue {
@@ -40,6 +41,10 @@ function normalizeTree(tree: OrgTree): OrgTree {
       node.title = node.title.trim()
       // Ohne gültige Strukturrolle gilt „automatisch aus dem Titel ableiten“: Das Feld fehlt dann ganz.
       if (!isStructureRole(node.structureRole)) delete node.structureRole
+      // Ebenso der Stellenanteil: Nur ein gültiger, von 1,0 abweichender Wert wird gespeichert.
+      const fte = normalizeFte(node.fte)
+      if (fte === undefined) delete node.fte
+      else node.fte = fte
       node.location = normalizeLocation(node.location)
       node.isBrRelevant = isBrLocation(node.location)
       const department = node.department.trim()
@@ -151,6 +156,8 @@ export function toRecords(tree: OrgTree): NodeRecord[] {
     title: node.title,
     // Nur gesetzte Strukturrollen aufnehmen, damit Datensätze ohne sie unverändert bleiben.
     ...(node.structureRole ? { structureRole: node.structureRole } : {}),
+    // Ebenso der Stellenanteil: Er steht nur bei Teilzeitstellen im Datensatz.
+    ...(node.fte !== undefined ? { fte: node.fte } : {}),
     grade: node.grade,
     location: node.location,
     department: node.department,

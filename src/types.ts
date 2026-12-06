@@ -35,6 +35,11 @@ export interface EmployeeNode {
    * Stellenbezeichnung ab (siehe structureRoleOf in utils/structureRole.ts) und nutzt sonst Näherungen.
    */
   structureRole?: StructureRole
+  /**
+   * Stellenanteil in FTE (0,1 bis 1,0); optional. Fehlt er, gilt 1,0 (Vollzeit). Nur ein von 1,0 abweichender Wert wird
+   * gespeichert, siehe utils/fte.ts. Grundlage der FTE-Bilanz im TOM-Designer.
+   */
+  fte?: number
   /** Eingruppierung; null = keine Angabe (z. B. AT) */
   grade: number | null
   location: LocationCode
@@ -69,6 +74,16 @@ export interface PoolPerson {
   /** Wirksame Abteilung der bisherigen Stelle */
   oldDepartment: string
   isInternal: boolean
+  /** Stellenanteil der bisherigen Stelle in FTE; fehlt er, gilt 1,0, siehe EmployeeNode.fte */
+  fte?: number
+  /** Hinweis zum Grund, z. B. aus der TOM-Planung: Abbau, Übergang, Neubewerbung; erscheint im Pool und in der Vorlage */
+  note?: string
+  /**
+   * Die Person geht nach der Planung im Betriebsübergang (§ 613a BGB) an eine andere Gesellschaft über. Sie liegt im Pool,
+   * weil sie im SOLL keine Planstelle hat, zählt aber weder als Verbleibsanfrage noch für die Weiterbeschäftigungsprüfung:
+   * Ein Übergang ist kein Personalabbau.
+   */
+  transfer?: boolean
 }
 
 export type TransferReason = 'MANAGER_WECHSEL' | 'ABTEILUNGS_WECHSEL' | 'STANDORT_WECHSEL' | 'STELLEN_WECHSEL'
@@ -163,6 +178,10 @@ export interface PoolFinding extends FindingBase {
   oldLocation: string
   oldDepartment: string
   isInternal: boolean
+  /** Nur gesetzt, wenn die Person im Betriebsübergang übergeht: keine Verbleibsanfrage, siehe PoolPerson.transfer */
+  transfer?: boolean
+  /** Nur gesetzt mit Hinweis zum Grund, siehe PoolPerson.note */
+  note?: string
 }
 
 /** Externe Besetzung kommt hinzu oder ersetzt Eigenpersonal – Unterrichtung (§ 80 Abs. 2 BetrVG), Personalplanung (§ 92 BetrVG) */
@@ -259,4 +278,54 @@ export interface MeetingMeta {
   meetingDate: string
   /** Tagesordnungspunkt, z. B. '4.1 Reorganisation Business Services' */
   agendaItem: string
+}
+
+/**
+ * Funktionsblock (Capability) im Target Operating Model (TOM): eine Aufgabe einer Abteilung an einem Standort mit ihrem
+ * Stellenvolumen in FTE. Der IST-Teil ergibt sich aus dem Organigramm (`reverseEngineerTom`), der SOLL-Teil ist die
+ * Planung: Wie viele FTE bleiben in der Bank SE, gehen im Betriebsübergang (§ 613a BGB) an die Käufer-Gesellschaft über
+ * oder fallen weg, und wie viele kommen neu hinzu? Alle FTE-Werte sind auf zwei Nachkommastellen gerundet.
+ */
+export interface TomCapability {
+  /** Eindeutige Kennung, z. B. 'CAP01' */
+  id: string
+  /** Funktionsblock bzw. Aufgabe, z. B. 'Inlands- & SEPA-Zahlungsverkehr' */
+  name: string
+  /** Abteilung des Funktionsblocks; leer = ohne Abteilung */
+  department: string
+  location: LocationCode
+  /** Grade für neu geschaffene Stellen des Funktionsblocks; null = keine Angabe */
+  targetGrade: number | null
+  /** Stellenvolumen im IST: Summe der FTE der zugeordneten Stellen (`sourceNodeIds`), vakante eingeschlossen */
+  istFte: number
+  /** SOLL: bleibt in der Bank SE (Alt-AG) */
+  sollKeepFte: number
+  /** SOLL: geht im Betriebsübergang (§ 613a BGB) an die Käufer-Gesellschaft über */
+  sollTransferFte: number
+  /** SOLL: fällt netto weg (Abbau) */
+  sollCutFte: number
+  /** SOLL: geplanter Aufbau neuer FTE (neue Stellen, § 93 BetrVG) */
+  sollNewFte: number
+  /** Stellen des IST, aus denen der Funktionsblock besteht; leer bei einem von Hand angelegten Funktionsblock */
+  sourceNodeIds: string[]
+  /** Begründung bzw. Anmerkung zur Planung */
+  rationale: string
+}
+
+/** FTE-Bilanz des TOM, siehe `summarizeTom` in utils/tom.ts. */
+export interface TomSummary {
+  /** Summe des IST-Volumens aller Funktionsblöcke */
+  istFte: number
+  keepFte: number
+  transferFte: number
+  cutFte: number
+  newFte: number
+  /** Stellenvolumen der Bank SE im SOLL: Verbleib plus Aufbau */
+  sollFte: number
+  /** IST-FTE ohne Zuordnung (> 0) bzw. mehr zugeordnet als vorhanden (< 0), summiert über alle Funktionsblöcke */
+  differenceFte: number
+  /** Funktionsblöcke, deren Verbleib, Übergang und Abbau nicht dem IST-Volumen entsprechen */
+  unbalancedIds: string[]
+  /** Betriebsänderung bzw. Sozialplan prüfen: Abbau, Übergang oder weniger Stellenvolumen in der Bank SE als im IST */
+  socialPlanAlert: boolean
 }

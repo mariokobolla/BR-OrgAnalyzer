@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import type { MeetingMeta, OrgTree, PoolPerson } from '../types.ts'
+import type { MeetingMeta, OrgTree, PoolPerson, TomCapability } from '../types.ts'
+import { SAMPLE_HYBRID_BANK } from '../sampleData.ts'
 import { analyzeDiff } from './betrvg.ts'
 import { exportToMeetingMarkdown, importFromMeetingMarkdown } from './markdownExport.ts'
 import { meetingFileName } from './meetingDocument.ts'
 import { releasePerson } from './pool.ts'
 import { parseQuickInput } from './quickInput.ts'
 import { IST, META, buildSoll } from './testScenario.ts'
+import { applyTomToSoll } from './tom.ts'
 import { flattenTree } from './tree.ts'
 import { addNode, removeNode, updateNode } from './treeEdit.ts'
 
@@ -66,6 +68,24 @@ describe('exportToMeetingMarkdown', () => {
 
     // Ohne gesetzte Rolle bleibt das Frontmatter unverändert, ältere Dateien bleiben lesbar.
     expect(exportMarkdown(IST, buildSoll())).not.toContain('strukturrolle')
+  })
+
+  it('übernimmt den Stellenanteil ins Frontmatter, aber nur bei Teilzeit', () => {
+    let ist = updateNode(IST, 'P003', { fte: 0.5 })
+    ist = updateNode(ist, 'P004', { fte: 0.75 })
+    const soll = updateNode(updateNode(ist, 'P003', { fte: 1 }), 'P004', { fte: 0.6 })
+
+    const markdown = exportMarkdown(ist, soll)
+    expect(markdown).toContain('fte: 0.5')
+    expect(markdown).toContain('fte: 0.75')
+    expect(markdown).toContain('fte: 0.6')
+    const imported = importFromMeetingMarkdown(markdown)
+    expect(imported.ist).toEqual(ist)
+    expect(imported.soll).toEqual(soll)
+    expect(flattenTree(imported.soll).find((node) => node.id === 'P003')).not.toHaveProperty('fte')
+
+    // Ohne Teilzeit bleibt das Frontmatter unverändert, ältere Dateien bleiben lesbar.
+    expect(exportMarkdown(IST, buildSoll())).not.toContain('fte')
   })
 
   it('stellt eine leere Organisation wieder her', () => {
@@ -336,6 +356,19 @@ describe('Mitarbeiter-Pool in Datei und Beschlussvorlage', () => {
     expect(importFromMeetingMarkdown(markdown).sollPool).toEqual(people)
   })
 
+  it('übernimmt Stellenanteil, Hinweis und Übergang (§ 613a BGB) nur, wenn sie gesetzt sind', () => {
+    const people: PoolPerson[] = [
+      { ...KARL, isInternal: true, fte: 0.5, note: 'Abbau lt. SOLL-TOM: „Inland, SEPA“', transfer: true },
+      { ...KARL, name: 'Lena', isInternal: true },
+    ]
+    const markdown = exportWithPool(IST, people)
+
+    expect(markdown).toContain('fte: 0.5, notiz: "Abbau lt. SOLL-TOM: „Inland, SEPA“", uebergang: true }')
+    expect(markdown.match(/uebergang/g)).toHaveLength(1)
+    expect(importFromMeetingMarkdown(markdown).sollPool).toEqual(people)
+    expect(exportWithPool(IST, [KARL])).not.toMatch(/fte|notiz|uebergang/)
+  })
+
   it('schreibt ohne Pool kein soll_pool; ältere Dateien öffnen unverändert mit leerem Pool', () => {
     const markdown = exportMarkdown(IST, buildSoll())
 
@@ -450,6 +483,167 @@ describe('importFromMeetingMarkdown', () => {
     expect(() => importFromMeetingMarkdown(file('Chef'))).toThrow(
       'Abschnitt „ist“, Eintrag 1: „strukturrolle“ muss leer oder eine der Rollen',
     )
+  })
+
+  it('liest den Stellenanteil als Zahl und weist ungültige Werte mit Eintrag ab', () => {
+    const file = (fte: string, section = 'ist') =>
+      `---\n${section}:\n  - { id: A, standort: FRA, titel: Leitung, fte: ${fte} }\n${section === 'ist' ? 'soll: []' : 'ist: []'}\n---\n`
+    expect(importFromMeetingMarkdown(file('0.5')).ist[0].fte).toBe(0.5)
+    expect(importFromMeetingMarkdown(file('1')).ist[0]).not.toHaveProperty('fte')
+    expect(importFromMeetingMarkdown(file('')).ist[0]).not.toHaveProperty('fte')
+    for (const invalid of ['0', '1.5', '"0,5"', 'halb']) {
+      expect(() => importFromMeetingMarkdown(file(invalid)), invalid).toThrow(
+        'Abschnitt „ist“, Eintrag 1: „fte“ muss eine Zahl von 0,1 bis 1,0 sein.',
+      )
+    }
+    expect(() => importFromMeetingMarkdown(file('2', 'soll'))).toThrow('Abschnitt „soll“, Eintrag 1: „fte“ muss')
+    expect(() =>
+      importFromMeetingMarkdown('---\nist: []\nsoll: []\nsoll_pool:\n  - { name: Anna, fte: 3 }\n---\n'),
+    ).toThrow('Abschnitt „soll_pool“, Eintrag 1: „fte“ muss eine Zahl von 0,1 bis 1,0 sein.')
+  })
+
+  it('liest das TOM nachsichtig und weist fehlerhafte Einträge mit Nummer ab', () => {
+    const file = (tom: string) => `---\nist: []\nsoll: []\ntom:${tom}\n---\n`
+
+    expect(importFromMeetingMarkdown(file('\n  - { id: C1, name: Block, standort: Frankfurt, verbleib_fte: 2.456, stellen: [A, 7, ""] }')).tom).toEqual([
+      {
+        id: 'C1',
+        name: 'Block',
+        department: '',
+        location: 'FRA',
+        targetGrade: null,
+        istFte: 0,
+        sollKeepFte: 2.46,
+        sollTransferFte: 0,
+        sollCutFte: 0,
+        sollNewFte: 0,
+        sourceNodeIds: ['A', '7'],
+        rationale: '',
+      },
+    ])
+    expect(importFromMeetingMarkdown('---\nist: []\nsoll: []\ntom:\n---\n').tom).toEqual([])
+    expect(() => importFromMeetingMarkdown(file(' 5'))).toThrow('„tom“ keine Liste')
+    expect(() => importFromMeetingMarkdown(file('\n  - Block'))).toThrow('Abschnitt „tom“, Eintrag 1: kein gültiger Datensatz.')
+    expect(() => importFromMeetingMarkdown(file('\n  - { name: x }'))).toThrow('Abschnitt „tom“, Eintrag 1: „id“ fehlt.')
+    expect(() => importFromMeetingMarkdown(file('\n  - { id: A }\n  - { id: A }'))).toThrow('Eintrag 2: Kennung „A“ ist doppelt vergeben.')
+    expect(() => importFromMeetingMarkdown(file('\n  - { id: A, abbau_fte: -1 }'))).toThrow('„abbau_fte“ muss eine Zahl von 0 bis 1000000 sein.')
+    expect(() => importFromMeetingMarkdown(file('\n  - { id: A, ist_fte: viel }'))).toThrow('„ist_fte“ muss eine Zahl')
+    expect(() => importFromMeetingMarkdown(file('\n  - { id: A, grade: hoch }'))).toThrow('„grade“ muss eine Zahl oder leer sein.')
+    expect(() => importFromMeetingMarkdown(file('\n  - { id: A, stellen: X }'))).toThrow('„stellen“ muss eine Liste sein.')
+  })
+})
+
+describe('TOM- und FTE-Bilanz in Datei und Beschlussvorlage', () => {
+  const { ist, tom } = SAMPLE_HYBRID_BANK
+  const preserved = applyTomToSoll(ist, tom, { mode: 'preserve' })
+  const render = (soll: OrgTree, pool: readonly PoolPerson[], capabilities: readonly TomCapability[] = tom) =>
+    exportToMeetingMarkdown(ist, soll, analyzeDiff(ist, soll, pool), { meta: META, createdAt: '2026-12-05', tom: capabilities })
+
+  it('speichert das TOM als tom im Frontmatter und stellt es beim Öffnen wieder her', () => {
+    const markdown = render(preserved.soll, preserved.sollPool)
+
+    expect(markdown).toContain('tom:\n  - { id: CAP01, name: Steuerung & Führung Zahlungsverkehr, abteilung: Zahlungsverkehr, standort: FRA, grade: 12, ist_fte: 1,')
+    const imported = importFromMeetingMarkdown(markdown)
+    expect(imported.tom).toEqual(tom)
+    expect(imported.soll).toEqual(preserved.soll)
+    expect(imported.sollPool).toEqual(preserved.sollPool)
+    expect(imported.ist).toEqual(ist)
+  })
+
+  it('schreibt ohne TOM weder tom noch Abschnitt, die Nummerierung bleibt wie bisher', () => {
+    const markdown = render(ist, [], [])
+
+    expect(markdown).not.toContain('tom:')
+    expect(markdown).not.toContain('TOM')
+    expect(markdown).toContain('## 7. Organisationsstruktur (SOLL-Zustand)')
+    expect(markdown).toContain('## 8. Notizen aus der BR-Sitzung')
+    expect(importFromMeetingMarkdown(markdown).tom).toEqual([])
+    // Ohne die Option sieht die Vorlage ebenso aus.
+    expect(exportToMeetingMarkdown(ist, ist, analyzeDiff(ist, ist), { meta: META, createdAt: '2026-12-05' })).toBe(markdown)
+  })
+
+  it('führt den Abschnitt 7 mit Tabelle, Summenzeile und Hinweis zu Sozialplan und Auswahlrichtlinien', () => {
+    const markdown = render(preserved.soll, preserved.sollPool)
+
+    expect(markdown).toContain('## 7. TOM- und FTE-Bilanz (Makro-Übersicht §§ 111, 112 BetrVG / § 613a BGB)')
+    expect(markdown).toContain(
+      '| Funktionsblock | IST-FTE | Verbleib Bank SE | Übergang § 613a | Netto-Abbau | Aufbau | Begründung |\n' +
+        '| --- | ---: | ---: | ---: | ---: | ---: | --- |\n' +
+        '| Steuerung & Führung Zahlungsverkehr (Zahlungsverkehr, FRA) | 1,0 | 1,0 | 0,0 | 0,0 | 0,0 | Die Gruppenleitung bleibt bestehen. |\n' +
+        '| Inlands- & SEPA-Zahlungsverkehr (Zahlungsverkehr, FRA) | 4,0 | 3,0 | 0,0 | 1,0 | 0,0 | Geringeres Transaktionsvolumen nach dem Verkauf des Kreditgeschäfts. |\n' +
+        '| Kredit- & Darlehensabwicklung ZV (Zahlungsverkehr, FRA) | 3,0 | 0,0 | 2,0 | 1,0 | 0,0 | 2,0 FTE gehen im Betriebsübergang (§ 613a BGB) an die Käufer-Gesellschaft (NewCo) über; 1,0 FTE Synergieeffekt. |\n' +
+        '| Auslands-ZV & SWIFT (Zahlungsverkehr, FRA) | 2,0 | 2,0 | 0,0 | 0,0 | 0,0 | Kernfunktion der verbleibenden Bank. |\n' +
+        '| **Summe** | **10,0** | **6,0** | **2,0** | **2,0** | **0,0** |  |',
+    )
+    expect(markdown).toContain(
+      '> **Betriebsänderung / Sozialplan prüfen (§§ 111, 112 BetrVG, § 95 Auswahlrichtlinien):** Den 10,0 IST-FTE stehen ' +
+        'nur 6,0 Verbleib-FTE in Bank SE gegenüber (2,0 Abbau, 2,0 Übergang § 613a). Ein erzwungenes Bewerbungsverfahren ' +
+        'ersetzt keine Sozialauswahl (§ 1 Abs. 3 KSchG).',
+    )
+    expect(markdown).toContain('Auswahlrichtlinien (§ 95 BetrVG) und bei Kündigungen die Sozialauswahl (§ 1 Abs. 3 KSchG)')
+    // Der Abschnitt folgt auf die Bank-Governance; Organigramm und Notizen rücken auf 8 und 9.
+    const positions = [
+      '## 6. Prüfung interne Bank-Governance',
+      '## 7. TOM- und FTE-Bilanz',
+      '## 8. Organisationsstruktur (SOLL-Zustand)',
+      '## 9. Notizen aus der BR-Sitzung',
+    ].map((title) => markdown.indexOf(title))
+    expect(positions.every((position) => position > 0)).toBe(true)
+    expect(positions).toEqual([...positions].sort((a, b) => a - b))
+    expect(markdown).not.toContain('## 7. Organisationsstruktur')
+  })
+
+  it('nennt die Bilanz in der Management Summary und lässt den Hinweis ohne Anlass weg', () => {
+    expect(render(preserved.soll, preserved.sollPool)).toContain(
+      '- **TOM- und FTE-Bilanz (Makro-Übersicht):** IST 10,0 FTE → Verbleib Bank SE 6,0, Übergang § 613a 2,0, Abbau 2,0 – siehe Abschnitt 7',
+    )
+
+    // Alles bleibt, dazu ein Aufbau: kein Sozialplan-Anlass, aber der Aufbau steht in der Summary.
+    const growth = tom.map((capability) => ({ ...capability, sollKeepFte: capability.istFte, sollTransferFte: 0, sollCutFte: 0 }))
+    const markdown = render(ist, [], [{ ...growth[0], sollNewFte: 1.5 }, ...growth.slice(1)])
+    expect(markdown).toContain('IST 10,0 FTE → Verbleib Bank SE 10,0, Übergang § 613a 0,0, Abbau 0,0, Aufbau 1,5 – siehe Abschnitt 7')
+    expect(markdown).not.toContain('Betriebsänderung / Sozialplan prüfen')
+    expect(markdown).not.toContain('Nicht vollständig zugeordnet')
+  })
+
+  it('weist Funktionsblöcke mit unstimmiger Summe aus', () => {
+    const open = tom.map((capability) => (capability.id === 'CAP02' ? { ...capability, sollCutFte: 0 } : capability))
+    const markdown = render(ist, [], open)
+    expect(markdown).toContain(
+      '**Nicht vollständig zugeordnet (Verbleib, Übergang und Abbau entsprechen nicht dem IST-FTE):** Inlands- & SEPA-Zahlungsverkehr\n',
+    )
+    expect(markdown).toContain('Noch keinem Ziel zugeordnet: 1,0 FTE.')
+  })
+
+  it('maskiert Sonderzeichen in Funktionsblöcken und Begründung und übersteht sie im Frontmatter', () => {
+    const tricky: TomCapability = {
+      ...tom[1],
+      name: 'Zahlungen | *SEPA* [alt] <b>',
+      rationale: 'Zeile 1\nZeile 2: "Zitat" & Co.',
+    }
+    const markdown = render(ist, [], [tricky])
+    expect(markdown).toContain('| Zahlungen \\| \\*SEPA\\* \\[alt\\] \\<b\\> (Zahlungsverkehr, FRA) | 4,0 |')
+    expect(markdown).toContain('Zeile 1 Zeile 2: "Zitat" & Co. |')
+    expect(importFromMeetingMarkdown(markdown).tom).toEqual([tricky])
+  })
+
+  it('zählt Personen mit vorgesehenem Übergang im Pool, aber nicht als Verbleibsanfrage', () => {
+    const markdown = render(preserved.soll, preserved.sollPool)
+
+    expect(markdown).toContain(
+      '- **Mitarbeiter-Pool (ohne Stelle / Verbleib ungeklärt):** 4 Personen ohne Planstelle, Verbleib ungeklärt ' +
+        '(davon 2 Personen mit vorgesehenem Übergang nach § 613a BGB) – siehe Abschnitt 5',
+    )
+    expect(markdown).toContain(
+      '- **Personalabbau: Verbleibsanfragen (Orientierungswert § 111 BetrVG):** 2 Verbleibsanfragen von 30 – Orientierungswert nicht erreicht',
+    )
+    // Alle vier stehen im Pool, aber nur Jan und Nina erhalten das Ankreuzfeld „Verbleibsanfrage gestellt“.
+    expect(markdown.match(/ – Mitarbeiter-Pool \(bisher /g)).toHaveLength(4)
+    expect(markdown).toContain('- **Jan Klein \\[b20005\\]** – Mitarbeiter-Pool (bisher ZV05 ')
+    expect(markdown.match(/\[ \] Verbleibsanfrage gestellt/g)).toHaveLength(2)
+    expect(markdown).toContain('Übergang an die Käufer-Gesellschaft laut SOLL-TOM (§ 613a BGB), Funktionsblock „Kredit- & Darlehensabwicklung ZV“.')
+    expect(markdown).toContain('Ein Übergang ist kein Personalabbau')
+    expect(markdown).toContain('Netto-Abbau laut SOLL-TOM, Funktionsblock „Inlands- & SEPA-Zahlungsverkehr“')
   })
 })
 

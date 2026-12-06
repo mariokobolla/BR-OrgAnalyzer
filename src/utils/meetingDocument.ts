@@ -6,6 +6,8 @@ import type {
   MeetingMeta,
   OrgTree,
   PoolFinding,
+  TomCapability,
+  TomSummary,
 } from '../types.ts'
 import {
   BR_LOCATIONS,
@@ -38,13 +40,17 @@ import {
   type ObsConflict,
 } from './governance.ts'
 import { checkGovernance, countSeverities } from './governanceCheck.ts'
+import { formatFte } from './fte.ts'
 import { POOL_TITLE } from './pool.ts'
+import { capabilityDifference, summarizeTom, tomAlert } from './tom.ts'
 import { effectiveDepartments, flattenTree, indexTree } from './tree.ts'
 
 export interface DocumentOptions {
   meta?: Partial<MeetingMeta>
   /** Erstellungsdatum als ISO-Datum (JJJJ-MM-TT); Standard: heute */
   createdAt?: string
+  /** Funktionsblöcke des TOM: Mit mindestens einem erscheint der Abschnitt „TOM- und FTE-Bilanz“ und steht im Frontmatter */
+  tom?: readonly TomCapability[]
 }
 
 export interface DocumentEntry {
@@ -110,6 +116,31 @@ export interface Hint {
   inquiry?: boolean
 }
 
+/** Eine Zeile der TOM- und FTE-Bilanz: FTE in deutscher Schreibweise („6,0“). */
+export interface TomRow {
+  /** Funktionsblock, mit Abteilung und Standort in Klammern */
+  name: string
+  istFte: string
+  keepFte: string
+  transferFte: string
+  cutFte: string
+  newFte: string
+  rationale: string
+}
+
+/** Abschnitt „TOM- und FTE-Bilanz“ der Beschlussvorlage. */
+export interface TomSection {
+  capabilities: readonly TomCapability[]
+  rows: TomRow[]
+  /** Summenzeile */
+  total: TomRow
+  summary: TomSummary
+  /** Hinweis zu Betriebsänderung und Sozialplan bei Abbau oder Übergang; `null` ohne Anlass */
+  alert: { title: string; detail: string } | null
+  /** Funktionsblöcke, deren Verbleib, Übergang und Abbau nicht dem IST-Volumen entsprechen */
+  unbalanced: string[]
+}
+
 /**
  * Inhalt der Beschlussvorlage, unabhängig vom Ausgabeformat. Markdown- und Word-Export
  * stellen dieselben Angaben dar und unterscheiden sich nur in der Gestaltung.
@@ -142,6 +173,10 @@ export interface MeetingDocument {
   continuedEmployment: ContinuedEmployment | null
   /** Befunde der Prüfung gegen die bankinterne Kompetenzordnung im Zuständigkeitsbereich des Betriebsrats; nicht blockierend */
   governance: GovernanceFinding[]
+  /** TOM- und FTE-Bilanz; `null` ohne Funktionsblöcke. Dann entfällt der Abschnitt, und die Nummerierung bleibt wie bisher. */
+  tom: TomSection | null
+  /** Überschriften der Abschnitte; mit TOM-Abschnitt rücken Organigramm und Notizen auf 8 und 9 */
+  titles: SectionTitleSet
   /**
    * Konflikte mit der Konzern-Regelungsabrede (Bank SE / Service-Gesellschaft OBS, Saarbrücken). Sie gelten unabhängig
    * von der BR-Zuständigkeit der betroffenen Stelle und stehen in einem eigenen Warnkasten statt unter den Hinweisen.
@@ -172,6 +207,47 @@ export const SECTION_TITLES = {
   tree: '7. Organisationsstruktur (SOLL-Zustand)',
   notes: '8. Notizen aus der BR-Sitzung',
 } as const
+
+/** Überschriften aller Abschnitte einer Vorlage, siehe `sectionTitles`. */
+export interface SectionTitleSet {
+  summary: string
+  consent: string
+  vacancies: string
+  spans: string
+  hints: string
+  governance: string
+  /** Nur mit TOM-Abschnitt in der Vorlage */
+  tom: string
+  tree: string
+  notes: string
+}
+
+/** Überschrift des TOM-Abschnitts; er steht hinter der Prüfung gegen die Kompetenzordnung. */
+export const TOM_SECTION_TITLE = '7. TOM- und FTE-Bilanz (Makro-Übersicht §§ 111, 112 BetrVG / § 613a BGB)'
+
+/**
+ * Überschriften der Abschnitte. Ohne TOM bleiben Nummerierung und Wortlaut wie in `SECTION_TITLES`; mit TOM steht der
+ * Abschnitt „TOM- und FTE-Bilanz“ an Stelle 7, und Organigramm und Notizen rücken auf 8 und 9. Die Verweise auf die
+ * Abschnitte 5 und 6 bleiben gültig.
+ */
+export function sectionTitles(withTom: boolean): SectionTitleSet {
+  return {
+    ...SECTION_TITLES,
+    tom: TOM_SECTION_TITLE,
+    tree: withTom ? '8. Organisationsstruktur (SOLL-Zustand)' : SECTION_TITLES.tree,
+    notes: withTom ? '9. Notizen aus der BR-Sitzung' : SECTION_TITLES.notes,
+  }
+}
+
+export const TOM_COLUMNS = [
+  'Funktionsblock',
+  'IST-FTE',
+  'Verbleib Bank SE',
+  'Übergang § 613a',
+  'Netto-Abbau',
+  'Aufbau',
+  'Begründung',
+] as const
 
 export const CONSENT_COLUMNS = [
   'Nr.',
@@ -252,6 +328,17 @@ export const DOCUMENT_TEXT = {
     'Stellenbezeichnung und Grade und ersetzen keine Prüfung durch Human Resources bzw. Organisation.',
   obsNoticeTitle: OBS_NOTICE_TITLE,
   obsNotice: OBS_NOTICE_TEXT,
+  tomIntro:
+    'Makro-Übersicht zur Personalplanung: Das Stellenvolumen der Funktionsblöcke (Target Operating Model) in FTE – im ' +
+    'IST, davon im SOLL in der Bank SE verbleibend, im Betriebsübergang (§ 613a BGB) an die Käufer-Gesellschaft ' +
+    'übergehend und netto wegfallend, dazu ein geplanter Aufbau. Grundlage für die Prüfung einer Betriebsänderung sowie ' +
+    'für Interessenausgleich und Sozialplan (§§ 111, 112 BetrVG).',
+  tomNote:
+    'Welche Personen verbleiben, übergehen oder ausscheiden, ist damit nicht entschieden: Dafür gelten ' +
+    'Auswahlrichtlinien (§ 95 BetrVG) und bei Kündigungen die Sozialauswahl (§ 1 Abs. 3 KSchG). Der Mitarbeiter-Pool im ' +
+    'Organigramm zeigt, wessen Verbleib ungeklärt ist.',
+  tomUnbalanced: 'Nicht vollständig zugeordnet (Verbleib, Übergang und Abbau entsprechen nicht dem IST-FTE)',
+  tomTotal: 'Summe',
   outsideTitle: 'Änderungen außerhalb der BR-Zuständigkeit (nur zur Information)',
   removedTitle: 'Entfallene Stellen:',
   treeLegend: 'Legende: [+] neu · [~] geändert · [-] entfällt · [INT]/[EXT] intern/extern · [G…] Grade',
@@ -282,9 +369,9 @@ export function agendaLabel(meta: MeetingMeta): string {
   return item === '' || /^top\b/i.test(item) ? item : `TOP ${item}`
 }
 
-/** Dateiname für Exporte: BR-Vorlage_<Titel>_<Sitzungsdatum bzw. Erstellungsdatum>.<Endung> */
-export function meetingFileName(meta: MeetingMeta, createdAt: string = todayIso(), extension = 'md'): string {
-  const slug = meta.title
+/** Namensbestandteil für Dateien: Umlaute aufgelöst, übrige Sonderzeichen und Leerzeichen zu „-“. */
+export function fileNameSlug(text: string): string {
+  return text
     .replace(/ä/g, 'ae')
     .replace(/ö/g, 'oe')
     .replace(/ü/g, 'ue')
@@ -295,8 +382,12 @@ export function meetingFileName(meta: MeetingMeta, createdAt: string = todayIso(
     .normalize('NFKD')
     .replace(/[^A-Za-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
+}
+
+/** Dateiname für Exporte: BR-Vorlage_<Titel>_<Sitzungsdatum bzw. Erstellungsdatum>.<Endung> */
+export function meetingFileName(meta: MeetingMeta, createdAt: string = todayIso(), extension = 'md'): string {
   const date = ISO_DATE.test(meta.meetingDate) ? meta.meetingDate : createdAt
-  return `BR-Vorlage_${slug || 'Reorganisation'}_${date}.${extension}`
+  return `BR-Vorlage_${fileNameSlug(meta.title) || 'Reorganisation'}_${date}.${extension}`
 }
 
 function count(amount: number, singular: string, plural: string): string {
@@ -359,8 +450,10 @@ function staffReductionText(inquiries: number): string {
 }
 
 /** Mitarbeiter-Pool in der Management Summary, mit Verweis auf Abschnitt 5 und ggf. dem Hinweis zur Weiterbeschäftigung. */
-function poolText(persons: number, continued: ContinuedEmployment | null): string {
-  const text = `${count(persons, 'Person', 'Personen')} ohne Planstelle, Verbleib ungeklärt – siehe Abschnitt 5`
+function poolText(persons: number, continued: ContinuedEmployment | null, transfers: number): string {
+  const transferPart =
+    transfers > 0 ? ` (davon ${count(transfers, 'Person', 'Personen')} mit vorgesehenem Übergang nach § 613a BGB)` : ''
+  const text = `${count(persons, 'Person', 'Personen')} ohne Planstelle, Verbleib ungeklärt${transferPart} – siehe Abschnitt 5`
   if (!continued) return text
   return `${text}; Weiterbeschäftigung prüfen: ${count(continued.vacancies, 'unbesetzte Vakanz', 'unbesetzte Vakanzen')} im SOLL`
 }
@@ -372,6 +465,51 @@ function governanceText({ total, warnings }: { total: number; warnings: number }
   return `${count(total, 'Hinweis', 'Hinweise')}${warningPart} – siehe Abschnitt 6`
 }
 
+/** TOM- und FTE-Bilanz in der Management Summary, mit Verweis auf Abschnitt 7. */
+function tomText(summary: TomSummary): string {
+  const parts = [
+    `Verbleib Bank SE ${formatFte(summary.keepFte)}`,
+    `Übergang § 613a ${formatFte(summary.transferFte)}`,
+    `Abbau ${formatFte(summary.cutFte)}`,
+    ...(summary.newFte > 0 ? [`Aufbau ${formatFte(summary.newFte)}`] : []),
+  ]
+  return `IST ${formatFte(summary.istFte)} FTE → ${parts.join(', ')} – siehe Abschnitt 7`
+}
+
+/** Abschnitt „TOM- und FTE-Bilanz“; `null` ohne Funktionsblöcke. */
+function buildTomSection(capabilities: readonly TomCapability[] | undefined): TomSection | null {
+  if (!capabilities || capabilities.length === 0) return null
+  const summary = summarizeTom(capabilities)
+  const alert = tomAlert(summary)
+  return {
+    capabilities,
+    rows: capabilities.map((capability) => {
+      const scope = [capability.department, capability.location].filter(Boolean).join(', ')
+      return {
+        name: scope === '' ? capability.name : `${capability.name} (${scope})`,
+        istFte: formatFte(capability.istFte),
+        keepFte: formatFte(capability.sollKeepFte),
+        transferFte: formatFte(capability.sollTransferFte),
+        cutFte: formatFte(capability.sollCutFte),
+        newFte: formatFte(capability.sollNewFte),
+        rationale: capability.rationale.replace(/\s*\r?\n\s*/g, ' ').trim(),
+      }
+    }),
+    total: {
+      name: DOCUMENT_TEXT.tomTotal,
+      istFte: formatFte(summary.istFte),
+      keepFte: formatFte(summary.keepFte),
+      transferFte: formatFte(summary.transferFte),
+      cutFte: formatFte(summary.cutFte),
+      newFte: formatFte(summary.newFte),
+      rationale: '',
+    },
+    summary,
+    alert: alert ? { title: alert.title, detail: alert.detail } : null,
+    unbalanced: capabilities.filter((capability) => capabilityDifference(capability) !== 0).map(({ name }) => name),
+  }
+}
+
 function summarize(
   diff: DiffResult,
   consent: DocumentEntry[],
@@ -381,9 +519,10 @@ function summarize(
     hints: number
     outside: number
     inquiries: number
-    pool: { persons: number; continued: ContinuedEmployment | null }
+    pool: { persons: number; transfers: number; continued: ContinuedEmployment | null }
     governance: { total: number; warnings: number }
     obs: number
+    tom: TomSection | null
   },
 ): LabeledValue[] {
   const ofKind = (kind: DiffFinding['kind']) => consent.filter((entry) => entry.finding.kind === kind).length
@@ -422,12 +561,16 @@ function summarize(
     { label: 'Weitere Prüfhinweise (Wegfall, geänderte Stellen, Fremdpersonal)', value: amount(amounts.hints) },
     // Nur mit Personen im Pool: Wer den Pool nicht nutzt, sieht keine zusätzliche Zeile.
     ...(amounts.pool.persons > 0
-      ? [{ label: POOL_TITLE, value: poolText(amounts.pool.persons, amounts.pool.continued) }]
+      ? [{ label: POOL_TITLE, value: poolText(amounts.pool.persons, amounts.pool.continued, amounts.pool.transfers) }]
       : []),
     {
       label: 'Personalabbau: Verbleibsanfragen (Orientierungswert § 111 BetrVG)',
       value: staffReductionText(amounts.inquiries),
     },
+    // Nur mit TOM: Wer kein TOM pflegt, sieht keine zusätzliche Zeile.
+    ...(amounts.tom
+      ? [{ label: 'TOM- und FTE-Bilanz (Makro-Übersicht)', value: tomText(amounts.tom.summary) }]
+      : []),
     {
       label: 'Prüfung interne Bank-Governance (Kompetenzordnung, nicht blockierend)',
       value: governanceText(amounts.governance),
@@ -556,6 +699,7 @@ export function buildMeetingDocument(
   const continuedEmployment = checkContinuedEmployment(diff.findings, newTree)
   const governance = checkGovernance(oldTree, newTree).filter((finding) => finding.brRelevant)
   const obsConflicts = analyzeObsConflicts(newTree)
+  const tom = buildTomSection(options.tom)
 
   const spans: SpanRow[] = []
   for (const { finding, node } of relevant) {
@@ -591,9 +735,14 @@ export function buildMeetingDocument(
       hints: hints.length,
       outside: outside.length,
       inquiries: countStaffReduction(diff.findings, oldTree),
-      pool: { persons: pool.length, continued: continuedEmployment },
+      pool: {
+        persons: pool.length,
+        transfers: poolFindings.filter((finding) => finding.brRelevant && finding.transfer === true).length,
+        continued: continuedEmployment,
+      },
       governance: { total: governance.length, warnings: countSeverities(governance).warnings },
       obs: obsConflicts.length,
+      tom,
     }),
     consent: consent.map((entry, index) => ({
       number: index + 1,
@@ -622,6 +771,8 @@ export function buildMeetingDocument(
     pool,
     continuedEmployment,
     governance,
+    tom,
+    titles: sectionTitles(tom !== null),
     obsConflicts,
     tree: renderTree(newTree, diff, oldById),
     removed: flattenTree(oldTree)

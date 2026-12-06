@@ -1,4 +1,4 @@
-import type { OrgTree, PoolPerson } from '../types.ts'
+import type { OrgTree, PoolPerson, TomCapability } from '../types.ts'
 import {
   assignPoolPerson,
   dismissPoolPerson,
@@ -7,19 +7,27 @@ import {
   type PlanState,
   type ReleaseMode,
 } from './pool.ts'
+import { applyTomToSoll, type TomApplyOptions, type TomApplyResult } from './tom.ts'
 import { buildTree, toRecords, type BuildIssue, type BuildResult, type NodeRecord } from './treeEdit.ts'
 
-/** Ein Stand von IST, SOLL und Mitarbeiter-Pool, zu dem „Rückgängig“ zurückkehren kann. */
+/** Ein Stand von IST, SOLL, Mitarbeiter-Pool und TOM, zu dem „Rückgängig“ zurückkehren kann. */
 export interface Snapshot {
   ist: OrgTree
   soll: OrgTree
   /** Personen ohne Planstelle im SOLL, Verbleib ungeklärt; siehe pool.ts */
   sollPool: readonly PoolPerson[]
+  /** Funktionsblöcke des Target Operating Model (FTE-Planung); siehe tom.ts */
+  tom: readonly TomCapability[]
 }
 
 export interface Board extends Snapshot {
-  /** Frühere Stände von IST, SOLL und Pool für „Rückgängig“ */
+  /** Frühere Stände von IST, SOLL, Pool und TOM für „Rückgängig“ */
   past: Snapshot[]
+  /**
+   * Letzte zusammengefasste Änderung am TOM: Mehrere Eingaben in dasselbe Feld (jede Ziffer ändert den Wert) bilden einen
+   * Schritt für „Rückgängig“. Gilt nur, solange `past` unverändert ist, d. h. keine andere Änderung dazwischenkam.
+   */
+  coalesce?: { key: string; past: Snapshot[] }
 }
 
 /** Fachliche Angaben einer Stelle, die beim Abgleich von IST-Korrekturen feldweise übernommen werden. */
@@ -28,6 +36,7 @@ const MERGE_FIELDS = [
   'personnelNumber',
   'title',
   'structureRole',
+  'fte',
   'grade',
   'location',
   'department',
@@ -37,12 +46,17 @@ const MERGE_FIELDS = [
 /** Alle Angaben, in denen sich zwei Stände einer Stelle unterscheiden können. */
 const COMPARED_FIELDS = [...MERGE_FIELDS, 'managerId'] as const
 
-export function createBoard(ist: OrgTree, soll: OrgTree = ist, sollPool: readonly PoolPerson[] = []): Board {
-  return { ist, soll, sollPool, past: [] }
+export function createBoard(
+  ist: OrgTree,
+  soll: OrgTree = ist,
+  sollPool: readonly PoolPerson[] = [],
+  tom: readonly TomCapability[] = [],
+): Board {
+  return { ist, soll, sollPool, tom, past: [] }
 }
 
-function snapshot({ ist, soll, sollPool }: Board): Snapshot {
-  return { ist, soll, sollPool }
+function snapshot({ ist, soll, sollPool, tom }: Board): Snapshot {
+  return { ist, soll, sollPool, tom }
 }
 
 function sameRecord(a: NodeRecord, b: NodeRecord): boolean {
@@ -167,10 +181,39 @@ export function editIst(board: Board, update: (ist: OrgTree) => OrgTree): IstEdi
   return { board: { ...board, ist, soll: merged.tree, sollPool, past }, sync: 'merged', issues: [] }
 }
 
-/** Macht die letzte Änderung an IST, SOLL oder Mitarbeiter-Pool rückgängig. */
+/** Macht die letzte Änderung an IST, SOLL, Mitarbeiter-Pool oder TOM rückgängig. */
 export function undoBoard(board: Board): Board {
   const last = board.past[board.past.length - 1]
   return last ? { ...last, past: board.past.slice(0, -1) } : board
+}
+
+/**
+ * Ändert das TOM (die FTE-Planung) und merkt den bisherigen Stand für „Rückgängig“; ohne Änderung bleibt das Board
+ * unverändert. Mit `coalesceKey` (z. B. `CAP02:sollCutFte`) bilden aufeinanderfolgende Änderungen mit demselben Schlüssel
+ * einen einzigen Schritt für „Rückgängig“, solange nichts anderes dazwischen geändert wurde.
+ */
+export function editTom(
+  board: Board,
+  update: (tom: readonly TomCapability[]) => readonly TomCapability[],
+  coalesceKey?: string,
+): Board {
+  const tom = update(board.tom)
+  if (tom === board.tom) return board
+  const merge = coalesceKey !== undefined && board.coalesce?.key === coalesceKey && board.coalesce.past === board.past
+  const past = merge ? board.past : [...board.past, snapshot(board)]
+  return { ...board, tom, past, coalesce: coalesceKey === undefined ? undefined : { key: coalesceKey, past } }
+}
+
+/**
+ * „In SOLL-Organisation & Pool überführen“: Das SOLL und der Mitarbeiter-Pool werden aus dem TOM abgeleitet und ersetzen
+ * den bisherigen Stand (siehe `applyTomToSoll`); „Rückgängig“ stellt ihn wieder her. Das TOM selbst bleibt unverändert.
+ */
+export function applyTom(board: Board, options: TomApplyOptions): { board: Board; result: TomApplyResult } {
+  const result = applyTomToSoll(board.ist, board.tom, options)
+  return {
+    board: { ...board, soll: result.soll, sollPool: result.sollPool, past: [...board.past, snapshot(board)] },
+    result,
+  }
 }
 
 /**

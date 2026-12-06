@@ -1,7 +1,8 @@
-import { useRef, useState, type ChangeEvent } from 'react'
+import { useId, useRef, useState, type ChangeEvent } from 'react'
 import { ChevronDown, ChevronRight, ClipboardPaste, FileText, FileUp, ListTree, Plus } from 'lucide-react'
+import type { SampleId } from '../sampleData.ts'
 import { QUICK_INPUT_FORMAT, decodeTextFile, type QuickInputIssue } from '../utils/quickInput.ts'
-import { BUTTON_PRIMARY, BUTTON_SECONDARY, CARD } from './ui.ts'
+import { BUTTON_PRIMARY, BUTTON_SECONDARY, CARD, INPUT } from './ui.ts'
 
 interface QuickInputPanelProps {
   open: boolean
@@ -11,7 +12,9 @@ interface QuickInputPanelProps {
   issues: readonly QuickInputIssue[]
   onLoad: () => void
   onStartEmpty: () => void
-  onInsertSample: () => void
+  /** Beispiele zur Auswahl; die Erläuterung steht unter der Auswahl */
+  samples: readonly { id: SampleId; label: string; description: string }[]
+  onLoadSample: (id: SampleId) => void
 }
 
 /** Rückmeldung zum Einfügen aus der Zwischenablage; `ok: false` weist auf ein Problem hin. */
@@ -28,11 +31,15 @@ export function QuickInputPanel({
   issues,
   onLoad,
   onStartEmpty,
-  onInsertSample,
+  samples,
+  onLoadSample,
 }: QuickInputPanelProps) {
   const fileInputRef = useRef<HTMLInputElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const sampleSelectId = useId()
   const [pasteHint, setPasteHint] = useState<PasteHint | null>(null)
+  const [sampleId, setSampleId] = useState<SampleId>(samples[0].id)
+  const sample = samples.find((candidate) => candidate.id === sampleId) ?? samples[0]
 
   const readFile = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0]
@@ -95,7 +102,9 @@ export function QuickInputPanel({
             zu FRA). Mit Kopfzeile (Spalte „ID“, „Personalnummer“ oder „Name“ samt weiteren Spalten) ist die
             Spaltenreihenfolge frei; fehlende IDs werden fortlaufend vergeben (P001, P002 …). Die optionale Spalte
             „Strukturrolle“ (Bereichs-, Abteilungs-, Gruppen-, Team-/Sachgebietsleitung, Fachstruktur oder Vorstand)
-            steuert die Governance-Prüfung; ohne Angabe wird sie aus der Stellenbezeichnung abgeleitet. Zeilen aus Excel lassen
+            steuert die Governance-Prüfung; ohne Angabe wird sie aus der Stellenbezeichnung abgeleitet. Die optionale
+            Spalte „FTE“ (auch „Kapazität“ oder „Stellenanteil“, z. B. 0,5 oder 50 %) nennt den Stellenanteil von 0,1
+            bis 1,0; ohne Angabe gilt 1,0. Zeilen aus Excel lassen
             sich samt Kopfzeile einfügen – mit Strg+V oder über den Button „Aus Zwischenablage einfügen“.
           </p>
 
@@ -150,10 +159,6 @@ export function QuickInputPanel({
               <FileUp size={16} aria-hidden />
               CSV-/Textdatei einlesen
             </button>
-            <button type="button" className={BUTTON_SECONDARY} onClick={onInsertSample}>
-              <FileText size={16} aria-hidden />
-              Beispiel einfügen
-            </button>
             <input
               ref={fileInputRef}
               type="file"
@@ -161,6 +166,29 @@ export function QuickInputPanel({
               className="hidden"
               onChange={readFile}
             />
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 border-t border-slate-200 pt-3">
+            <label htmlFor={sampleSelectId} className="text-xs font-semibold text-slate-600">
+              Beispiel
+            </label>
+            <select
+              id={sampleSelectId}
+              className={`${INPUT} w-auto max-w-full`}
+              value={sample.id}
+              onChange={(event) => setSampleId(event.target.value as SampleId)}
+            >
+              {samples.map((candidate) => (
+                <option key={candidate.id} value={candidate.id}>
+                  {candidate.label}
+                </option>
+              ))}
+            </select>
+            <button type="button" className={BUTTON_SECONDARY} onClick={() => onLoadSample(sample.id)}>
+              <FileText size={16} aria-hidden />
+              Beispiel laden
+            </button>
+            <p className="basis-full text-xs leading-relaxed text-slate-500">{sample.description}</p>
           </div>
         </div>
       )}

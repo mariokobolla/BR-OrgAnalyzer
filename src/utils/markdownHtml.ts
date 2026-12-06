@@ -1,5 +1,6 @@
 import { Marked, type RendererObject } from 'marked'
-import { DOCUMENT_TEXT, NOTE_LINES, SECTION_TITLES } from './meetingDocument.ts'
+import { DOCUMENT_TEXT, NOTE_LINES, SECTION_TITLES, sectionTitles } from './meetingDocument.ts'
+import { TOM_ALERT_TITLE } from './tom.ts'
 
 /**
  * email: alle Formatierungen als Inline-Styles, weil Outlook Stylesheets weitgehend ignoriert.
@@ -118,10 +119,13 @@ function createRenderer(mode: HtmlMode): RendererObject {
       const symbol = checked ? '&#9746;' : '&#9744;'
       return mode === 'email' ? `<span style="${EMAIL_BOX}">${symbol}</span> ` : `<span class="box">${symbol}</span> `
     },
-    // Zitatblöcke sind Warnkästen und rot; nur der Prüfhinweis zur Weiterbeschäftigung ist gelb.
+    // Zitatblöcke sind Warnkästen und rot; nur die Prüfhinweise zur Weiterbeschäftigung und zu Betriebsänderung und
+    // Sozialplan (TOM) sind gelb.
     blockquote({ tokens }) {
       const body = this.parser.parse(tokens)
-      const amber = body.startsWith(`<p><strong>${escapeHtml(DOCUMENT_TEXT.continuedEmploymentTitle)}`)
+      const amber = [DOCUMENT_TEXT.continuedEmploymentTitle, TOM_ALERT_TITLE].some((title) =>
+        body.startsWith(`<p><strong>${escapeHtml(title)}`),
+      )
       return `<blockquote${amber ? ' class="notice-amber"' : ''}>\n${body}</blockquote>\n`
     },
     tablecell(token) {
@@ -174,7 +178,8 @@ function decorateDocument(html: string): string {
       return longest > LONG_LINE ? block.replace('<pre>', '<pre class="long-lines">') : block
     })
     .replace(NOTES_PLACEHOLDER, NOTES_BLOCK)
-  for (const title of [SECTION_TITLES.consent, SECTION_TITLES.tree]) {
+  // Mit TOM-Abschnitt trägt das Organigramm die Nummer 8.
+  for (const title of [SECTION_TITLES.consent, SECTION_TITLES.tree, sectionTitles(true).tree]) {
     result = result.replace(`<h2>${escapeHtml(title)}</h2>`, `<h2 class="page-break">${escapeHtml(title)}</h2>`)
   }
   return result

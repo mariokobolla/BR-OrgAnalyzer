@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest'
+import { SAMPLE_HYBRID_BANK } from '../sampleData.ts'
 import { analyzeDiff } from './betrvg.ts'
 import { exportToMeetingMarkdown } from './markdownExport.ts'
 import { buildEmailHtml, renderMarkdownHtml, stripFrontmatter } from './markdownHtml.ts'
 import { releasePerson } from './pool.ts'
 import { IST, META, buildSoll } from './testScenario.ts'
+import { applyTomToSoll } from './tom.ts'
 import { addNode } from './treeEdit.ts'
 
 function exportMarkdown(): string {
@@ -142,6 +144,33 @@ describe('renderMarkdownHtml', () => {
       /<td style="[^"]*border-left:4px solid #b45309;[^"]*background-color:#fffbeb;[^"]*">\s*<p style="[^"]*"><strong>Weiterbeschäftigung prüfen/,
     )
     expect(email).toMatch(/<td style="[^"]*background-color:#fef2f2;[^"]*">\s*<p style="[^"]*"><strong>Rechtlicher Sonderprüfhinweis:/)
+  })
+
+  it('setzt den Abschnitt TOM- und FTE-Bilanz mit gelbem Sozialplan-Hinweis und Zahlenspalten, das Organigramm beginnt als Abschnitt 8 auf neuer Seite', () => {
+    const { ist, tom } = SAMPLE_HYBRID_BANK
+    const { soll, sollPool } = applyTomToSoll(ist, tom, { mode: 'preserve' })
+    const markdown = exportToMeetingMarkdown(ist, soll, analyzeDiff(ist, soll, sollPool), {
+      meta: META,
+      createdAt: '2026-12-05',
+      tom,
+    })
+
+    const document = renderMarkdownHtml(markdown, 'document')
+    expect(document).toContain('<h2>7. TOM- und FTE-Bilanz (Makro-Übersicht §§ 111, 112 BetrVG / § 613a BGB)</h2>')
+    expect(document).toMatch(
+      /<blockquote class="notice-amber">\s*<p><strong>Betriebsänderung \/ Sozialplan prüfen \(§§ 111, 112 BetrVG, § 95 Auswahlrichtlinien\):<\/strong> Den 10,0 IST-FTE stehen nur 6,0 Verbleib-FTE in Bank SE gegenüber/,
+    )
+    // Zahlen stehen rechtsbündig in der Tabelle, die Summenzeile ist fett.
+    expect(document).toContain('<th align="right">IST-FTE</th>')
+    expect(document).toContain('<td align="right"><strong>10,0</strong></td>')
+    expect(document.match(/<h2 class="page-break">[^<]+/g)).toEqual([
+      '<h2 class="page-break">2. Zustimmungspflichtige Einzelmaßnahmen (§ 99 BetrVG)',
+      '<h2 class="page-break">8. Organisationsstruktur (SOLL-Zustand)',
+    ])
+
+    const email = renderMarkdownHtml(markdown, 'email')
+    expect(email).not.toContain('<blockquote')
+    expect(email).toMatch(/<td style="[^"]*background-color:#fffbeb;[^"]*">\s*<p style="[^"]*"><strong>Betriebsänderung/)
   })
 
   it('übernimmt HTML, Links und Bilder aus dem Markdown nur als Text', () => {

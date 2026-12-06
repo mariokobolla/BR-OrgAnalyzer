@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import type { StructureRole } from '../types.ts'
 import { BR_LOCATIONS, isVacancyMarker } from '../utils/betrvg.ts'
+import { FTE_MAX, FTE_MIN, formatFte, normalizeFte, parseFteText } from '../utils/fte.ts'
 import {
   LEADERSHIP_LEVELS,
   STRUCTURE_ROLES,
@@ -55,6 +56,8 @@ export function EditDialog({
   const id = useId()
   const [form, setForm] = useState<NodeAttributes>(initial)
   const [managerId, setManagerId] = useState(initialManagerId)
+  // Der Stellenanteil bleibt als Text, damit eine halb getippte Zahl („0,“) nicht zurückspringt; Standard ist Vollzeit.
+  const [fteText, setFteText] = useState(String(initial.fte ?? FTE_MAX))
 
   useEffect(() => {
     const dialog = dialogRef.current
@@ -79,10 +82,22 @@ export function EditDialog({
       ? `Aus dem Titel erkannt: ${STRUCTURE_ROLE_LABELS[detectedRole]}. ${STRUCTURE_ROLE_HINTS[detectedRole]}`
       : 'Im Titel nicht erkannt: Die Prüfung schätzt die Rolle aus Unterstellten und Grade.'
 
+  const fteValue = parseFteText(fteText)
+  const fteError =
+    fteValue === undefined ? `Der Stellenanteil muss zwischen ${formatFte(FTE_MIN)} und ${formatFte(FTE_MAX)} liegen.` : null
+
   const submit = (event: FormEvent) => {
     event.preventDefault()
-    if (personnelNumberError !== null) return
-    onSave({ ...form, personnelNumber: personnelNumber === '' ? undefined : personnelNumber }, managerId)
+    if (personnelNumberError !== null || fteError !== null) return
+    onSave(
+      {
+        ...form,
+        personnelNumber: personnelNumber === '' ? undefined : personnelNumber,
+        // Vollzeit (1,0) speichert die Stelle nicht; so bleibt „Übernehmen“ ohne Änderung wirkungslos.
+        fte: normalizeFte(fteValue),
+      },
+      managerId,
+    )
   }
 
   return (
@@ -263,13 +278,39 @@ export function EditDialog({
               {roleHint}
             </p>
           </div>
+
+          <div>
+            <label htmlFor={`${id}-fte`} className={LABEL}>
+              FTE / Stellenanteil
+            </label>
+            <input
+              id={`${id}-fte`}
+              type="number"
+              inputMode="decimal"
+              min={FTE_MIN}
+              max={FTE_MAX}
+              step={0.1}
+              className={INPUT}
+              value={fteText}
+              onChange={(event) => setFteText(event.target.value)}
+              aria-invalid={fteError !== null}
+              aria-describedby={`${id}-fte-hint`}
+            />
+            <p
+              id={`${id}-fte-hint`}
+              role={fteError === null ? undefined : 'alert'}
+              className={fteError === null ? HINT : 'mt-1 text-xs font-semibold text-red-700'}
+            >
+              {fteError ?? 'Kapazität der Stelle: 1,0 = Vollzeit, höchstens 1,0 (z. B. 0,5 = halbe Stelle).'}
+            </p>
+          </div>
         </div>
 
         <div className="flex justify-end gap-2 rounded-b-xl border-t border-slate-200 bg-slate-50 px-5 py-3">
           <button type="button" className={BUTTON_SECONDARY} onClick={onClose}>
             Abbrechen
           </button>
-          <button type="submit" className={BUTTON_PRIMARY} disabled={personnelNumberError !== null}>
+          <button type="submit" className={BUTTON_PRIMARY} disabled={personnelNumberError !== null || fteError !== null}>
             Übernehmen
           </button>
         </div>

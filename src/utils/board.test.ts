@@ -1,14 +1,17 @@
 import { describe, expect, it } from 'vitest'
-import type { OrgTree } from '../types.ts'
+import type { OrgTree, TomCapability } from '../types.ts'
+import { SAMPLE_HYBRID_BANK } from '../sampleData.ts'
 import { analyzeDiff, checkContinuedEmployment, countStaffReduction, isVacant } from './betrvg.ts'
 import {
   adoptSollAsIst,
+  applyTom,
   assignFromPool,
   copyIstToSoll,
   createBoard,
   dismissFromPool,
   editIst,
   editSoll,
+  editTom,
   mergeBaseline,
   releaseSollPerson,
   sameTree,
@@ -118,6 +121,16 @@ describe('editIst', () => {
     expect(findings(result.board)).toEqual([])
   })
 
+  it('überträgt einen korrigierten Stellenanteil ins SOLL und lässt dort geplante Anteile unberührt', () => {
+    const planned = editSoll(createBoard(IST), (soll) => updateNode(soll, 'P002', { fte: 0.5 }))
+    const result = editIst(planned, (ist) => updateNode(updateNode(ist, 'P002', { fte: 0.8 }), 'P003', { fte: 0.6 }))
+
+    expect(result.sync).toBe('merged')
+    expect(node(result.board.soll, 'P002').fte).toBe(0.5)
+    expect(node(result.board.soll, 'P003').fte).toBe(0.6)
+    expect(findings(result.board)).toEqual([])
+  })
+
   it('ergänzt eine neue IST-Stelle im SOLL, notfalls unter der nächsthöheren vorhandenen Führungskraft', () => {
     const planned = editSoll(createBoard(IST), (soll) => removeNode(soll, 'P002'))
     const result = editIst(planned, (ist) => addNode(ist, 'P002', 'P006', NEW_POSITION))
@@ -199,6 +212,8 @@ describe('sameTree', () => {
     expect(sameTree(IST, reordered)).toBe(true)
     expect(sameTree(IST, updateNode(IST, 'P003', { grade: 10 }))).toBe(false)
     expect(sameTree(IST, updateNode(IST, 'P002', { structureRole: 'gruppenleitung' }))).toBe(false)
+    expect(sameTree(IST, updateNode(IST, 'P002', { fte: 0.5 }))).toBe(false)
+    expect(sameTree(IST, updateNode(updateNode(IST, 'P002', { fte: 0.5 }), 'P002', { fte: 1 }))).toBe(true)
     expect(sameTree(IST, removeNode(IST, 'P005'))).toBe(false)
   })
 })
@@ -365,5 +380,101 @@ describe('Mitarbeiter-Pool: Lebenszyklus einer Person ohne Stelle', () => {
     expect(result.sync).toBe('merged')
     expect(result.board.sollPool).toBe(pooled.sollPool)
     expect(node(result.board.soll, 'P005').grade).toBe(11)
+  })
+})
+
+describe('TOM im Board: FTE-Planung mit Rückgängig', () => {
+  const { ist, tom } = SAMPLE_HYBRID_BANK
+  const withTom = () => createBoard(ist, ist, [], tom)
+  const setCut = (value: number, id = 'CAP02') => (list: readonly TomCapability[]) =>
+    list.map((capability) => (capability.id === id ? { ...capability, sollCutFte: value } : capability))
+
+  it('startet mit dem übergebenen TOM und ohne TOM, wenn keines angegeben ist', () => {
+    expect(withTom().tom).toBe(tom)
+    expect(createBoard(IST).tom).toEqual([])
+  })
+
+  it('merkt sich den Stand, ändert nichts ohne Änderung und lässt IST und SOLL unberührt', () => {
+    const board = withTom()
+    const edited = editTom(board, setCut(2))
+    expect(edited.tom[1].sollCutFte).toBe(2)
+    expect(edited.past).toHaveLength(1)
+    expect(edited.ist).toBe(board.ist)
+    expect(edited.soll).toBe(board.soll)
+    expect(editTom(edited, (list) => list)).toBe(edited)
+
+    const undone = undoBoard(edited)
+    expect(undone.tom).toBe(tom)
+    expect(undone.past).toEqual([])
+  })
+
+  it('fasst Eingaben in dasselbe Feld zu einem Schritt zusammen, andere Änderungen trennen die Schritte', () => {
+    let board = withTom()
+    // Jede Ziffer ändert den Wert: 1 → 12 → 1,2 ergibt einen Schritt „Rückgängig“.
+    for (const value of [1, 1.5, 1.25]) board = editTom(board, setCut(value), 'CAP02:sollCutFte')
+    expect(board.past).toHaveLength(1)
+    expect(board.tom[1].sollCutFte).toBe(1.25)
+    expect(undoBoard(board).tom).toBe(tom)
+
+    // Ein anderes Feld oder ein anderer Funktionsblock ist ein eigener Schritt.
+    const other = editTom(board, setCut(1, 'CAP03'), 'CAP03:sollCutFte')
+    expect(other.past).toHaveLength(2)
+    expect(editTom(other, setCut(2, 'CAP03'), 'CAP03:sollCutFte').past).toHaveLength(2)
+
+    // Eine dazwischenliegende Änderung am SOLL trennt die Schritte auch bei gleichem Feld.
+    const interrupted = editSoll(board, (soll) => updateNode(soll, 'ZV02', { grade: 10 }))
+    expect(editTom(interrupted, setCut(0.5), 'CAP02:sollCutFte').past).toHaveLength(3)
+    // Ohne Schlüssel gibt es keine Zusammenfassung.
+    expect(editTom(editTom(withTom(), setCut(1)), setCut(2)).past).toHaveLength(2)
+    // Nach „Rückgängig“ beginnt ein neuer Schritt.
+    const afterUndo = editTom(undoBoard(board), setCut(3), 'CAP02:sollCutFte')
+    expect(afterUndo.past).toHaveLength(1)
+    expect(undoBoard(afterUndo).tom).toBe(tom)
+  })
+
+  it('leitet SOLL und Pool aus dem TOM ab, lässt das TOM stehen und macht alles rückgängig', () => {
+    const board = withTom()
+    const { board: applied, result } = applyTom(board, { mode: 'preserve' })
+
+    expect(flattenTree(applied.soll).map((candidate) => candidate.id)).toEqual(['ZV01', 'ZV02', 'ZV03', 'ZV04', 'ZV09', 'ZV10'])
+    expect(applied.sollPool).toHaveLength(4)
+    expect(applied.sollPool).toBe(result.sollPool)
+    expect(applied.tom).toBe(tom)
+    expect(applied.ist).toBe(ist)
+    expect(applied.past).toHaveLength(1)
+
+    const undone = undoBoard(applied)
+    expect(undone.soll).toBe(ist)
+    expect(undone.sollPool).toEqual([])
+    expect(undone.tom).toBe(tom)
+  })
+
+  it('führt Neubewerbung und Prüfhinweis Weiterbeschäftigung im Board zusammen', () => {
+    const { board: applied } = applyTom(withTom(), { mode: 'tabulaRasa' })
+    const { findings: diff } = analyzeDiff(applied.ist, applied.soll, applied.sollPool)
+    expect(checkContinuedEmployment(diff, applied.soll)?.detail).toBe(
+      '9 Mitarbeitende ohne Planstelle im Pool gegenüber 5 unbesetzten Vakanzen im SOLL.',
+    )
+
+    // Lebenszyklus: Eine Person aus dem Pool besetzt ihre alte, jetzt vakante Stelle; der Rest bleibt im Pool.
+    const index = applied.sollPool.findIndex((person) => person.oldNodeId === 'ZV02')
+    const refilled = assignFromPool(applied, index, 'ZV02')
+    expect(refilled.sollPool).toHaveLength(8)
+    expect(node(refilled.soll, 'ZV02')).toMatchObject({ name: 'Sabine Schulz', personnelNumber: 'b20002' })
+    expect(checkContinuedEmployment(analyzeDiff(refilled.ist, refilled.soll, refilled.sollPool).findings, refilled.soll)?.detail).toBe(
+      '8 Mitarbeitende ohne Planstelle im Pool gegenüber 4 unbesetzten Vakanzen im SOLL.',
+    )
+  })
+
+  it('lässt das TOM bei Änderungen an IST und SOLL und bei den Baseline-Aktionen stehen', () => {
+    const board = withTom()
+    expect(editSoll(board, (soll) => updateNode(soll, 'ZV02', { grade: 10 })).tom).toBe(tom)
+    expect(editIst(board, (current) => updateNode(current, 'ZV02', { grade: 8 })).board.tom).toBe(tom)
+    const planned = editSoll(board, (soll) => updateNode(soll, 'ZV02', { grade: 10 }))
+    expect(adoptSollAsIst(planned).tom).toBe(tom)
+    expect(copyIstToSoll(planned).tom).toBe(tom)
+    // „Rückgängig“ nach einer Änderung am SOLL bringt auch das TOM auf den damaligen Stand zurück.
+    const changed = editSoll(editTom(board, setCut(2)), (soll) => updateNode(soll, 'ZV02', { grade: 10 }))
+    expect(undoBoard(undoBoard(changed)).tom).toBe(tom)
   })
 })

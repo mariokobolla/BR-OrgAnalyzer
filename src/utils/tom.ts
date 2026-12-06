@@ -1,0 +1,559 @@
+import type { EmployeeNode, OrgTree, PoolPerson, StructureRole, TomCapability, TomSummary } from '../types.ts'
+import { isVacant } from './betrvg.ts'
+import { formatFte, fteOf, normalizeFte, roundFte, sumFte } from './fte.ts'
+import { structureRoleOf } from './structureRole.ts'
+import { effectiveDepartments, flattenTree, indexTree } from './tree.ts'
+import { buildTree, nextNodeId, toRecords, type NodeRecord } from './treeEdit.ts'
+
+/**
+ * Target Operating Model (TOM): Das Organigramm wird zu Funktionsblöcken (Capabilities) mit ihrem Stellenvolumen in FTE
+ * verdichtet. Daran plant man den SOLL-Zustand auf der Makro-Ebene: Wie viele FTE bleiben in der Bank SE, gehen im
+ * Betriebsübergang (§ 613a BGB) über oder fallen weg? Daraus lässt sich die SOLL-Organisation samt Mitarbeiter-Pool
+ * ableiten (`applyTomToSoll`). Alle Summen laufen über Hundertstel (siehe fte.ts), damit keine Gleitkomma-Artefakte
+ * entstehen.
+ *
+ * Externe Stellen zählen nicht zum TOM: Sie stehen in keinem Arbeitsverhältnis zum Arbeitgeber (wie bei den
+ * Verbleibsanfragen).
+ */
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Funktionsblöcke aus dem Organigramm
+
+const SENIORITY_WORDS: ReadonlySet<string> = new Set(['senior', 'junior', 'lead', 'principal', 'associate'])
+
+/** Funktionsbezeichnungen ohne Fachbezug; sie unterscheiden die Funktionsblöcke nicht („Sachbearbeiterin Kredit“). */
+const ROLE_WORDS: ReadonlySet<string> = new Set([
+  'sachbearbeiter',
+  'spezialist',
+  'specialist',
+  'referent',
+  'mitarbeiter',
+  'experte',
+  'expert',
+  'fachexperte',
+  'berater',
+  'consultant',
+  'analyst',
+  'assistent',
+  'officer',
+  'clerk',
+])
+
+/** Rollen mit Leitungsfunktion: Sie bilden je Abteilung den Funktionsblock „Steuerung & Führung“. */
+const LEAD_ROLES: ReadonlySet<StructureRole> = new Set([
+  'vorstand',
+  'bereichsleitung',
+  'abteilungsleitung',
+  'gruppenleitung',
+  'teamleitung',
+])
+
+/** Führungsstelle: Die Strukturrolle entscheidet (siehe structureRoleOf), ohne erkannte Rolle gilt, wer Unterstellte hat. */
+export function isLeadPosition(node: EmployeeNode): boolean {
+  const role = structureRoleOf(node)
+  return role === undefined ? node.children.length > 0 : LEAD_ROLES.has(role)
+}
+
+/** Entfernt Geschlechtskennzeichen: „(m/w/d)“, „/in“, „*in“, „:in“, „(in)“ am Wortende („SEPA/Inland“ bleibt). */
+function stripGenderMarks(title: string): string {
+  return title
+    .replace(/\s*\((?:[mwdfx*:/]|\s)+\)/gi, '')
+    .replace(/(\p{L})(?:\/-?in|\*in|:in|_in|\(in\))(?!\p{L})/giu, '$1')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+/** Die Funktionsbezeichnung ohne Geschlechtsendung („Sachbearbeiterin“ → „sachbearbeiter“); `null`, wenn es keine ist. */
+function roleBase(token: string): string | null {
+  const word = token.toLowerCase()
+  if (ROLE_WORDS.has(word)) return word
+  return word.endsWith('in') && ROLE_WORDS.has(word.slice(0, -2)) ? word.slice(0, -2) : null
+}
+
+/**
+ * Funktionskern einer Stellenbezeichnung: ohne Geschlechtskennzeichen, führende Stufenwörter („Senior“) und die
+ * Funktionsbezeichnung („Sachbearbeiterin SEPA / Inland“ → „SEPA / Inland“). Stellen mit gleichem Kern gehören in
+ * denselben Funktionsblock. `key` vergleicht ohne Groß-/Kleinschreibung und Satzzeichen; `name` ist die Schreibweise der
+ * ersten Stelle. Bleibt nichts übrig („Sachbearbeiter“), gilt die Funktionsbezeichnung selbst.
+ */
+export function functionCore(title: string): { key: string; name: string } {
+  const tokens = stripGenderMarks(title).split(' ').filter(Boolean)
+  while (tokens.length > 1 && SENIORITY_WORDS.has(tokens[0].toLowerCase())) tokens.shift()
+  const role = tokens.length > 0 ? roleBase(tokens[0]) : null
+  const core = (role === null ? tokens : tokens.slice(1)).join(' ')
+  const name = core !== '' ? core : role !== null ? role.charAt(0).toUpperCase() + role.slice(1) : 'Ohne Bezeichnung'
+  return { key: name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim(), name }
+}
+
+/** Häufigster Grade der Stellen; bei Gleichstand der höhere; `null`, wenn keine Stelle einen Grade hat. */
+function representativeGrade(nodes: readonly EmployeeNode[]): number | null {
+  const counts = new Map<number, number>()
+  for (const node of nodes) if (node.grade !== null) counts.set(node.grade, (counts.get(node.grade) ?? 0) + 1)
+  let best: number | null = null
+  let bestCount = 0
+  for (const [grade, count] of counts) {
+    if (count > bestCount || (count === bestCount && best !== null && grade > best)) {
+      best = grade
+      bestCount = count
+    }
+  }
+  return best
+}
+
+export function capabilityId(number: number): string {
+  return `CAP${String(number).padStart(2, '0')}`
+}
+
+/** Nächste freie Kennung im Schema CAP01, CAP02 … */
+export function nextCapabilityId(capabilities: readonly TomCapability[]): string {
+  const taken = new Set(capabilities.map((capability) => capability.id))
+  let number = capabilities.reduce((max, { id }) => Math.max(max, Number(/^CAP(\d+)$/.exec(id)?.[1] ?? 0)), 0)
+  let id: string
+  do id = capabilityId(++number)
+  while (taken.has(id))
+  return id
+}
+
+/** Ein von Hand angelegter Funktionsblock ohne IST-Stellen; Abteilung und Standort wie der letzte Block, sonst Frankfurt. */
+export function newCapability(capabilities: readonly TomCapability[]): TomCapability {
+  const last = capabilities[capabilities.length - 1]
+  return {
+    id: nextCapabilityId(capabilities),
+    name: 'Neuer Funktionsblock',
+    department: last?.department ?? '',
+    location: last?.location ?? 'FRA',
+    targetGrade: null,
+    istFte: 0,
+    sollKeepFte: 0,
+    sollTransferFte: 0,
+    sollCutFte: 0,
+    sollNewFte: 0,
+    sourceNodeIds: [],
+    rationale: '',
+  }
+}
+
+/** Angaben eines Funktionsblocks, die im SOLL-TOM von Hand geändert werden; Kennung, IST-FTE und Quellstellen nicht. */
+export type TomCapabilityEdit = Partial<
+  Pick<
+    TomCapability,
+    | 'name'
+    | 'department'
+    | 'location'
+    | 'targetGrade'
+    | 'sollKeepFte'
+    | 'sollTransferFte'
+    | 'sollCutFte'
+    | 'sollNewFte'
+    | 'rationale'
+  >
+>
+
+/**
+ * Ändert die Angaben eines Funktionsblocks. Ändert sich nichts (unbekannte Kennung oder gleiche Werte), bleibt die Liste
+ * dieselbe, sodass keine leere Änderung in der Rückgängig-Liste landet.
+ */
+export function updateCapability(
+  capabilities: readonly TomCapability[],
+  id: string,
+  edit: TomCapabilityEdit,
+): readonly TomCapability[] {
+  const index = capabilities.findIndex((capability) => capability.id === id)
+  if (index < 0) return capabilities
+  const current = capabilities[index]
+  if (!(Object.keys(edit) as (keyof TomCapabilityEdit)[]).some((key) => edit[key] !== current[key])) return capabilities
+  return capabilities.map((capability, position) => (position === index ? { ...capability, ...edit } : capability))
+}
+
+/**
+ * Reverse Engineering: verdichtet das Organigramm (IST) zu Funktionsblöcken. Alle internen Stellen, besetzte wie
+ * vakante, werden nach wirksamer Abteilung, Standort und Funktion gruppiert: Führungsstellen einer Abteilung bilden den
+ * Block „Steuerung & Führung“, die übrigen Stellen mit gleichem Funktionskern je einen Block (siehe `functionCore`). Das
+ * Stellenvolumen ist die Summe der FTE (ohne Angabe 1,0). Als SOLL-Planung gilt zunächst „alles bleibt“.
+ */
+export function reverseEngineerTom(ist: OrgTree): TomCapability[] {
+  const departments = effectiveDepartments(ist)
+  const groups = new Map<string, { name: string; department: string; location: string; nodes: EmployeeNode[] }>()
+  for (const node of flattenTree(ist)) {
+    if (!node.isInternal) continue
+    const department = departments.get(node.id) ?? ''
+    const lead = isLeadPosition(node)
+    const core = lead ? null : functionCore(node.title)
+    const key = [department, node.location, core === null ? '\u0001Führung' : core.key].join('\u0000')
+    let group = groups.get(key)
+    if (!group) {
+      const name = core === null ? `Steuerung & Führung${department === '' ? '' : ` ${department}`}` : core.name
+      group = { name, department, location: node.location, nodes: [] }
+      groups.set(key, group)
+    }
+    group.nodes.push(node)
+  }
+
+  return [...groups.values()].map((group, index) => {
+    const istFte = sumFte(group.nodes.map(fteOf))
+    return {
+      id: capabilityId(index + 1),
+      name: group.name,
+      department: group.department,
+      location: group.location,
+      targetGrade: representativeGrade(group.nodes),
+      istFte,
+      sollKeepFte: istFte,
+      sollTransferFte: 0,
+      sollCutFte: 0,
+      sollNewFte: 0,
+      sourceNodeIds: group.nodes.map((node) => node.id),
+      rationale: '',
+    }
+  })
+}
+
+/**
+ * Funktionsblöcke, deren Stellen im IST nicht mehr zum gespeicherten IST-Volumen passen (Stelle entfallen oder anderer
+ * Stellenanteil): Das IST wurde nach dem Ableiten verändert, das TOM sollte neu abgeleitet werden. Von Hand angelegte
+ * Blöcke ohne IST-Stellen sind nie veraltet.
+ */
+export function staleCapabilityIds(ist: OrgTree, capabilities: readonly TomCapability[]): string[] {
+  const nodes = indexTree(ist)
+  return capabilities
+    .filter((capability) => {
+      if (capability.sourceNodeIds.length === 0) return false
+      const found = capability.sourceNodeIds
+        .map((id) => nodes.get(id))
+        .filter((node): node is EmployeeNode => node !== undefined)
+      return found.length < capability.sourceNodeIds.length || sumFte(found.map(fteOf)) !== capability.istFte
+    })
+    .map((capability) => capability.id)
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// FTE-Bilanz
+
+/** IST-FTE abzüglich Verbleib, Übergang und Abbau: 0 = vollständig zugeordnet, > 0 offen, < 0 mehr als vorhanden. */
+export function capabilityDifference(capability: TomCapability): number {
+  return sumFte([capability.istFte, -capability.sollKeepFte, -capability.sollTransferFte, -capability.sollCutFte])
+}
+
+export type CapabilityStatus = 'balanced' | 'transfer' | 'cut' | 'mismatch'
+
+/**
+ * Stand der Planung eines Funktionsblocks für die Anzeige: unstimmige Summe, Abbau, Übergang oder ausgeglichen; ein
+ * geplanter Aufbau steht dahinter.
+ */
+export function capabilityBalance(capability: TomCapability): { status: CapabilityStatus; label: string } {
+  const difference = capabilityDifference(capability)
+  const growth = capability.sollNewFte > 0 ? ` · +${formatFte(capability.sollNewFte)} FTE Aufbau` : ''
+  if (difference !== 0) {
+    const sign = difference > 0 ? 'offen' : 'zu viel'
+    return { status: 'mismatch', label: `⚡ Unstimmige Summe (${formatFte(Math.abs(difference))} FTE ${sign})${growth}` }
+  }
+  if (capability.sollCutFte > 0) {
+    return { status: 'cut', label: `⚠ −${formatFte(capability.sollCutFte)} FTE Abbau${growth}` }
+  }
+  if (capability.sollTransferFte > 0) {
+    return { status: 'transfer', label: `⇄ ${formatFte(capability.sollTransferFte)} FTE Übergang § 613a${growth}` }
+  }
+  return { status: 'balanced', label: `✓ Ausgeglichen${growth}` }
+}
+
+/** FTE-Bilanz über alle Funktionsblöcke, einschließlich des Alarms zu Betriebsänderung und Sozialplan. */
+export function summarizeTom(capabilities: readonly TomCapability[]): TomSummary {
+  const total = (pick: (capability: TomCapability) => number) => sumFte(capabilities.map(pick))
+  const istFte = total((capability) => capability.istFte)
+  const keepFte = total((capability) => capability.sollKeepFte)
+  const transferFte = total((capability) => capability.sollTransferFte)
+  const cutFte = total((capability) => capability.sollCutFte)
+  const newFte = total((capability) => capability.sollNewFte)
+  const sollFte = sumFte([keepFte, newFte])
+  return {
+    istFte,
+    keepFte,
+    transferFte,
+    cutFte,
+    newFte,
+    sollFte,
+    differenceFte: total(capabilityDifference),
+    unbalancedIds: capabilities.filter((capability) => capabilityDifference(capability) !== 0).map(({ id }) => id),
+    socialPlanAlert: cutFte > 0 || transferFte > 0 || sollFte < istFte,
+  }
+}
+
+/** Überschrift des Hinweises zu Betriebsänderung und Sozialplan im TOM (Oberfläche und Beschlussvorlage). */
+export const TOM_ALERT_TITLE = 'Betriebsänderung / Sozialplan prüfen (§§ 111, 112 BetrVG, § 95 Auswahlrichtlinien)'
+
+/**
+ * Hinweis zu Betriebsänderung und Sozialplan, wenn das TOM Abbau, Übergang oder weniger Stellenvolumen in der Bank SE
+ * vorsieht (§§ 111, 112 BetrVG); `null` ohne Anlass. Ein Bewerbungsverfahren ersetzt keine Sozialauswahl.
+ */
+export function tomAlert(summary: TomSummary): { title: string; detail: string; text: string } | null {
+  if (!summary.socialPlanAlert) return null
+  const open =
+    summary.differenceFte === 0
+      ? ''
+      : summary.differenceFte > 0
+        ? ` Noch keinem Ziel zugeordnet: ${formatFte(summary.differenceFte)} FTE.`
+        : ` Mehr zugeordnet als im IST vorhanden: ${formatFte(-summary.differenceFte)} FTE.`
+  const detail =
+    `Den ${formatFte(summary.istFte)} IST-FTE stehen nur ${formatFte(summary.keepFte)} Verbleib-FTE in Bank SE gegenüber ` +
+    `(${formatFte(summary.cutFte)} Abbau, ${formatFte(summary.transferFte)} Übergang § 613a). ` +
+    `Ein erzwungenes Bewerbungsverfahren ersetzt keine Sozialauswahl (§ 1 Abs. 3 KSchG).${open}`
+  return { title: TOM_ALERT_TITLE, detail, text: `${TOM_ALERT_TITLE}: ${detail}` }
+}
+
+/** Der vollständige Hinweis (Überschrift und Aussage); `null` ohne Anlass. */
+export function tomAlertText(summary: TomSummary): string | null {
+  return tomAlert(summary)?.text ?? null
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Ableitung: SOLL-TOM → SOLL-Organisation und Mitarbeiter-Pool
+
+/**
+ * - `preserve`: Der Bestand bleibt weitgehend erhalten. Je Funktionsblock bleiben Personen bis zum Verbleib-Volumen auf
+ *   ihren Stellen; wessen Stelle auf Übergang oder Abbau fällt oder überzählig ist, kommt in den Pool.
+ * - `tabulaRasa`: Simulation „Neubewerbung“. Statt der Personen entstehen so viele Vakanzen (§ 93 BetrVG), wie das TOM
+ *   Verbleib und Aufbau vorsieht, und alle betroffenen Personen kommen in den Pool.
+ */
+export type TomApplyMode = 'preserve' | 'tabulaRasa'
+
+export const TOM_APPLY_MODE_LABELS: Readonly<Record<TomApplyMode, string>> = {
+  preserve: 'Bestand erhalten (Stellen zuordnen, Überhang in Pool)',
+  tabulaRasa: 'Tabula Rasa / Neubewerbung simulieren (Vakanzen § 93 + alle MA in Pool)',
+}
+
+export interface TomApplyOptions {
+  mode: TomApplyMode
+  /** Nur bei `tabulaRasa`: Führungsstellen bleiben besetzt (Standard) statt ebenfalls zur Vakanz zu werden */
+  keepLeaders?: boolean
+}
+
+export interface TomApplyResult {
+  soll: OrgTree
+  sollPool: PoolPerson[]
+  /** Neu angelegte vakante Stellen (§ 93 BetrVG) */
+  newVacancyIds: string[]
+  /** Bestehende Stellen, die bei `tabulaRasa` zur Vakanz werden; ihre Person liegt im Pool */
+  vacatedIds: string[]
+  /** Hinweise zur Umsetzung, z. B. gerundete Stellenzahl oder nicht zugeordnete FTE */
+  notes: string[]
+}
+
+/** Teilt die Stellen eines Funktionsblocks nach den Mengen Verbleib, Übergang und Rest (Abbau). */
+function allocate(
+  positions: readonly EmployeeNode[],
+  keepFte: number,
+  transferFte: number,
+): { keep: EmployeeNode[]; transfer: EmployeeNode[]; cut: EmployeeNode[] } {
+  // Besetzte Stellen vor vakanten: Beim Abbau entfallen zuerst Vakanzen, bevor eine Person betroffen ist.
+  const ordered = [...positions.filter((node) => !isVacant(node)), ...positions.filter((node) => isVacant(node))]
+  const keepEnd = Math.round(keepFte * 100)
+  const transferEnd = keepEnd + Math.round(transferFte * 100)
+  const result = { keep: [] as EmployeeNode[], transfer: [] as EmployeeNode[], cut: [] as EmployeeNode[] }
+  let consumed = 0
+  for (const node of ordered) {
+    const share = Math.round(fteOf(node) * 100)
+    // Eine Stelle zählt ganz oder gar nicht: Sie gehört zu der Menge, in der ihre Mitte liegt; bei genau halber Stelle
+    // zur früheren. So wird bei Bruchteilen auf ganze Stellen gerundet statt eine Person zu teilen.
+    const middle = consumed + share / 2
+    consumed += share
+    if (middle <= keepEnd) result.keep.push(node)
+    else if (middle <= transferEnd) result.transfer.push(node)
+    else result.cut.push(node)
+  }
+  return result
+}
+
+function poolPerson(
+  node: EmployeeNode,
+  departments: ReadonlyMap<string, string>,
+  note: string,
+  transfer: boolean,
+): PoolPerson {
+  return {
+    oldNodeId: node.id,
+    name: node.name.trim(),
+    ...(node.personnelNumber ? { personnelNumber: node.personnelNumber } : {}),
+    oldTitle: node.title,
+    oldGrade: node.grade,
+    oldLocation: node.location,
+    oldDepartment: departments.get(node.id) ?? '',
+    isInternal: node.isInternal,
+    ...(node.fte !== undefined ? { fte: node.fte } : {}),
+    note,
+    ...(transfer ? { transfer: true } : {}),
+  }
+}
+
+/** Vergibt fortlaufende Kennungen im Schema der Stellen des IST. */
+function idGenerator(ist: OrgTree): () => string {
+  const taken = new Set(flattenTree(ist).map((node) => node.id))
+  const match = /^(\D*)(\d+)$/.exec(nextNodeId(ist))
+  const prefix = match?.[1] ?? 'P'
+  const width = match?.[2].length ?? 3
+  let number = Number(match?.[2] ?? 1)
+  return () => {
+    let id: string
+    do id = prefix + String(number++).padStart(width, '0')
+    while (taken.has(id))
+    taken.add(id)
+    return id
+  }
+}
+
+/**
+ * Leitet aus dem SOLL-TOM die SOLL-Organisation und den Mitarbeiter-Pool ab (siehe `TomApplyMode`). Ausgangspunkt ist
+ * das IST; Stellen, die zu keinem Funktionsblock gehören (auch externe), bleiben unverändert.
+ *
+ * Je Funktionsblock werden die Stellen nach den Mengen Verbleib, Übergang und Abbau zugeordnet: die besetzten zuerst,
+ * jeweils in der Reihenfolge des Organigramms. Das ist eine rechnerische Zuordnung und keine Sozialauswahl
+ * (§ 1 Abs. 3 KSchG). Eine Stelle zählt ganz: Bei Bruchteilen wird auf ganze Stellen gerundet (bei genau halber Stelle
+ * zugunsten des Verbleibs). Fehlt Stellenvolumen für Verbleib und Aufbau, entstehen neue Vakanzen (§ 93 BetrVG) unter
+ * der Führungskraft der Stellen des Blocks, sonst unter der obersten Stelle der Abteilung.
+ *
+ * Personen, deren Stelle entfällt, kommen mit einem Hinweis in den Pool. Wer im Betriebsübergang übergeht
+ * (`preserve`), ist als Übergang gekennzeichnet und zählt nicht als Verbleibsanfrage. Keine Person geht verloren.
+ */
+export function applyTomToSoll(
+  ist: OrgTree,
+  capabilities: readonly TomCapability[],
+  options: TomApplyOptions,
+): TomApplyResult {
+  const keepLeaders = options.keepLeaders ?? true
+  const records = toRecords(ist)
+  const nodes = indexTree(ist)
+  const departments = effectiveDepartments(ist)
+  const parent = new Map(records.map((record) => [record.id, record.managerId]))
+
+  const removed = new Set<string>()
+  const vacated = new Set<string>()
+  const sollPool: PoolPerson[] = []
+  const notes: string[] = []
+  const claimed = new Set<string>()
+  const additions: { capability: TomCapability; fte: number }[] = []
+
+  for (const capability of capabilities) {
+    const label = `Funktionsblock „${capability.name}“`
+    const positions = capability.sourceNodeIds
+      .map((id) => nodes.get(id))
+      .filter((node): node is EmployeeNode => node !== undefined && node.isInternal && !claimed.has(node.id))
+    for (const node of positions) claimed.add(node.id)
+    if (positions.length < capability.sourceNodeIds.length) {
+      notes.push(`${label}: Stellen des IST fehlen oder sind schon zugeordnet. Das TOM ggf. neu ableiten.`)
+    }
+    const difference = capabilityDifference(capability)
+    if (difference !== 0 && positions.length > 0) {
+      notes.push(
+        difference > 0
+          ? `${label}: ${formatFte(difference)} FTE sind keinem Ziel zugeordnet und gelten als Abbau.`
+          : `${label}: ${formatFte(-difference)} FTE mehr zugeordnet als im IST vorhanden.`,
+      )
+    }
+
+    // Tabula Rasa gilt nicht für Führungsstellen, wenn sie direkt erhalten bleiben sollen.
+    const leaders = positions.length > 0 && positions.every(isLeadPosition)
+    const rasa = options.mode === 'tabulaRasa' && !(leaders && keepLeaders)
+    const { keep, transfer, cut } = allocate(positions, capability.sollKeepFte, capability.sollTransferFte)
+    const pool = (node: EmployeeNode, note: string, isTransfer = false) => {
+      if (!isVacant(node)) sollPool.push(poolPerson(node, departments, note, isTransfer))
+    }
+
+    if (rasa) {
+      const vacantNote = `Neubewerbung simuliert (Tabula Rasa), ${label}: Die Stelle wird neu ausgeschrieben (§ 93 BetrVG).`
+      const dissolvedNote = `Neubewerbung simuliert (Tabula Rasa), ${label}: Die Stelle entfällt laut SOLL-TOM (Übergang bzw. Abbau).`
+      for (const node of keep) {
+        pool(node, vacantNote)
+        if (!isVacant(node)) vacated.add(node.id)
+      }
+      for (const node of [...transfer, ...cut]) {
+        pool(node, dissolvedNote)
+        removed.add(node.id)
+      }
+    } else {
+      const transferNote = `Übergang an die Käufer-Gesellschaft laut SOLL-TOM (§ 613a BGB), ${label}.`
+      const cutNote = `Netto-Abbau laut SOLL-TOM, ${label}: keine Planstelle mehr im SOLL.`
+      for (const node of transfer) {
+        pool(node, transferNote, true)
+        removed.add(node.id)
+      }
+      for (const node of cut) {
+        pool(node, cutNote)
+        removed.add(node.id)
+      }
+    }
+
+    const seats = sumFte(keep.map(fteOf))
+    const wanted = sumFte([capability.sollKeepFte, capability.sollNewFte])
+    if (roundFte(seats - capability.sollKeepFte) > 0) {
+      notes.push(
+        `${label}: Auf ganze Stellen gerundet – ${formatFte(seats)} statt ${formatFte(capability.sollKeepFte)} FTE Verbleib.`,
+      )
+    }
+    if (roundFte(wanted - seats) > 0) additions.push({ capability, fte: roundFte(wanted - seats) })
+  }
+
+  /** Nächsthöhere Stelle, die es im SOLL gibt. */
+  const survivor = (id: string | null): string | null => {
+    let current = id
+    while (current !== null && removed.has(current)) current = parent.get(current) ?? null
+    return current
+  }
+  const next: NodeRecord[] = []
+  for (const record of records) {
+    if (removed.has(record.id)) continue
+    const base = { ...record, managerId: survivor(record.managerId) }
+    if (vacated.has(record.id)) {
+      base.name = ''
+      delete base.personnelNumber
+    }
+    next.push(base)
+  }
+
+  const depthOf = (id: string): number => {
+    let depth = 0
+    for (let current = parent.get(id) ?? null; current !== null; current = parent.get(current) ?? null) depth++
+    return depth
+  }
+  /** Führungskraft für neue Stellen: die der Stellen des Blocks, sonst die oberste Stelle der Abteilung. */
+  const managerFor = (capability: TomCapability): string | null => {
+    const anchor = capability.sourceNodeIds.map((id) => nodes.get(id)).find((node) => node !== undefined)
+    if (anchor) return survivor(anchor.managerId)
+    if (capability.department === '') return null
+    let best: { id: string; depth: number } | null = null
+    for (const record of next) {
+      if (departments.get(record.id) !== capability.department) continue
+      const depth = depthOf(record.id)
+      if (best === null || depth < best.depth) best = { id: record.id, depth }
+    }
+    return best?.id ?? null
+  }
+
+  const nextId = idGenerator(ist)
+  const newVacancyIds: string[] = []
+  for (const { capability, fte } of additions) {
+    const managerId = managerFor(capability)
+    // Volle Stellen, ein Rest unter 1,0 als Teilzeitstelle: So entspricht das Volumen genau dem Plan.
+    for (let rest = Math.round(fte * 100); rest > 0; rest -= 100) {
+      const share = Math.min(rest, 100) / 100
+      const id = nextId()
+      const fteShare = normalizeFte(share)
+      newVacancyIds.push(id)
+      next.push({
+        id,
+        name: '',
+        title: capability.name,
+        grade: capability.targetGrade,
+        location: capability.location,
+        department: capability.department,
+        isInternal: true,
+        managerId,
+        ...(fteShare === undefined ? {} : { fte: fteShare }),
+      })
+    }
+  }
+
+  const { tree, issues } = buildTree(next)
+  if (issues.length > 0) {
+    throw new Error(`Das SOLL konnte nicht aus dem TOM abgeleitet werden: ${issues.map((issue) => issue.message).join(' ')}`)
+  }
+  return { soll: tree, sollPool, newVacancyIds, vacatedIds: [...vacated], notes }
+}

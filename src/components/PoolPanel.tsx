@@ -3,6 +3,7 @@ import { MapPin, TriangleAlert, UserMinus, UserPlus, UsersRound } from 'lucide-r
 import type { PoolPerson } from '../types.ts'
 import { LOCATION_LABELS, isBrLocation, type ContinuedEmployment } from '../utils/betrvg.ts'
 import { formerPositionLabel } from '../utils/findingText.ts'
+import { formatFte } from '../utils/fte.ts'
 import { POOL_TITLE } from '../utils/pool.ts'
 import { BUTTON_SMALL, TAG } from './ui.ts'
 
@@ -135,6 +136,11 @@ export function PoolPanel({
                         [{person.personnelNumber}]
                       </span>
                     )}
+                    {person.fte !== undefined && (
+                      <span className="font-mono text-[11px] text-slate-500" title="Stellenanteil in FTE (1,0 = Vollzeit)">
+                        [{formatFte(person.fte)} FTE]
+                      </span>
+                    )}
                     <span
                       className={`${TAG} ${brRelevant ? 'bg-blue-100 text-blue-900 ring-blue-300' : 'bg-slate-100 text-slate-500 ring-slate-300'}`}
                       title={`${LOCATION_LABELS[person.oldLocation] ?? person.oldLocation} – ${brRelevant ? 'BR-Zuständigkeit gegeben' : 'außerhalb der BR-Zuständigkeit'}`}
@@ -148,11 +154,20 @@ export function PoolPanel({
                     >
                       {person.isInternal ? 'INT' : 'EXT'}
                     </span>
+                    {person.transfer && (
+                      <span
+                        className={`${TAG} bg-indigo-50 text-indigo-900 ring-indigo-300`}
+                        title="Übergang im Betriebsübergang (§ 613a BGB) vorgesehen: kein Personalabbau, zählt nicht als Verbleibsanfrage"
+                      >
+                        Übergang § 613a
+                      </span>
+                    )}
                   </div>
                   <p className="mt-0.5 text-xs text-slate-600">
                     bisher {formerPositionLabel(person)}
                     {person.oldDepartment && <span className="text-slate-500"> · {person.oldDepartment}</span>}
                   </p>
+                  {person.note && <p className="mt-0.5 text-xs text-slate-500 italic">{person.note}</p>}
                   <div className="mt-1.5 flex flex-wrap gap-1.5">
                     <button
                       type="button"

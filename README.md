@@ -2,7 +2,9 @@
 
 Web-App für den Betriebsrat, die vollständig im Browser läuft: IST- und SOLL-Organisation gegenüberstellen,
 mitbestimmungsrelevante Änderungen nach BetrVG sofort erkennen und daraus eine Beschlussvorlage erzeugen –
-zum Drucken, als PDF, als Word-Datei, als Outlook-Mail oder als Markdown-Datei.
+zum Drucken, als PDF, als Word-Datei, als Outlook-Mail oder als Markdown-Datei. Für größere Vorhaben wie einen
+Teilbetriebsübergang plant der zweite Reiter, der [TOM-Designer](#größere-vorhaben-planen-tom-designer-fte), das SOLL
+in FTE je Funktionsblock.
 
 ## Starten
 
@@ -20,6 +22,9 @@ Danach <http://localhost:5173> im Browser öffnen. Blockiert PowerShell den Aufr
 | `npm test`      | Tests der Regeln, des Parsers und des Exports |
 | `npm run lint`  | Statische Prüfung                             |
 | `npm run build` | Typprüfung und Produktions-Build nach `dist/` |
+
+Die Tests der XML-Datei laufen in `jsdom` (Entwicklungsabhängigkeit), weil sie `DOMParser` und `XMLSerializer` des
+Browsers brauchen. Die App selbst kommt für XML ohne zusätzliche Bibliothek aus.
 
 ## Hosting auf GitHub Pages
 
@@ -49,11 +54,13 @@ Quelltext und Beispieldaten sind dann für alle einsehbar.
    Person im [Mitarbeiter-Pool](#stelle-und-person-trennen-mitarbeiter-pool) parken. Jede Änderung wird sofort markiert.
    „Rückgängig“ gilt für IST, SOLL und Pool.
 4. **Sichern:** „Markdown (.md)“ lädt die Beschlussvorlage samt Datenstand herunter (Download-Ordner des
-   Browsers). Für die revisionssichere Ablage die Datei in ein eigenes, nicht öffentliches Git-Repository
-   legen und committen – nicht in dieses.
+   Browsers); „XML speichern (.xml)“ sichert denselben Datenstand ohne Vorlagentext als
+   [XML-Datei](#aufbau-der-xml-datei). Für die revisionssichere Ablage die Datei in ein eigenes, nicht öffentliches
+   Git-Repository legen und committen – nicht in dieses.
 5. **Weitergeben:** die Vorlage drucken, als PDF oder Word-Datei ausgeben oder per Outlook verschicken,
    siehe [Exportformate](#exportformate).
-6. **Wieder öffnen:** „Vorlage öffnen (.md)“ stellt IST, SOLL und Sitzungsdaten aus der Markdown-Datei wieder her.
+6. **Wieder öffnen:** „Vorlage öffnen (.md)“ oder „XML öffnen (.xml)“ stellt IST, SOLL, Pool, TOM und Sitzungsdaten
+   aus der Datei wieder her.
 7. **Folgesitzung:** „SOLL als neues IST übernehmen“ macht den beschlossenen Stand zur Ausgangslage. Die Befunde
    beginnen von vorn, und Fälle aus der vorigen Sitzung tauchen nicht erneut auf. Eine Ausnahme ist der
    Mitarbeiter-Pool: Wer ohne Planstelle ist, bleibt ein ungeklärter Fall und im Pool, bis er eine Stelle erhält oder als
@@ -101,7 +108,9 @@ bisher direkt entfernt):
 - *Stelle und Person komplett entfernen (z. B. Austritt/Rente):* wie bisheriges Löschen, ohne Pool.
 
 **Person im Pool:** Jede Person erscheint als Kachel mit Name, `[Personalnummer]` und bisheriger Stelle (ID,
-Bezeichnung, Grade, Standort, Abteilung als Momentaufnahme aus dem IST, sonst aus dem SOLL). Sie lässt sich
+Bezeichnung, Grade, Standort, Abteilung als Momentaufnahme aus dem IST, sonst aus dem SOLL). Bei Teilzeit steht der
+Stellenanteil dabei; Personen mit vorgesehenem Übergang tragen das Kennzeichen „Übergang § 613a“ (siehe
+[TOM-Designer](#größere-vorhaben-planen-tom-designer-fte)). Jede Person lässt sich
 - per **Drag & Drop** auf eine vakante SOLL-Stelle ziehen (die Vakanzen zeigen sich dabei grün gestrichelt),
 - per **„Stelle zuweisen“** einer Vakanz zuweisen (Liste mit Suche; die bisherige Stelle steht vorn) – auch per Tastatur
   oder Touch,
@@ -129,9 +138,70 @@ Der Pool gehört zur Planung: „IST nach SOLL übertragen“ leert ihn, „SOLL
 Wird eine Person aus einem übernommenen Pool in der Folgesitzung auf eine Stelle gesetzt, kennt der Vergleich sie im IST
 nicht und meldet einen Zugang (§ 99): Einstellung oder Versetzung aus einem nicht erfassten Bereich.
 
+### Größere Vorhaben planen: TOM-Designer (FTE)
+
+Bei einem Verkauf oder Teilbetriebsübergang geht es zuerst um Stellenvolumen, nicht um einzelne Kacheln. Der zweite
+Reiter **TOM-Designer (FTE-Planung)** (Target Operating Model) verdichtet das IST zu **Funktionsblöcken** und plant je
+Block in FTE; die Zahl am Reiter nennt die Funktionsblöcke. Beide Reiter arbeiten auf demselben Datenstand, und
+„Rückgängig“ gilt für beide.
+
+**Stellenanteil (FTE):** Jede Stelle hat optional einen Stellenanteil von 0,1 bis 1,0 (Spalte `FTE` der Schnelleingabe,
+Feld „FTE / Stellenanteil“ im Bearbeiten-Dialog). Ohne Angabe gilt 1,0; die Kachel zeigt ihn nur bei Teilzeit
+(`[0,5 FTE]`). Summen rechnen in Hundertsteln und sind damit frei von Gleitkomma-Artefakten. Der Stellenanteil wirkt nur
+auf die FTE-Bilanz; die Befunde und der Schwellenwert nach § 111 BetrVG zählen weiter Personen und Stellen.
+
+**Funktionsblöcke ableiten:** „Aus IST-Organisation ableiten (Reverse Engineering)“ fasst alle internen Stellen, besetzte
+wie vakante, nach wirksamer Abteilung, Standort und Funktion zusammen. Die Führungsstellen einer Abteilung (nach
+Strukturrolle, sonst wer Unterstellte hat) bilden den Block „Steuerung & Führung <Abteilung>“. Bei den übrigen Stellen
+zählt der Funktionskern der Bezeichnung: Geschlechtsformen („/in“, „(m/w/d)“), Stufenwörter („Senior“) und die
+Funktionsbezeichnung („Sachbearbeiterin“, „Spezialist“, „Referent“ …) bleiben außer Betracht; aus „Sachbearbeiterin
+Inlands- & SEPA-Zahlungsverkehr“ und „Sachbearbeiter Inlands- & SEPA-Zahlungsverkehr“ wird ein Block. Externe zählen
+nicht, weil sie in keinem Arbeitsverhältnis zum Arbeitgeber stehen. Zunächst bleibt alles in der Bank SE.
+„Funktionsblock hinzufügen“ legt einen Block von Hand an.
+
+**SOLL-TOM planen:** Rechts steht je Funktionsblock die Planung in Schritten von 0,5 FTE: *Verbleib Bank SE*, *Übergang
+§ 613a* (Betriebsübergang an die Käufer-Gesellschaft), *Wegfall / Abbau* und *Neuaufbau* (neue Stellen, Ausschreibung nach
+§ 93), dazu Abteilung, Standort, Grade neuer Stellen und eine Begründung. Links bleibt das IST des Blocks als Referenz
+stehen. Ein Badge zeigt, ob die Planung aufgeht: „✓ Ausgeglichen“, „⚠ −2,0 FTE Abbau“, „⇄ 2,0 FTE Übergang § 613a“ oder
+„⚡ Unstimmige Summe (1,0 FTE offen)“, wenn Verbleib, Übergang und Abbau zusammen nicht dem IST-FTE entsprechen. Der
+Neuaufbau gehört nicht zu dieser Summe.
+
+**Bilanz und Hinweis:** Die Leiste über den Blöcken zeigt IST-FTE, Verbleib Bank SE, Übergang § 613a, Netto-Abbau und
+Aufbau. Sieht das TOM Abbau, Übergang oder weniger Stellenvolumen in der Bank SE als im IST vor, erscheint der gelbe
+Hinweis „Betriebsänderung / Sozialplan prüfen (§§ 111, 112 BetrVG, § 95 Auswahlrichtlinien)“ mit den Zahlen und dem
+Satz, dass ein erzwungenes Bewerbungsverfahren keine Sozialauswahl (§ 1 Abs. 3 KSchG) ersetzt. Dieselbe Bilanz steht als
+Abschnitt 7 in der Vorlage, sobald ein TOM vorhanden ist (siehe [Aufbau der Markdown-Datei](#aufbau-der-markdown-datei)).
+
+**In SOLL-Organisation & Pool überführen** erzeugt aus dem IST und dem SOLL-TOM das SOLL samt Mitarbeiter-Pool und ersetzt
+den bisherigen Stand (Rückfrage, wenn das SOLL vom IST abweicht; „Rückgängig“ stellt ihn wieder her). Zwei Modi:
+
+- *Bestand erhalten:* Je Funktionsblock bleiben die besetzten Stellen in der Reihenfolge des Baums bis zum
+  Verbleib-Volumen. Die nächsten Stellen entfallen für den Übergang, der Rest für den Abbau; vakante Stellen entfallen
+  zuerst. Die Personen der entfallenen Stellen kommen in den Pool, die Übergangsfälle mit dem Kennzeichen „Übergang
+  § 613a“. Neuaufbau und fehlende Plätze entstehen als Vakanz (§ 93) unter der Führungskraft der Stellen des Blocks;
+  Unterstellte entfallener Führungsstellen rücken auf.
+- *Tabula Rasa / Neubewerbung simulieren:* Statt der Personen entstehen so viele Vakanzen (§ 93), wie das TOM an Verbleib
+  und Aufbau vorsieht; alle Betroffenen kommen in den Pool. Auf Wunsch bleiben die Führungsstellen direkt besetzt
+  (Voreinstellung). Das Ergebnis zeigt die Lage nach einem freiwilligen Bewerbungsverfahren: wenige Vakanzen, viele
+  Personen im Pool.
+
+Stellen zählen dabei ganz: Bruchteile werden gerundet (genau eine halbe Stelle zählt zum Verbleib), nicht zugeordnetes
+Volumen gilt als Abbau, und beides meldet die Überführung als Hinweis. **Die Zuordnung der Personen ist eine Rechenregel,
+keine Auswahlentscheidung:** Sie ersetzt weder die Auswahlrichtlinien (§ 95 BetrVG) noch die Sozialauswahl
+(§ 1 Abs. 3 KSchG). Personen mit vorgesehenem Übergang zählen nicht als Verbleibsanfragen (§ 111) und nicht für den
+Hinweis zur Weiterbeschäftigung, weil sie nicht in der Bank SE bleiben sollen; der Pool nennt sie gesondert.
+
+Ändert sich das IST nach dem Ableiten, weist der Reiter die betroffenen Funktionsblöcke aus („IST seit der Ableitung
+geändert“); erneutes Ableiten ersetzt die Planung nach Rückfrage. Das TOM steht in der Markdown- und in der XML-Datei.
+
+**Musterfall:** Unter „IST-Zustand laden“ lädt **Beispiel laden** mit der Auswahl „Musterfall: Teilbetriebsübergang
+§ 613a (Zahlungsverkehr 10 FTE)“ eine frei erfundene Abteilung mit 10 Stellen und 10,0 FTE samt vorbereitetem TOM:
+6,0 FTE bleiben in der Bank SE, 2,0 FTE gehen an die Käufer-Gesellschaft (NewCo), 2,0 FTE entfallen. „Bestand erhalten“
+ergibt 6 Stellen und 4 Personen im Pool (davon 2 mit Übergang), „Tabula Rasa“ 5 Vakanzen gegenüber 9 Personen im Pool.
+
 ## Exportformate
 
-Alle Formate zeigen dieselbe Beschlussvorlage und entstehen im Browser.
+Alle Formate entstehen im Browser. Bis auf die XML-Datei zeigen sie dieselbe Beschlussvorlage.
 
 | Schaltfläche                | Ergebnis                                                                                        | Gedacht für                           |
 | --------------------------- | ----------------------------------------------------------------------------------------------- | ------------------------------------- |
@@ -140,9 +210,10 @@ Alle Formate zeigen dieselbe Beschlussvorlage und entstehen im Browser.
 | Outlook → Entwurf (.eml)    | E-Mail-Entwurf mit Betreff und formatierter Vorlage; ein Doppelklick öffnet ihn im Mailprogramm | Einladung an das Gremium              |
 | Outlook → Als Mail kopieren | Formatierte Vorlage in der Zwischenablage, mit Strg+V in eine geöffnete Nachricht einfügen      | Antwort oder vorhandene Nachricht     |
 | Markdown (.md)              | Vorlage mit vollständigem Datenstand                                                            | Ablage in Git, späteres Bearbeiten    |
+| XML speichern (.xml)        | Gesamter Datenstand (IST, SOLL, Pool, TOM) ohne Vorlagentext, siehe [Aufbau der XML-Datei](#aufbau-der-xml-datei) | Sicherung, Austausch zwischen Rechnern |
 
-- **Nur die Markdown-Datei lässt sich wieder öffnen.** Die anderen Formate sind Ausgaben. Solange der
-  aktuelle Stand nicht als Markdown gesichert ist, warnt der Browser beim Schließen der Seite.
+- **Nur die Markdown- und die XML-Datei lassen sich wieder öffnen.** Die anderen Formate sind Ausgaben. Solange der
+  aktuelle Stand nicht als Markdown oder XML gesichert ist, warnt der Browser beim Schließen der Seite.
 - **PDF:** im Druckdialog als Ziel „Als PDF speichern“ wählen. Der vorgeschlagene Dateiname entspricht dem
   der anderen Exporte.
 - **Outlook-Entwurf:** Die Datei ist als ungesendet gekennzeichnet (`X-Unsent: 1`). Das klassische Outlook
@@ -156,7 +227,7 @@ Eine Stelle je Zeile, Spalten getrennt durch Tabulator, Semikolon oder Komma. Ta
 haben Vorrang, weil Zellen Semikolon und Komma enthalten können:
 
 ```text
-ID; Name; Titel; Standort; Grade; Abteilung; INT/EXT; Manager-ID; Personalnummer; Strukturrolle
+ID; Name; Titel; Standort; Grade; Abteilung; INT/EXT; Manager-ID; Personalnummer; Strukturrolle; FTE
 ```
 
 ```text
@@ -180,6 +251,9 @@ P001; Dr. Anna Beispiel; Bereichsleitung PWM; FRA; 14; COO PWM; ; ; b10001
   Kennung (`teamleitung`) oder Klartext. Leer oder `automatisch` leitet die Rolle aus der Stellenbezeichnung ab. Eine
   unbekannte Angabe lässt sich laden, löst aber einen Warnhinweis aus und gilt wie leer. Sie steuert die
   [Bank-Governance-Prüfung](#bank-governance-prüfung-gegen-die-kompetenzordnung).
+- **FTE:** optional, Spalte `FTE` (auch `Kapazität`, `Stellenanteil`, `Beschäftigungsgrad`): der Stellenanteil von 0,1 bis
+  1,0, z. B. `0,5`, `0.5` oder `50 %`. Leer oder `1,0` bedeutet eine volle Stelle; ein ungültiger Wert wird gemeldet und
+  gilt als 1,0. Der Stellenanteil geht in die Bilanz des [TOM-Designers](#größere-vorhaben-planen-tom-designer-fte) ein.
 - **Abteilung:** nur dort angeben, wo eine Einheit beginnt. Unterstellte Stellen erben sie.
 - **INT/EXT:** Standard ist intern; der Standort `EXT` gilt als extern. Externe, die der Betriebsrat sehen soll
   (Fremdpersonal), mit dem Einsatzstandort (z. B. `FRA`) und `EXT` in der Spalte INT/EXT erfassen: Der Standort `EXT`
@@ -221,6 +295,7 @@ nicht dazu.
 | Weiterbeschäftigung prüfen (§ 102 Abs. 3 Nr. 3 BetrVG / § 1 KSchG) | Personen im Pool und unbesetzte interne Stellen im SOLL zugleich | Abschnitt 5, gelber Kasten |
 | Bank-Governance (Warnung/Hinweis) | Abgleich mit der bankinternen Kompetenzordnung, siehe unten     | Abschnitt 6 |
 | Regelungsabrede-Konflikt (OBS Saarbrücken) | Stelle in Saarbrücken im SOLL-Organigramm oder Berichtslinie zwischen OBS und Bank, siehe unten | Abschnitt 1, roter Warnkasten |
+| TOM- und FTE-Bilanz (§§ 111, 112 BetrVG, § 613a BGB) | Das TOM sieht Abbau, Übergang oder weniger Stellenvolumen in der Bank SE vor, siehe [TOM-Designer](#größere-vorhaben-planen-tom-designer-fte) | Abschnitt 7 (nur mit TOM), gelber Kasten |
 
 Änderungen außerhalb der BR-Zuständigkeit erscheinen grau gestrichelt und in der Vorlage nur zur Information.
 
@@ -323,16 +398,49 @@ Druckvorschau, PDF, Word, Markdown und E-Mail. Die Alarme blockieren nichts. Ext
 - **YAML-Frontmatter:** Sitzungsdaten, Kennzahlen, die Liste der Prüfpunkte (`stellen_diff`) sowie der
   vollständige IST- und SOLL-Stand mit einer Zeile je Stelle. Dadurch bleibt der Verlauf in Git gut lesbar.
   Die Personalnummer steht als optionales Feld `personalnummer` in der Zeile der Stelle und fehlt, wenn keine
-  gepflegt ist; ebenso die Strukturrolle als optionales Feld `strukturrolle` (z. B. `gruppenleitung`). Der
+  gepflegt ist; ebenso die Strukturrolle als optionales Feld `strukturrolle` (z. B. `gruppenleitung`) und der
+  Stellenanteil als `fte` (nur bei Teilzeit). Der
   [Mitarbeiter-Pool](#stelle-und-person-trennen-mitarbeiter-pool) steht im optionalen Abschnitt `soll_pool` mit einer
   Zeile je Person (`stelle` = bisherige Stelle, `name`, `personalnummer`, `titel`, `grade`, `standort`, `abteilung`,
-  `intern`); ohne Personen im Pool fehlt der Abschnitt. Ältere Dateien ohne diese Felder lassen sich unverändert öffnen,
-  Dateien ohne `soll_pool` mit leerem Pool.
+  `intern`, bei Bedarf `fte`, `notiz` und `uebergang: true`); ohne Personen im Pool fehlt der Abschnitt. Das TOM des
+  [TOM-Designers](#größere-vorhaben-planen-tom-designer-fte) steht im optionalen Abschnitt `tom` mit einer Zeile je
+  Funktionsblock (`id`, `name`, `abteilung`, `standort`, `grade`, `ist_fte`, `verbleib_fte`, `uebergang_fte`,
+  `abbau_fte`, `aufbau_fte`, `stellen`, `begruendung`); ohne Funktionsblöcke fehlt er. Ältere Dateien ohne diese Felder
+  lassen sich unverändert öffnen, Dateien ohne `soll_pool` mit leerem Pool, Dateien ohne `tom` mit leerem TOM.
 - **Beschlussvorlage:** Management Summary (bei einem Konflikt mit der Konzern-Regelungsabrede mit rotem Warnkasten),
   Tabelle der zustimmungspflichtigen Maßnahmen mit Feldern für die Beschlussfassung, Prüfung der internen
   Ausschreibung, Führungsspannen, weitere Hinweise (mit Verbleibsanfragen und dem Mitarbeiter-Pool), die Prüfung der
   Bank-Governance (Abschnitt 6), der SOLL-Baum
-  als Textgrafik und ein Abschnitt für Sitzungsnotizen.
+  als Textgrafik und ein Abschnitt für Sitzungsnotizen. Enthält der Datenstand ein TOM, folgt auf Abschnitt 6 als
+  Abschnitt 7 die TOM- und FTE-Bilanz (Tabelle mit Summenzeile, gelber Hinweis zu Betriebsänderung und Sozialplan); der
+  SOLL-Baum und die Notizen sind dann Abschnitt 8 und 9. Die Verweise auf die Abschnitte 1 bis 6 bleiben gleich.
+
+## Aufbau der XML-Datei
+
+„XML speichern (.xml)“ sichert den gesamten Datenstand ohne Vorlagentext in einer lesbaren Datei
+`BR-OrgBoard_<Titel>_<Datum>.xml`; „XML öffnen (.xml)“ stellt ihn wieder her. Die Datei entsteht und wird gelesen mit den
+Schnittstellen des Browsers (`DOMParser`, `XMLSerializer`), Sonderzeichen und Umlaute maskiert das DOM. Aufbau, verkürzt
+und mit Attributnamen statt Werten:
+
+```xml
+<brOrgBoard formatVersion="2" createdAt="2026-03-02">
+  <meta> <titel/> <fachbereich/> <sitzungsdatum/> <top/> </meta>
+  <istOrg>  <node id personnelNumber name title grade location department isInternal fte structureRole> … </node> </istOrg>
+  <tom>     <capability id name department location targetGrade istFte sollKeepFte sollTransferFte sollCutFte sollNewFte>
+              <source id/> … <rationale>Text</rationale> </capability> </tom>
+  <sollOrg> <node …> … </node> </sollOrg>
+  <sollPool> <poolPerson id personnelNumber name oldTitle oldGrade oldLocation oldDepartment isInternal fte note transfer/> </sollPool>
+</brOrgBoard>
+```
+
+- Untergeordnete Stellen stehen als `<node>` in ihrer Führungskraft. Optionale Angaben (Personalnummer, Stellenanteil,
+  Strukturrolle, Notiz, Übergang) fehlen, wenn sie nicht gesetzt sind.
+- **Prüfung beim Öffnen:** Eine leere oder ungültige Datei, ein falsches Wurzelelement, ein nicht unterstütztes
+  `formatVersion`, ein fehlender Abschnitt `istOrg` oder `sollOrg`, ungültige Werte (z. B. Grade, Stellenanteil,
+  negative FTE) und eine `DOCTYPE`- oder `ENTITY`-Deklaration (Schutz vor Entitätsbomben) führen zu einer
+  Fehlermeldung; der bisherige Stand bleibt unverändert. Dateien ohne `meta`, `sollPool` oder `tom` lassen sich öffnen,
+  die fehlenden Teile sind dann leer.
+- Die Datei enthält Personaldaten. `.gitignore` schließt `BR-OrgBoard_*.xml` aus, siehe [Datenschutz](#datenschutz).
 
 ## Anpassen
 
@@ -352,6 +460,10 @@ Druckvorschau, PDF, Word, Markdown und E-Mail. Die Alarme blockieren nichts. Ext
 | Strukturrollen: Bezeichnungen, Erkennung aus dem Titel, Führungsebenen | [structureRole.ts](./src/utils/structureRole.ts) |
 | Regelungsabrede (OBS): Prüfung, Fundstellen und Texte | [governance.ts](./src/utils/governance.ts)             |
 | Zustandswechsel von IST, SOLL und Pool (Rückgängig, Abgleich von IST-Korrekturen) | [board.ts](./src/utils/board.ts) |
+| TOM: Funktionsblöcke ableiten, FTE-Bilanz, Überführung ins SOLL | [tom.ts](./src/utils/tom.ts)                  |
+| Stellenanteil (FTE): Rechnen, Eingabe, Anzeige | [fte.ts](./src/utils/fte.ts)                                        |
+| XML-Datei: Export, Import, Dateiname       | [xmlSerialization.ts](./src/utils/xmlSerialization.ts)                  |
+| Beispiele der Oberfläche (PWM, Musterfall § 613a) | [sampleData.ts](./src/sampleData.ts)                             |
 | Formulierungen der Prüfhinweise            | [findingText.ts](./src/utils/findingText.ts)                            |
 | Inhalt und Texte der Beschlussvorlage      | [meetingDocument.ts](./src/utils/meetingDocument.ts), gilt für alle Formate |
 | Gestaltung der Word-Datei                  | [wordExport.ts](./src/utils/wordExport.ts)                              |
@@ -369,9 +481,9 @@ Beim Aufruf über GitHub Pages protokolliert GitHub die IP-Adresse des Aufrufs.
 Exportierte Vorlagen und HR-Exporte enthalten Personaldaten, in jedem Format:
 
 - **Nicht in dieses Repository:** Sobald es auf GitHub liegt, wären die Dateien dort einsehbar. `.gitignore`
-  schließt deshalb `BR-Vorlage_*` (Markdown, Word, Outlook-Entwurf, PDF) und `*.csv` aus. Umbenannte Dateien
-  erfasst diese Regel nicht.
-- **Personalnummern:** Sie sind personenbezogene Kennungen. Die Markdown-Datei enthält sie im Datenstand
+  schließt deshalb `BR-Vorlage_*` (Markdown, Word, Outlook-Entwurf, PDF), `BR-OrgBoard_*.xml` (XML-Datenstand) und `*.csv`
+  aus. Umbenannte Dateien erfasst diese Regel nicht.
+- **Personalnummern:** Sie sind personenbezogene Kennungen. Die Markdown- und die XML-Datei enthalten sie im Datenstand
   (Frontmatter, auch im Mitarbeiter-Pool `soll_pool`); die App zeigt sie an den Kacheln und in Tooltips an. Auf Wunsch
   lassen sich Namen weglassen und nur Personalnummern verwenden.
 - **Ablage:** nur dort speichern, wo Personaldaten liegen dürfen. Liegt der Zielordner in einem Cloud-Sync

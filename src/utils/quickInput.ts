@@ -1,5 +1,6 @@
 import type { OrgTree } from '../types.ts'
 import { isKnownLocation, isVacancyMarker, normalizeLocation, normalizePersonnelNumber } from './betrvg.ts'
+import { FTE_MAX, FTE_MIN, formatFte, parseFteText } from './fte.ts'
 import { parseStructureRole } from './structureRole.ts'
 import { buildTree, type NodeRecord } from './treeEdit.ts'
 
@@ -29,6 +30,7 @@ type Column =
   | 'manager'
   | 'personnelNumber'
   | 'structureRole'
+  | 'fte'
 
 /** Spaltenreihenfolge, wenn die Eingabe keine Kopfzeile hat. */
 const DEFAULT_COLUMNS: Column[] = [
@@ -42,10 +44,11 @@ const DEFAULT_COLUMNS: Column[] = [
   'manager',
   'personnelNumber',
   'structureRole',
+  'fte',
 ]
 
 export const QUICK_INPUT_FORMAT =
-  'ID; Name; Titel; Standort; Grade; Abteilung; INT/EXT; Manager-ID; Personalnummer; Strukturrolle'
+  'ID; Name; Titel; Standort; Grade; Abteilung; INT/EXT; Manager-ID; Personalnummer; Strukturrolle; FTE'
 
 /** Spaltenüberschriften einer Kopfzeile, verglichen ohne Groß-/Kleinschreibung und Sonderzeichen. */
 const HEADER_ALIASES: Record<Column, string[]> = {
@@ -91,6 +94,7 @@ const HEADER_ALIASES: Record<Column, string[]> = {
     'benutzerkennung',
   ],
   structureRole: ['strukturrolle', 'ohbstrukturrolle', 'strukturebene', 'structurerole'],
+  fte: ['fte', 'kapazität', 'kapazitaet', 'stellenanteil', 'capacity', 'beschäftigungsgrad', 'beschaeftigungsgrad'],
 }
 
 /** Tabulatoren (Excel-Kopie per Strg+C) haben Vorrang vor Semikolon und Komma, weil Zellen diese enthalten können. */
@@ -197,6 +201,9 @@ function describeLines(lines: readonly number[]): string {
  * Vorstand) legt die Rolle nach der Kompetenzordnung fest; ohne Angabe wird sie aus dem Titel abgeleitet. Eine
  * unbekannte Angabe führt zu einem Hinweis und gilt als nicht gesetzt.
  *
+ * Die optionale Spalte FTE (auch Kapazität, Stellenanteil, Capacity) nennt den Stellenanteil von 0,1 bis 1,0 – „0,5“,
+ * „0.5“ oder „50 %“; ohne Angabe gilt 1,0. Eine ungültige Angabe führt zu einem Hinweis und gilt als 1,0.
+ *
  * Die Führungskraft ergibt sich aus der Spalte Manager-ID oder – wenn diese leer ist – aus der Einrückung: Eine
  * eingerückte Zeile ist der nächsten weniger eingerückten Zeile darüber unterstellt. In der Spalte steht eine
  * Stellen-ID, eine Personalnummer oder der Name der Führungskraft („Nachname, Vorname“ oder „Vorname Nachname“,
@@ -256,6 +263,8 @@ export function parseQuickInput(text: string): QuickInputResult {
   const unknownLocations = new Map<string, { label: string; lines: number[] }>()
   /** Unbekannte Angaben in der Spalte Strukturrolle, ebenfalls eine Warnung je Angabe. */
   const unknownRoles = new Map<string, { label: string; lines: number[] }>()
+  /** Ungültige Angaben in der Spalte FTE, ebenfalls eine Warnung je Angabe. */
+  const invalidFte = new Map<string, { label: string; lines: number[] }>()
   /** Inhalt der Spalte Manager-ID je Datensatz; wird erst aufgelöst, wenn alle Stellen bekannt sind. */
   const managerReferences: string[] = []
   const indentManagers: string[] = []
@@ -284,6 +293,14 @@ export function parseQuickInput(text: string): QuickInputResult {
       unknownRoles.set(rawRole.toLowerCase(), entry)
     }
 
+    const rawFte = cell('fte')
+    const fte = parseFteText(rawFte)
+    if (fte === undefined) {
+      const entry = invalidFte.get(rawFte.toLowerCase()) ?? { label: rawFte, lines: [] }
+      entry.lines.push(line)
+      invalidFte.set(rawFte.toLowerCase(), entry)
+    }
+
     while (indentStack.length > 0 && indentStack[indentStack.length - 1].indent >= indent) indentStack.pop()
     indentManagers.push(indentStack.length > 0 ? indentStack[indentStack.length - 1].id : '')
     indentStack.push({ indent, id })
@@ -298,6 +315,8 @@ export function parseQuickInput(text: string): QuickInputResult {
       ...(personnelNumber === '' ? {} : { personnelNumber }),
       title: cell('title'),
       ...(structureRole ? { structureRole } : {}),
+      // Vollzeit (1,0) speichert buildTree nicht; eine ungültige Angabe (undefined) gilt als nicht gesetzt.
+      ...(typeof fte === 'number' ? { fte } : {}),
       grade: grade ?? null,
       location,
       department: cell('department'),
@@ -317,6 +336,14 @@ export function parseQuickInput(text: string): QuickInputResult {
     warnings.push({
       line: lines[0],
       message: `Strukturrolle „${label}“ in ${describeLines(lines)} ist unbekannt und wird aus der Stellenbezeichnung abgeleitet.`,
+    })
+  }
+  for (const { label, lines } of invalidFte.values()) {
+    warnings.push({
+      line: lines[0],
+      message:
+        `FTE „${label}“ in ${describeLines(lines)} ist ungültig (zulässig: ${formatFte(FTE_MIN)} bis ${formatFte(FTE_MAX)}, ` +
+        'z. B. „0,5“ oder „50 %“) und wird als 1,0 gewertet.',
     })
   }
 

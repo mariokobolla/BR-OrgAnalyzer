@@ -379,3 +379,60 @@ describe('parseQuickInput: Strukturrolle', () => {
     expect(flattenTree(tree).map((node) => node.structureRole)).toEqual([undefined, undefined, 'gruppenleitung'])
   })
 })
+
+describe('parseQuickInput: FTE', () => {
+  const ROWS = ['P001;Anna;Leitung;FRA', 'P002;Bernd;Referent;FRA', 'P003;Carla;Referentin;FRA', 'P004;David;Analyst;FRA']
+
+  it('liest die optionale Spalte FTE aus der Kopfzeile in allen Schreibweisen und lässt Vollzeit weg', () => {
+    for (const header of ['FTE', 'Kapazität', 'Stellenanteil', 'Capacity', 'Beschäftigungsgrad']) {
+      const { tree, issues, warnings } = parseQuickInput(
+        [`ID;Name;Titel;Standort;${header}`, ...ROWS.map((row, index) => `${row};${['', '0,5', '50 %', '1'][index]}`)].join('\n'),
+      )
+      expect(issues, header).toEqual([])
+      expect(warnings, header).toEqual([])
+      expect(flattenTree(tree).map((node) => node.fte), header).toEqual([undefined, 0.5, 0.5, undefined])
+      // Vollzeit gilt als Standard und steht nicht im Datensatz.
+      expect(tree[0], header).not.toHaveProperty('fte')
+    }
+
+    // Ohne die Spalte bleibt das Format unverändert: kein Feld, keine Warnung.
+    const without = parseQuickInput(ROWS.join('\n'))
+    expect(without.warnings).toEqual([])
+    expect(flattenTree(without.tree).some((node) => 'fte' in node)).toBe(false)
+  })
+
+  it('liest FTE ohne Kopfzeile als elfte Spalte', () => {
+    const { tree, issues } = parseQuickInput(
+      [
+        'P001; Anna; Leitung; FRA; 14; PWM; INT; ; b10003; Bereichsleitung; 0,8',
+        '  P002; Bernd; Referent; FRA; 10; ; ; ; ; ; 0.6',
+      ].join('\n'),
+    )
+    expect(issues).toEqual([])
+    expect(tree[0]).toMatchObject({ id: 'P001', structureRole: 'bereichsleitung', fte: 0.8 })
+    expect(tree[0].children[0]).toMatchObject({ id: 'P002', fte: 0.6 })
+  })
+
+  it('warnt vor ungültigen Werten je Angabe, lädt aber und wertet sie als 1,0', () => {
+    const { tree, issues, warnings } = parseQuickInput(
+      [
+        'ID;Name;Titel;Standort;FTE',
+        'P001;Anna;Leitung;FRA;1,5',
+        'P002;Bernd;Referent;FRA;0,05',
+        'P003;Carla;Referentin;FRA;1,5',
+        'P004;David;Analyst;FRA;halbtags',
+        'P005;Emil;Analyst;FRA;0,1',
+      ].join('\n'),
+    )
+    expect(issues).toEqual([])
+    expect(warnings.map(({ line, message }) => [line, message])).toEqual([
+      [
+        2,
+        'FTE „1,5“ in den Zeilen 2, 4 ist ungültig (zulässig: 0,1 bis 1,0, z. B. „0,5“ oder „50 %“) und wird als 1,0 gewertet.',
+      ],
+      [3, 'FTE „0,05“ in Zeile 3 ist ungültig (zulässig: 0,1 bis 1,0, z. B. „0,5“ oder „50 %“) und wird als 1,0 gewertet.'],
+      [5, 'FTE „halbtags“ in Zeile 5 ist ungültig (zulässig: 0,1 bis 1,0, z. B. „0,5“ oder „50 %“) und wird als 1,0 gewertet.'],
+    ])
+    expect(flattenTree(tree).map((node) => node.fte)).toEqual([undefined, undefined, undefined, undefined, 0.1])
+  })
+})

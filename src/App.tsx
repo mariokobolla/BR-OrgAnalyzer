@@ -4,6 +4,7 @@ import {
   ArrowRight,
   Check,
   CircleAlert,
+  FileCode,
   FolderOpen,
   Network,
   Plus,
@@ -23,9 +24,11 @@ import { PoolPanel } from './components/PoolPanel.tsx'
 import { QuickInputPanel } from './components/QuickInputPanel.tsx'
 import { ReleasePersonDialog } from './components/ReleasePersonDialog.tsx'
 import { SummaryBar } from './components/SummaryBar.tsx'
+import { TomDesigner, type TomApplyNotice } from './components/TomDesigner.tsx'
 import { BUTTON_SECONDARY, BUTTON_SMALL, CARD, INPUT, LABEL } from './components/ui.ts'
-import { SAMPLE_QUICK_INPUT } from './sampleData.ts'
-import type { DiffFinding, MeetingMeta, OrgTree, PoolPerson } from './types.ts'
+import { ViewTabs, type ViewTab } from './components/ViewTabs.tsx'
+import { SAMPLE_CHOICES, SAMPLE_HYBRID_BANK, SAMPLE_QUICK_INPUT, type SampleId } from './sampleData.ts'
+import type { DiffFinding, MeetingMeta, OrgTree, PoolPerson, TomCapability } from './types.ts'
 import {
   LOCATION_LABELS,
   analyzeDiff,
@@ -35,12 +38,14 @@ import {
 } from './utils/betrvg.ts'
 import {
   adoptSollAsIst,
+  applyTom,
   assignFromPool,
   copyIstToSoll,
   createBoard,
   dismissFromPool,
   editIst,
   editSoll,
+  editTom,
   releaseSollPerson,
   sameTree,
   undoBoard,
@@ -58,6 +63,7 @@ import {
   personLabel,
   poolPersonLabel,
 } from './utils/findingText.ts'
+import { formatFte } from './utils/fte.ts'
 import { analyzeObsConflicts } from './utils/governance.ts'
 import {
   LEVEL_MISFIT_NOTICE,
@@ -70,6 +76,16 @@ import { EMPTY_META, meetingFileName } from './utils/meetingDocument.ts'
 import { copyFormattedEmailToClipboard, downloadOutlookDraft } from './utils/outlookExport.ts'
 import type { ReleaseMode } from './utils/pool.ts'
 import { parseQuickInput, summarizeWarnings, type QuickInputIssue } from './utils/quickInput.ts'
+import {
+  newCapability,
+  reverseEngineerTom,
+  staleCapabilityIds,
+  summarizeTom,
+  tomAlert,
+  updateCapability,
+  type TomApplyMode,
+  type TomCapabilityEdit,
+} from './utils/tom.ts'
 import { effectiveDepartments, flattenTree, indexTree, isInSubtree } from './utils/tree.ts'
 import {
   addNode,
@@ -83,6 +99,7 @@ import {
   updateNode,
   type NodeAttributes,
 } from './utils/treeEdit.ts'
+import { exportToXml, importFromXml, xmlFileName, type XmlBoardState } from './utils/xmlSerialization.ts'
 
 /** Welcher Baum bearbeitet wird: die Ausgangslage (IST) oder der geplante Stand (SOLL). */
 type Side = 'ist' | 'soll'
@@ -131,7 +148,12 @@ export default function App() {
   /** Markdown der Beschlussvorlage, solange die Druckvorschau geöffnet ist */
   const [preview, setPreview] = useState<string | null>(null)
   const [wordBusy, setWordBusy] = useState(false)
+  /** Aktiver Reiter: Organigramm (IST / SOLL) oder TOM-Designer */
+  const [tab, setTab] = useState<ViewTab>('org')
+  /** Ergebnis der letzten Überführung des TOM ins SOLL; gilt nur, solange das Board unverändert ist */
+  const [applied, setApplied] = useState<{ board: Board; notice: TomApplyNotice } | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const xmlInputRef = useRef<HTMLInputElement>(null)
 
   const dirty = board !== null && (board !== saved.board || meta !== saved.meta)
 
@@ -148,11 +170,17 @@ export default function App() {
     return () => clearTimeout(timer)
   }, [notice])
 
+  const istTree = board?.ist
+  const sollTree = board?.soll
+  const poolPersons = board?.sollPool
+  const capabilities = board?.tom
+
+  /** Hängt nur an IST, SOLL und Pool: Eingaben im TOM stoßen die aufwendige Auswertung nicht neu an. */
   const view = useMemo(() => {
-    if (!board) return null
-    const diff = analyzeDiff(board.ist, board.soll, board.sollPool)
-    const istById = indexTree(board.ist)
-    const sollById = indexTree(board.soll)
+    if (!istTree || !sollTree || !poolPersons) return null
+    const diff = analyzeDiff(istTree, sollTree, poolPersons)
+    const istById = indexTree(istTree)
+    const sollById = indexTree(sollTree)
 
     // Entfallene Stellen gibt es nur noch im IST-Baum; alle übrigen Prüfpunkte gehören an die SOLL-Kachel.
     // Personen im Mitarbeiter-Pool gehören an keine Kachel, sondern in den Pool.
@@ -172,42 +200,63 @@ export default function App() {
     }
 
     /** Befunde zur Kompetenzordnung im BR-Bereich: nur Anzeige, sie sperren weder Bearbeiten noch Exporte */
-    const governance = checkGovernance(board.ist, board.soll).filter((finding) => finding.brRelevant)
+    const governance = checkGovernance(istTree, sollTree).filter((finding) => finding.brRelevant)
 
     return {
       diff,
       /** Verbleibsanfragen im BR-Bereich (auch Personen im Pool) für den Zähler gegenüber dem Orientierungswert (§ 111 BetrVG) */
-      staffReduction: countStaffReduction(diff.findings, board.ist),
+      staffReduction: countStaffReduction(diff.findings, istTree),
       /** Personen im Pool und unbesetzte Stellen im SOLL zugleich: Weiterbeschäftigung prüfen */
-      continuedEmployment: checkContinuedEmployment(diff.findings, board.soll),
+      continuedEmployment: checkContinuedEmployment(diff.findings, sollTree),
       /** Vakante Stellen im SOLL: Ziele für Personen aus dem Pool */
       vacancies: [...sollById.values()].filter(isVacant),
       governance,
       governanceByNode: groupGovernanceByNode(governance),
       /** Konflikte mit der Konzern-Regelungsabrede: gelten unabhängig von der BR-Zuständigkeit der betroffenen Stelle */
-      obsConflicts: analyzeObsConflicts(board.soll),
+      obsConflicts: analyzeObsConflicts(sollTree),
       istById,
       sollById,
       istFindings,
       sollFindings,
-      istDepartments: effectiveDepartments(board.ist),
-      sollDepartments: effectiveDepartments(board.soll),
+      istDepartments: effectiveDepartments(istTree),
+      sollDepartments: effectiveDepartments(sollTree),
       /** SOLL entspricht dem IST: nichts geplant, nichts zu übertragen. Der Pool zählt zur Planung. */
-      baselineEqual: sameTree(board.ist, board.soll),
-      planEqual: sameTree(board.ist, board.soll) && board.sollPool.length === 0,
+      baselineEqual: sameTree(istTree, sollTree),
+      planEqual: sameTree(istTree, sollTree) && poolPersons.length === 0,
       gradeOptions: [...grades].sort((a, b) => a - b),
       locationOptions: [...locations],
       describe: (finding: DiffFinding) => describeFinding(finding, istById, sollById),
     }
-  }, [board])
+  }, [istTree, sollTree, poolPersons])
+
+  /** Bilanz, Hinweis zu Betriebsänderung und Sozialplan sowie veraltete Funktionsblöcke des TOM */
+  const tomView = useMemo(() => {
+    if (!istTree || !capabilities) return null
+    const summary = summarizeTom(capabilities)
+    const unbalanced = new Set(summary.unbalancedIds)
+    return {
+      summary,
+      alert: tomAlert(summary),
+      unbalancedNames: capabilities.filter(({ id }) => unbalanced.has(id)).map(({ id, name }) => name.trim() || id),
+      staleIds: new Set(staleCapabilityIds(istTree, capabilities)),
+    }
+  }, [istTree, capabilities])
 
   const confirmDiscard = () => !dirty || window.confirm('Nicht exportierte Änderungen gehen verloren. Fortfahren?')
 
-  const openBoard = (ist: OrgTree, soll: OrgTree, nextMeta: MeetingMeta, sollPool: readonly PoolPerson[] = []) => {
-    const next = createBoard(ist, soll, sollPool)
+  const openBoard = (
+    ist: OrgTree,
+    soll: OrgTree,
+    nextMeta: MeetingMeta,
+    sollPool: readonly PoolPerson[] = [],
+    tom: readonly TomCapability[] = [],
+  ) => {
+    const next = createBoard(ist, soll, sollPool, tom)
     setBoard(next)
     setMeta(nextMeta)
     setSaved({ board: next, meta: nextMeta })
+    setApplied(null)
+    setTab('org')
     setEditor(null)
     setFillRequest(null)
     setReleaseRequest(null)
@@ -240,13 +289,34 @@ export default function App() {
     })
   }
 
-  const openFile = async (event: ChangeEvent<HTMLInputElement>) => {
+  /** Das Beispiel „PWM“ landet als Text im Eingabefeld, der Musterfall § 613a öffnet sofort eine vollständige Sitzung. */
+  const loadSample = (id: SampleId) => {
+    if (id === 'pwm') {
+      setInputText(SAMPLE_QUICK_INPUT)
+      setInputIssues([])
+      return
+    }
+    if (!confirmDiscard()) return
+    const { ist, meta: sampleMeta, tom } = SAMPLE_HYBRID_BANK
+    openBoard(ist, ist, sampleMeta, [], tom)
+    setTab('tom')
+    setInputIssues([])
+    setNotice({
+      kind: 'success',
+      text:
+        `Musterfall geladen: ${flattenTree(ist).length} Stellen, ${tom.length} Funktionsblöcke. Das SOLL startet als Kopie des IST; ` +
+        'mit „In SOLL-Organisation & Pool überführen“ entsteht es aus dem vorbereiteten TOM.',
+    })
+  }
+
+  /** Öffnet eine gesicherte Sitzung, als Markdown (.md) oder als XML-Datei (.xml). */
+  const openSession = (parse: (text: string) => XmlBoardState) => async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0]
     event.target.value = ''
     if (!file || !confirmDiscard()) return
     try {
-      const imported = importFromMeetingMarkdown(await file.text())
-      openBoard(imported.ist, imported.soll, imported.meta, imported.sollPool)
+      const imported = parse(await file.text())
+      openBoard(imported.ist, imported.soll, imported.meta, imported.sollPool, imported.tom)
       setInputIssues([])
       setNotice({ kind: 'success', text: `„${file.name}“ geladen.` })
     } catch (error) {
@@ -309,14 +379,16 @@ export default function App() {
 
   const adoptSollAsBaseline = () => {
     if (!board || sameTree(board.ist, board.soll)) return
-    const unsaved = dirty ? 'Der aktuelle Stand ist noch nicht als Markdown (.md) gesichert. ' : ''
+    const unsaved = dirty ? 'Der aktuelle Stand ist noch nicht als Markdown (.md) oder XML gesichert. ' : ''
     const pool =
       board.sollPool.length > 0
         ? ' Der Mitarbeiter-Pool bleibt bestehen: Wer ohne Planstelle ist, bleibt ein ungeklärter Fall.'
         : ''
+    const tomHint =
+      board.tom.length > 0 ? ' Das TOM bezieht sich weiter auf den bisherigen IST-Stand und lässt sich neu ableiten.' : ''
     const question =
       `${unsaved}Der SOLL-Stand wird zur neuen Ausgangslage: Der bisherige IST-Stand wird ersetzt, und die Befunde ` +
-      `beginnen von vorn.${pool} „Rückgängig“ stellt den vorherigen Stand wieder her. Fortfahren?`
+      `beginnen von vorn.${pool}${tomHint} „Rückgängig“ stellt den vorherigen Stand wieder her. Fortfahren?`
     if (!window.confirm(question)) return
     setBoard(adoptSollAsIst(board))
     setNotice({
@@ -325,9 +397,81 @@ export default function App() {
     })
   }
 
+  /** Ändert das TOM; Eingaben im selben Feld bilden mit `coalesceKey` einen einzigen Schritt für „Rückgängig“. */
+  const changeTom = (
+    update: (capabilities: readonly TomCapability[]) => readonly TomCapability[],
+    coalesceKey?: string,
+  ) => setBoard((current) => (current ? editTom(current, update, coalesceKey) : current))
+
+  const deriveTom = () => {
+    if (!board) return
+    const derived = reverseEngineerTom(board.ist)
+    if (derived.length === 0) {
+      setNotice({
+        kind: 'warning',
+        text: 'Das IST enthält keine internen Stellen: Es lässt sich kein Funktionsblock ableiten.',
+      })
+      return
+    }
+    const question =
+      'Das vorhandene TOM wird durch die Ableitung aus dem IST-Organigramm ersetzt: Die bisherige Planung (Verbleib, ' +
+      'Übergang, Abbau, Begründungen) geht verloren. „Rückgängig“ stellt sie wieder her. Fortfahren?'
+    if (board.tom.length > 0 && !window.confirm(question)) return
+    changeTom(() => derived)
+    setNotice({
+      kind: 'success',
+      text:
+        `${derived.length} Funktionsblöcke mit ${formatFte(summarizeTom(derived).istFte)} FTE aus dem IST abgeleitet. ` +
+        'Zunächst bleibt alles in der Bank SE; die Planung tragen Sie im SOLL-TOM ein.',
+    })
+  }
+
+  const addCapability = () => changeTom((capabilities) => [...capabilities, newCapability(capabilities)])
+
+  const editCapability = (id: string, edit: TomCapabilityEdit, field: keyof TomCapabilityEdit) =>
+    changeTom((capabilities) => updateCapability(capabilities, id, edit), `${id}:${field}`)
+
+  const removeCapability = (id: string) =>
+    changeTom((capabilities) => capabilities.filter((capability) => capability.id !== id))
+
+  /** Ersetzt SOLL-Organisation und Mitarbeiter-Pool durch den aus dem TOM abgeleiteten Stand. */
+  const applyTomPlan = (mode: TomApplyMode, keepLeaders: boolean) => {
+    if (!board || !view) return
+    if (!view.planEqual) {
+      const subject = board.sollPool.length > 0 ? 'Die SOLL-Organisation und der Mitarbeiter-Pool werden' : 'Die SOLL-Organisation wird'
+      const question =
+        `${subject} durch den aus dem TOM abgeleiteten Stand ersetzt: Geplante Änderungen im SOLL gehen dabei ` +
+        'verloren. „Rückgängig“ stellt den bisherigen Stand wieder her. Fortfahren?'
+      if (!window.confirm(question)) return
+    }
+    try {
+      const { board: next, result } = applyTom(board, { mode, keepLeaders })
+      const positions = flattenTree(result.soll)
+      setBoard(next)
+      setApplied({
+        board: next,
+        notice: {
+          mode,
+          positions: positions.length,
+          vacancies: positions.filter(isVacant).length,
+          poolPersons: result.sollPool.length,
+          transferPersons: result.sollPool.filter((person) => person.transfer).length,
+          notes: result.notes,
+        },
+      })
+      announce(board, next)
+    } catch (error) {
+      console.error(error)
+      setNotice({
+        kind: 'error',
+        text: error instanceof Error ? error.message : 'Das SOLL konnte nicht aus dem TOM abgeleitet werden.',
+      })
+    }
+  }
+
   /** Beschlussvorlage zum aktuellen Stand; null, solange keine Organisation geladen ist. */
   const currentMarkdown = () =>
-    board && view ? exportToMeetingMarkdown(board.ist, board.soll, view.diff, { meta }) : null
+    board && view ? exportToMeetingMarkdown(board.ist, board.soll, view.diff, { meta, tom: board.tom }) : null
 
   const exportMarkdown = () => {
     const markdown = currentMarkdown()
@@ -338,13 +482,34 @@ export default function App() {
     setNotice({ kind: 'success', text: `Sitzungsvorlage „${fileName}“ erzeugt (Download-Ordner des Browsers).` })
   }
 
+  /** Sichert den gesamten Datenstand (IST, SOLL, Pool und TOM) lokal als XML-Datei. */
+  const exportXml = () => {
+    if (!board) return
+    try {
+      const fileName = xmlFileName(meta)
+      const xml = exportToXml({ meta, ist: board.ist, soll: board.soll, sollPool: board.sollPool, tom: board.tom })
+      downloadBlob(fileName, new Blob([xml], { type: 'application/xml;charset=utf-8' }))
+      setSaved({ board, meta })
+      setNotice({
+        kind: 'success',
+        text: `XML-Datei „${fileName}“ gesichert (Download-Ordner des Browsers). „XML öffnen“ lädt sie wieder.`,
+      })
+    } catch (error) {
+      console.error(error)
+      setNotice({
+        kind: 'error',
+        text: 'Die XML-Datei konnte nicht erzeugt werden. Bitte den Stand als Markdown (.md) sichern.',
+      })
+    }
+  }
+
   const exportWord = async () => {
     if (!board || !view || wordBusy) return
     setWordBusy(true)
     try {
       // Die Word-Bibliothek ist groß und wird erst beim ersten Export nachgeladen.
       const { downloadWordDocument } = await import('./utils/wordExport.ts')
-      const fileName = await downloadWordDocument(board.ist, board.soll, view.diff, meta)
+      const fileName = await downloadWordDocument(board.ist, board.soll, view.diff, meta, board.tom)
       setNotice({ kind: 'success', text: `Word-Datei „${fileName}“ erzeugt (Download-Ordner des Browsers).` })
     } catch (error) {
       console.error(error)
@@ -396,6 +561,7 @@ export default function App() {
           personnelNumber: node.personnelNumber,
           title: node.title,
           structureRole: node.structureRole,
+          fte: node.fte,
           grade: node.grade,
           location: node.location,
           department: node.department,
@@ -406,6 +572,7 @@ export default function App() {
           personnelNumber: undefined,
           title: '',
           structureRole: undefined,
+          fte: undefined,
           grade: null,
           location: manager?.location ?? '',
           department: '',
@@ -674,7 +841,23 @@ export default function App() {
               type="file"
               accept=".md,.markdown,text/markdown"
               className="hidden"
-              onChange={openFile}
+              onChange={openSession(importFromMeetingMarkdown)}
+            />
+            <button
+              type="button"
+              className={BUTTON_SECONDARY}
+              onClick={() => xmlInputRef.current?.click()}
+              title="Öffnet einen mit „XML speichern“ gesicherten Datenstand einschließlich TOM"
+            >
+              <FileCode size={16} aria-hidden />
+              XML öffnen (.xml)
+            </button>
+            <input
+              ref={xmlInputRef}
+              type="file"
+              accept=".xml,application/xml,text/xml"
+              className="hidden"
+              onChange={openSession(importFromXml)}
             />
             <ExportButtons
               disabled={!board}
@@ -684,6 +867,7 @@ export default function App() {
               onOutlookDraft={exportOutlookDraft}
               onCopyMail={copyMail}
               onMarkdown={exportMarkdown}
+              onXml={exportXml}
             />
           </div>
         </div>
@@ -721,12 +905,15 @@ export default function App() {
               </li>
               <li>
                 <strong>2. SOLL nachbauen:</strong> Kacheln im SOLL-Baum umhängen, Grades ändern, Stellen ergänzen.
-                Versetzungen (§ 99), Höhergruppierungen und neue Stellen (§ 93) werden sofort markiert.
+                Versetzungen (§ 99), Höhergruppierungen und neue Stellen (§ 93) werden sofort markiert. Größere
+                Vorhaben wie ein Teilbetriebsübergang lassen sich im Reiter „TOM-Designer“ nach Funktionsblöcken in FTE
+                planen; daraus entsteht das SOLL samt Mitarbeiter-Pool.
               </li>
               <li>
                 <strong>3. Exportieren:</strong> Die Beschlussvorlage drucken oder als PDF speichern, als Word-Datei
                 herunterladen oder per Outlook weitergeben. Die Markdown-Datei enthält zusätzlich den vollständigen
                 Datenstand; in der Folgesitzung wird sie geöffnet und der SOLL-Stand zum neuen IST übernommen.
+                Alternativ sichert „XML speichern“ denselben Datenstand samt TOM.
               </li>
             </ol>
             <p className="mt-3 text-xs text-slate-500">
@@ -743,10 +930,8 @@ export default function App() {
           issues={inputIssues}
           onLoad={loadIst}
           onStartEmpty={startEmpty}
-          onInsertSample={() => {
-            setInputText(SAMPLE_QUICK_INPUT)
-            setInputIssues([])
-          }}
+          samples={SAMPLE_CHOICES}
+          onLoadSample={loadSample}
         />
 
         {board && view && (
@@ -785,127 +970,155 @@ export default function App() {
               </label>
             </section>
 
-            <SummaryBar
-              diff={view.diff}
-              staffReduction={view.staffReduction}
-              continuedEmployment={view.continuedEmployment}
-              obsConflicts={view.obsConflicts.length}
-              governance={view.governance}
-            />
-            <GovernancePanel findings={view.governance} conflicts={view.obsConflicts} />
-
-            <section
-              aria-label="Ausgangslage und Planung"
-              className={`${CARD} flex flex-wrap items-center gap-2 px-4 py-2.5`}
-            >
-              <button
-                type="button"
-                className={BUTTON_SECONDARY}
-                onClick={transferIstToSoll}
-                disabled={view.planEqual}
-                title="Verwirft die geplanten Änderungen: Das SOLL wird eine Kopie des IST"
-              >
-                <ArrowRight size={16} aria-hidden />
-                IST nach SOLL übertragen
-              </button>
-              <button
-                type="button"
-                className={BUTTON_SECONDARY}
-                onClick={adoptSollAsBaseline}
-                disabled={view.baselineEqual}
-                title="Macht den geplanten Stand zur neuen Ausgangslage, z. B. für die Folgesitzung"
-              >
-                <ArrowLeft size={16} aria-hidden />
-                SOLL als neues IST übernehmen
-              </button>
-              <button
-                type="button"
-                className={BUTTON_SECONDARY}
-                onClick={undo}
-                disabled={board.past.length === 0}
-                title="Letzte Änderung an IST oder SOLL rückgängig machen"
-              >
-                <Undo2 size={16} aria-hidden />
-                Rückgängig
-              </button>
-              <p className="basis-full text-xs text-slate-500 lg:ml-auto lg:basis-auto">
-                IST-Korrekturen werden im SOLL nachgeführt, soweit dort nicht anders geplant.
-              </p>
-            </section>
-
-            <div className="grid items-start gap-4 md:grid-cols-2">
-              <section className={CARD} aria-labelledby="ist-heading">
-                <header className="flex min-h-12 items-center gap-2 border-b border-slate-200 px-4 py-2">
-                  <h2 id="ist-heading" className="shrink-0 text-sm font-bold">
-                    IST-Organisation
-                  </h2>
-                  <span className="truncate text-xs text-slate-500">{view.diff.summary.positionsOld} Stellen</span>
-                  <div className="ml-auto flex shrink-0 gap-1.5">
-                    <button
-                      type="button"
-                      className={BUTTON_SMALL}
-                      onClick={() => setEditor({ side: 'ist', mode: 'create', managerId: null })}
-                      title="Neue Stelle im IST"
-                    >
-                      <Plus size={14} aria-hidden />
-                      <span className="max-xl:sr-only">Neue Stelle</span>
-                    </button>
-                  </div>
-                </header>
-                <div className="p-3">
-                  <OrgTreeView
-                    tree={board.ist}
-                    departments={view.istDepartments}
-                    findingsByNode={view.istFindings}
-                    describe={view.describe}
-                    editing={treeEditing('ist')}
-                    hint="Ausgangslage aufbauen oder korrigieren: Kacheln per Drag & Drop umhängen."
-                  />
-                </div>
-              </section>
-
-              <section className={CARD} aria-labelledby="soll-heading">
-                <header className="flex min-h-12 items-center gap-2 border-b border-slate-200 px-4 py-2">
-                  <h2 id="soll-heading" className="shrink-0 text-sm font-bold">
-                    SOLL-Organisation
-                  </h2>
-                  <span className="truncate text-xs text-slate-500">{view.diff.summary.positionsNew} Stellen</span>
-                  <div className="ml-auto flex shrink-0 gap-1.5">
-                    <button
-                      type="button"
-                      className={BUTTON_SMALL}
-                      onClick={() => setEditor({ side: 'soll', mode: 'create', managerId: null })}
-                      title="Neue Stelle im SOLL"
-                    >
-                      <Plus size={14} aria-hidden />
-                      <span className="max-xl:sr-only">Neue Stelle</span>
-                    </button>
-                  </div>
-                </header>
-                <div className="p-3">
-                  <OrgTreeView
-                    tree={board.soll}
-                    departments={view.sollDepartments}
-                    findingsByNode={view.sollFindings}
-                    describe={view.describe}
-                    governanceByNode={view.governanceByNode}
-                    editing={treeEditing('soll')}
-                    hint="Kacheln per Drag & Drop umhängen; Personen ohne Stelle kommen in den Mitarbeiter-Pool."
-                  />
-                  <PoolPanel
-                    pool={board.sollPool}
-                    vacancies={view.vacancies.length}
+            <ViewTabs active={tab} onChange={setTab} capabilityCount={board.tom.length}>
+              {tab === 'org' ? (
+                <>
+                  <SummaryBar
+                    diff={view.diff}
+                    staffReduction={view.staffReduction}
                     continuedEmployment={view.continuedEmployment}
-                    releasableNodeId={releasableNodeId}
-                    draggedPerson={draggedPoolPerson}
-                    onDragPerson={setDraggedPoolPerson}
-                    onDropNode={(nodeId) => confirmRelease(nodeId, 'VACATE')}
-                    onAssign={setAssignRequest}
-                    onDismiss={dismissPoolPerson}
+                    obsConflicts={view.obsConflicts.length}
+                    governance={view.governance}
                   />
-                </div>
-              </section>
-            </div>
+                  <GovernancePanel findings={view.governance} conflicts={view.obsConflicts} />
+
+                  <section
+                    aria-label="Ausgangslage und Planung"
+                    className={`${CARD} flex flex-wrap items-center gap-2 px-4 py-2.5`}
+                  >
+                    <button
+                      type="button"
+                      className={BUTTON_SECONDARY}
+                      onClick={transferIstToSoll}
+                      disabled={view.planEqual}
+                      title="Verwirft die geplanten Änderungen: Das SOLL wird eine Kopie des IST"
+                    >
+                      <ArrowRight size={16} aria-hidden />
+                      IST nach SOLL übertragen
+                    </button>
+                    <button
+                      type="button"
+                      className={BUTTON_SECONDARY}
+                      onClick={adoptSollAsBaseline}
+                      disabled={view.baselineEqual}
+                      title="Macht den geplanten Stand zur neuen Ausgangslage, z. B. für die Folgesitzung"
+                    >
+                      <ArrowLeft size={16} aria-hidden />
+                      SOLL als neues IST übernehmen
+                    </button>
+                    <button
+                      type="button"
+                      className={BUTTON_SECONDARY}
+                      onClick={undo}
+                      disabled={board.past.length === 0}
+                      title="Letzte Änderung an IST oder SOLL rückgängig machen"
+                    >
+                      <Undo2 size={16} aria-hidden />
+                      Rückgängig
+                    </button>
+                    <p className="basis-full text-xs text-slate-500 lg:ml-auto lg:basis-auto">
+                      IST-Korrekturen werden im SOLL nachgeführt, soweit dort nicht anders geplant.
+                    </p>
+                  </section>
+
+                  <div className="grid items-start gap-4 md:grid-cols-2">
+                    <section className={CARD} aria-labelledby="ist-heading">
+                      <header className="flex min-h-12 items-center gap-2 border-b border-slate-200 px-4 py-2">
+                        <h2 id="ist-heading" className="shrink-0 text-sm font-bold">
+                          IST-Organisation
+                        </h2>
+                        <span className="truncate text-xs text-slate-500">{view.diff.summary.positionsOld} Stellen</span>
+                        <div className="ml-auto flex shrink-0 gap-1.5">
+                          <button
+                            type="button"
+                            className={BUTTON_SMALL}
+                            onClick={() => setEditor({ side: 'ist', mode: 'create', managerId: null })}
+                            title="Neue Stelle im IST"
+                          >
+                            <Plus size={14} aria-hidden />
+                            <span className="max-xl:sr-only">Neue Stelle</span>
+                          </button>
+                        </div>
+                      </header>
+                      <div className="p-3">
+                        <OrgTreeView
+                          tree={board.ist}
+                          departments={view.istDepartments}
+                          findingsByNode={view.istFindings}
+                          describe={view.describe}
+                          editing={treeEditing('ist')}
+                          hint="Ausgangslage aufbauen oder korrigieren: Kacheln per Drag & Drop umhängen."
+                        />
+                      </div>
+                    </section>
+
+                    <section className={CARD} aria-labelledby="soll-heading">
+                      <header className="flex min-h-12 items-center gap-2 border-b border-slate-200 px-4 py-2">
+                        <h2 id="soll-heading" className="shrink-0 text-sm font-bold">
+                          SOLL-Organisation
+                        </h2>
+                        <span className="truncate text-xs text-slate-500">{view.diff.summary.positionsNew} Stellen</span>
+                        <div className="ml-auto flex shrink-0 gap-1.5">
+                          <button
+                            type="button"
+                            className={BUTTON_SMALL}
+                            onClick={() => setEditor({ side: 'soll', mode: 'create', managerId: null })}
+                            title="Neue Stelle im SOLL"
+                          >
+                            <Plus size={14} aria-hidden />
+                            <span className="max-xl:sr-only">Neue Stelle</span>
+                          </button>
+                        </div>
+                      </header>
+                      <div className="p-3">
+                        <OrgTreeView
+                          tree={board.soll}
+                          departments={view.sollDepartments}
+                          findingsByNode={view.sollFindings}
+                          describe={view.describe}
+                          governanceByNode={view.governanceByNode}
+                          editing={treeEditing('soll')}
+                          hint="Kacheln per Drag & Drop umhängen; Personen ohne Stelle kommen in den Mitarbeiter-Pool."
+                        />
+                        <PoolPanel
+                          pool={board.sollPool}
+                          vacancies={view.vacancies.length}
+                          continuedEmployment={view.continuedEmployment}
+                          releasableNodeId={releasableNodeId}
+                          draggedPerson={draggedPoolPerson}
+                          onDragPerson={setDraggedPoolPerson}
+                          onDropNode={(nodeId) => confirmRelease(nodeId, 'VACATE')}
+                          onAssign={setAssignRequest}
+                          onDismiss={dismissPoolPerson}
+                        />
+                      </div>
+                    </section>
+                  </div>
+                </>
+              ) : (
+                tomView && (
+                  <TomDesigner
+                    tom={board.tom}
+                    summary={tomView.summary}
+                    alert={tomView.alert}
+                    unbalancedNames={tomView.unbalancedNames}
+                    staleIds={tomView.staleIds}
+                    gradeOptions={view.gradeOptions}
+                    locationOptions={view.locationOptions}
+                    canUndo={board.past.length > 0}
+                    applied={applied?.board === board ? applied.notice : null}
+                    onUndo={undo}
+                    onDerive={deriveTom}
+                    onAdd={addCapability}
+                    onChange={editCapability}
+                    onRemove={removeCapability}
+                    onApply={applyTomPlan}
+                    onDismissApplied={() => setApplied(null)}
+                    onShowOrg={() => setTab('org')}
+                  />
+                )
+              )}
+            </ViewTabs>
           </>
         )}
       </main>

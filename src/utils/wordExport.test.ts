@@ -1,16 +1,18 @@
 import { strFromU8, unzipSync } from 'fflate'
 import { beforeAll, describe, expect, it } from 'vitest'
-import type { OrgTree, PoolPerson } from '../types.ts'
+import type { OrgTree, PoolPerson, TomCapability } from '../types.ts'
+import { SAMPLE_HYBRID_BANK } from '../sampleData.ts'
 import { analyzeDiff } from './betrvg.ts'
-import { DOCUMENT_TEXT, SECTION_TITLES } from './meetingDocument.ts'
+import { DOCUMENT_TEXT, SECTION_TITLES, TOM_SECTION_TITLE } from './meetingDocument.ts'
 import { releasePerson } from './pool.ts'
 import { IST, META, buildSoll } from './testScenario.ts'
+import { applyTomToSoll } from './tom.ts'
 import { addNode, removeNode } from './treeEdit.ts'
 import { createWordBlob } from './wordExport.ts'
 
 /** Packt die Word-Datei aus; `text` liefert den sichtbaren Text eines Dokumentteils, ein Absatz je Zeile. */
-async function readWord(soll: OrgTree, pool: readonly PoolPerson[] = []) {
-  const blob = await createWordBlob(IST, soll, analyzeDiff(IST, soll, pool), META, '2026-12-05')
+async function readWord(soll: OrgTree, pool: readonly PoolPerson[] = [], tom?: readonly TomCapability[], ist: OrgTree = IST) {
+  const blob = await createWordBlob(ist, soll, analyzeDiff(ist, soll, pool), META, '2026-12-05', tom)
   const files = unzipSync(new Uint8Array(await blob.arrayBuffer()))
   const xml = (part: string) => strFromU8(files[`word/${part}.xml`])
   const text = (part: string) =>
@@ -179,5 +181,59 @@ describe('createWordBlob', () => {
     expect(unchanged.xml('document')).not.toContain('<w14:checkbox>')
     expect(body).toContain(DOCUMENT_TEXT.governanceEmpty)
     expect(body).not.toContain(DOCUMENT_TEXT.governanceIntro)
+  })
+
+  it('führt mit TOM den Abschnitt 7 mit Tabelle, Summenzeile und gelbem Hinweis, ohne TOM keinen Abschnitt', async () => {
+    const { ist, tom } = SAMPLE_HYBRID_BANK
+    const { soll, sollPool } = applyTomToSoll(ist, tom, { mode: 'preserve' })
+    const word = await readWord(soll, sollPool, tom, ist)
+    const body = word.text('document')
+
+    expect(body).toContain(TOM_SECTION_TITLE)
+    expect(body).toContain('8. Organisationsstruktur (SOLL-Zustand)')
+    expect(body).toContain('9. Notizen aus der BR-Sitzung')
+    expect(body).not.toContain('7. Organisationsstruktur')
+    const positions = [TOM_SECTION_TITLE, '8. Organisationsstruktur', '9. Notizen'].map((title) => body.indexOf(title))
+    expect(positions).toEqual([...positions].sort((a, b) => a - b))
+    expect(body.indexOf(SECTION_TITLES.governance)).toBeLessThan(body.indexOf(TOM_SECTION_TITLE))
+
+    expect(body).toContain(DOCUMENT_TEXT.tomIntro)
+    for (const label of ['Funktionsblock', 'IST-FTE', 'Verbleib Bank SE', 'Übergang § 613a', 'Netto-Abbau', 'Aufbau', 'Begründung']) {
+      expect(body).toContain(label)
+    }
+    expect(body).toContain('Steuerung & Führung Zahlungsverkehr (Zahlungsverkehr, FRA)')
+    expect(body).toContain('Kredit- & Darlehensabwicklung ZV (Zahlungsverkehr, FRA)')
+    expect(body).toContain('Summe')
+    expect(body).toContain(
+      'Betriebsänderung / Sozialplan prüfen (§§ 111, 112 BetrVG, § 95 Auswahlrichtlinien): Den 10,0 IST-FTE stehen nur ' +
+        '6,0 Verbleib-FTE in Bank SE gegenüber (2,0 Abbau, 2,0 Übergang § 613a). Ein erzwungenes Bewerbungsverfahren ' +
+        'ersetzt keine Sozialauswahl (§ 1 Abs. 3 KSchG).',
+    )
+    expect(body).toContain(DOCUMENT_TEXT.tomNote)
+    expect(body).toContain('TOM- und FTE-Bilanz (Makro-Übersicht): IST 10,0 FTE → Verbleib Bank SE 6,0, Übergang § 613a 2,0, Abbau 2,0 – siehe Abschnitt 7')
+    expect(body).toContain('(davon 2 Personen mit vorgesehenem Übergang nach § 613a BGB)')
+    // Gelber Hinweiskasten wie in der Vorschau.
+    expect(word.xml('document')).toContain('w:fill="FFFBEB"')
+    // Nur die beiden Personen im Abbau erhalten das Kästchen „Verbleibsanfrage gestellt“.
+    expect(word.xml('document').match(/<w14:checkbox>/g)).toHaveLength(2)
+
+    for (const document of [reorg, unchanged, removal]) {
+      expect(document.text('document')).not.toContain(TOM_SECTION_TITLE)
+      expect(document.text('document')).toContain(SECTION_TITLES.tree)
+    }
+  })
+
+  it('weist Funktionsblöcke mit unstimmiger Summe aus und lässt den Sozialplan-Hinweis ohne Anlass weg', async () => {
+    const { ist, tom } = SAMPLE_HYBRID_BANK
+    const open = tom.map((capability) => (capability.id === 'CAP02' ? { ...capability, sollCutFte: 0 } : capability))
+    const body = (await readWord(ist, [], open, ist)).text('document')
+    expect(body).toContain(`${DOCUMENT_TEXT.tomUnbalanced}: Inlands- & SEPA-Zahlungsverkehr`)
+    expect(body).toContain('Noch keinem Ziel zugeordnet: 1,0 FTE.')
+
+    const keep = tom.map((capability) => ({ ...capability, sollKeepFte: capability.istFte, sollTransferFte: 0, sollCutFte: 0 }))
+    const calm = await readWord(ist, [], keep, ist)
+    expect(calm.text('document')).not.toContain('Betriebsänderung / Sozialplan prüfen')
+    expect(calm.text('document')).not.toContain(DOCUMENT_TEXT.tomUnbalanced)
+    expect(calm.xml('document')).not.toContain('w:fill="FFFBEB"')
   })
 })

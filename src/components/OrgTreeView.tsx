@@ -3,6 +3,7 @@ import { BookOpen, ChevronDown, ChevronRight, MapPin, Pencil, Plus, Trash2, User
 import type { DiffFinding, EmployeeNode, GovernanceFinding, OrgTree } from '../types.ts'
 import { LOCATION_LABELS, displayName, isVacant } from '../utils/betrvg.ts'
 import type { FindingText } from '../utils/findingText.ts'
+import { formatFte } from '../utils/fte.ts'
 import { SEVERITY_LABELS } from '../utils/governanceCheck.ts'
 import { flattenTree } from '../utils/tree.ts'
 import { FINDING_STYLES, OUTSIDE_BADGE, tileStyle } from './findingStyles.ts'
@@ -221,6 +222,11 @@ export function OrgTreeView({ tree, departments, findingsByNode, describe, gover
                   title={`Personalnummer ${node.personnelNumber}`}
                 >
                   [{node.personnelNumber}]
+                </span>
+              )}
+              {node.fte !== undefined && (
+                <span className="font-mono text-[11px] text-slate-500" title="Stellenanteil in FTE (1,0 = Vollzeit)">
+                  [{formatFte(node.fte)} FTE]
                 </span>
               )}
               <span
