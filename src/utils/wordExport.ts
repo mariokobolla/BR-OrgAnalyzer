@@ -433,7 +433,9 @@ function spanSection(document: MeetingDocument): Block[] {
 
 function hintSection(document: MeetingDocument): Block[] {
   const blocks: Block[] = [heading(SECTION_TITLES.hints, 1)]
-  if (document.hints.length === 0 && document.pool.length === 0) blocks.push(para(DOCUMENT_TEXT.hintsEmpty))
+  if (document.hints.length === 0 && document.pool.length === 0 && document.transferPool.length === 0) {
+    blocks.push(para(DOCUMENT_TEXT.hintsEmpty))
+  }
   const bullet = (hint: MeetingDocument['hints'][number]) => {
     blocks.push(
       para(
@@ -459,7 +461,18 @@ function hintSection(document: MeetingDocument): Block[] {
       )
     }
     blocks.push(para([run(DOCUMENT_TEXT.poolIntro, { italics: true, color: MUTED })], { spacing: { after: 100 } }))
+    if (document.pool.some((hint) => hint.objection)) {
+      blocks.push(para([run(DOCUMENT_TEXT.poolObjectionNote, { italics: true, color: MUTED })], { spacing: { after: 100 } }))
+    }
     document.pool.forEach(bullet)
+  }
+
+  if (document.transferPool.length > 0) {
+    blocks.push(
+      heading(DOCUMENT_TEXT.transferPoolTitle, 2),
+      para([run(DOCUMENT_TEXT.transferPoolIntro, { italics: true, color: MUTED })], { spacing: { after: 100 } }),
+    )
+    document.transferPool.forEach(bullet)
   }
 
   if (document.outside.length > 0) {

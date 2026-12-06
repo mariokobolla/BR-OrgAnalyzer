@@ -18,7 +18,8 @@ interface ReleasePersonDialogProps {
   person?: string
   /** Personen, die bei `person` auf der Stelle bleiben */
   sharedWith?: string
-  onConfirm: (mode: ReleaseMode) => void
+  /** `transfer`: Die Person kommt in Pool 2 (Übergang § 613a BGB) statt in Pool 1; ohne Wirkung bei `REMOVE` */
+  onConfirm: (mode: ReleaseMode, transfer: boolean) => void
   onClose: () => void
 }
 
@@ -36,6 +37,7 @@ export function ReleasePersonDialog({
   const dialogRef = useRef<HTMLDialogElement>(null)
   const id = useId()
   const [mode, setMode] = useState<ReleaseMode>('VACATE')
+  const [transfer, setTransfer] = useState(false)
 
   useEffect(() => {
     const dialog = dialogRef.current
@@ -44,7 +46,7 @@ export function ReleasePersonDialog({
 
   const submit = (event: FormEvent) => {
     event.preventDefault()
-    onConfirm(mode)
+    onConfirm(mode, mode !== 'REMOVE' && transfer)
   }
 
   const promotion =
@@ -54,6 +56,7 @@ export function ReleasePersonDialog({
   const many = persons > 1
   const everyone = many ? 'alle Personen' : 'Person'
   const single = person !== undefined
+  const target = many && !single ? 'Die Personen kommen' : 'Die Person kommt'
 
   return (
     <dialog
@@ -93,8 +96,8 @@ export function ReleasePersonDialog({
                   : `Nur ${many ? 'Personen' : 'Person'} von Stelle lösen (Stelle wird vakant)`}
                 <span className={HINT_TEXT}>
                   {single
-                    ? `Die Stelle bleibt mit ${sharedWith} besetzt; der frei gewordene Anteil ist eine Teilvakanz (Ausschreibung § 93 BetrVG, Aufstockung § 9 TzBfG). Die Person wandert in den Mitarbeiter-Pool (Verbleib ungeklärt).`
-                    : `Die Kachel bleibt als vakante Stelle im Baum und wird zur Ausschreibung (§ 93) vorgemerkt. ${many ? 'Alle Personen wandern' : 'Die Person wandert'} in den Mitarbeiter-Pool (Verbleib ungeklärt).`}
+                    ? `Die Stelle bleibt mit ${sharedWith} besetzt; der frei gewordene Anteil ist eine Teilvakanz (Ausschreibung § 93 BetrVG, Aufstockung § 9 TzBfG). Die Person kommt in den gewählten Pool.`
+                    : `Die Kachel bleibt als vakante Stelle im Baum und wird zur Ausschreibung (§ 93) vorgemerkt. ${target} in den gewählten Pool.`}
                 </span>
               </span>
             </label>
@@ -110,8 +113,7 @@ export function ReleasePersonDialog({
                 <span className="font-semibold">
                   Stelle streichen, {everyone} in den Pool verschieben
                   <span className={HINT_TEXT}>
-                    Die Kachel wird gelöscht{promotion ? `; ${promotion}` : '.'} {many ? 'Alle Personen wandern' : 'Die Person wandert'}{' '}
-                    in den Mitarbeiter-Pool (Verbleib ungeklärt).
+                    Die Kachel wird gelöscht{promotion ? `; ${promotion}` : '.'} {target} in den gewählten Pool.
                   </span>
                 </span>
               </label>
@@ -132,6 +134,41 @@ export function ReleasePersonDialog({
                   {single
                     ? `Die Person kommt nicht in den Pool; die Stelle bleibt mit ${sharedWith} besetzt, der Anteil ist Teilvakanz. Im Vergleich gilt das als Wegfall.`
                     : `Wie bisheriges Löschen: Die Kachel wird gelöscht${promotion ? `; ${promotion}` : '.'} ${many ? 'Die Personen kommen' : 'Die Person kommt'} nicht in den Pool; im Vergleich gilt das als Wegfall.`}
+                </span>
+              </span>
+            </label>
+          </fieldset>
+
+          <fieldset className="space-y-2" disabled={mode === 'REMOVE'}>
+            <legend className={LABEL}>In welchen Pool {many && !single ? 'kommen die Personen' : 'kommt die Person'}?</legend>
+            <label className={RADIO_OPTION}>
+              <input
+                type="radio"
+                name={`${id}-pool`}
+                className="mt-1"
+                checked={mode !== 'REMOVE' && !transfer}
+                onChange={() => setTransfer(false)}
+              />
+              <span className="font-semibold">
+                Pool 1: Ohne Stelle / Verbleib ungeklärt (Alt-AG)
+                <span className={HINT_TEXT}>
+                  Zählt voll bei den Verbleibsanfragen (§ 111 BetrVG) und für die Weiterbeschäftigung (§ 102 Abs. 3 Nr. 3 BetrVG).
+                </span>
+              </span>
+            </label>
+            <label className={RADIO_OPTION}>
+              <input
+                type="radio"
+                name={`${id}-pool`}
+                className="mt-1"
+                checked={mode !== 'REMOVE' && transfer}
+                onChange={() => setTransfer(true)}
+              />
+              <span className="font-semibold">
+                In Pool 2 verschieben (Übergang § 613a BGB)
+                <span className={HINT_TEXT}>
+                  Übergang zum neuen Arbeitgeber: kein Personalabbau und keine Verbleibsanfrage. Ein Widerspruch (§ 613a Abs. 6 BGB)
+                  führt die Person später zurück in Pool 1.
                 </span>
               </span>
             </label>

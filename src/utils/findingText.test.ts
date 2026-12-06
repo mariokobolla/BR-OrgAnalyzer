@@ -3,16 +3,27 @@ import type { EmployeeNode, FindingKind, OrgTree, PoolPerson } from '../types.ts
 import { analyzeDiff } from './betrvg.ts'
 import {
   describeFinding,
+  describeObjection,
   describeOccupation,
   describePoolAssignment,
+  describePoolMove,
   describeRelease,
+  describeSuggestionAccepted,
   formerPositionLabel,
   nodeLabelWithNumber,
   personLabel,
   poolFindingLabel,
   poolPersonLabel,
 } from './findingText.ts'
-import { assignPoolPerson, releasePerson } from './pool.ts'
+import {
+  acceptSuggestedOccupant,
+  assignPoolPerson,
+  objectToTransfer,
+  releasePerson,
+  setSuggestedTarget,
+  setTransferConsent,
+  type PlanState,
+} from './pool.ts'
 import { parseQuickInput } from './quickInput.ts'
 import { flattenTree, indexTree } from './tree.ts'
 import { addNode, fillVacancy, moveNode, removeNode, updateNode } from './treeEdit.ts'
@@ -321,6 +332,91 @@ describe('Mitarbeiter-Pool: Befundtexte und Rückmeldungen', () => {
     expect(describeRelease('REMOVE', 'P005', 'Emil Probe [b10003]')).toBe(
       'P005 und Emil Probe [b10003] sind entfernt (kein Pool). Im Vergleich gilt das als Wegfall.',
     )
+  })
+})
+
+describe('Zwei Pools: Befundtexte und Rückmeldungen', () => {
+  const pool2 = releasePerson({ soll: IST, sollPool: [] }, 'P005', 'VACATE', IST, undefined, true)
+  const textOf = (state: PlanState, kind: FindingKind) =>
+    describeFinding(
+      analyzeDiff(IST, state.soll, state.sollPool).findings.find((finding) => finding.kind === kind)!,
+      indexTree(IST),
+      indexTree(state.soll),
+    )
+
+  it('beschreibt Pool 2 (Übergang § 613a BGB) mit Stand der Unterrichtung und Zielstelle, ohne Verbleibsanfrage', () => {
+    expect(textOf(pool2, 'VERBLEIB_POOL')).toMatchObject({
+      badge: 'Im Pool – Übergang vorgesehen (§ 613a BGB)',
+      after: 'ohne Planstelle, Übergang vorgesehen',
+    })
+
+    const planned = setSuggestedTarget(setTransferConsent(pool2, 0, 'no_objection'), 0, 'P012')
+    const text = textOf(planned, 'VERBLEIB_POOL')
+    expect(text.after).toContain('Kein Widerspruch')
+    expect(text.after).toContain('Zielstelle P012')
+    expect(text.assessment).toContain('Ein Übergang ist kein Personalabbau')
+  })
+
+  it('beschreibt eine Person mit Widerspruch nach § 613a Abs. 6 BGB in Pool 1 als offene Verbleibsanfrage', () => {
+    const objected = objectToTransfer(pool2, 0)
+    const text = textOf(objected, 'VERBLEIB_POOL')
+
+    expect(text).toMatchObject({
+      measure: 'Mitarbeiter-Pool',
+      badge: 'Im Pool – Widerspruch § 613a Abs. 6',
+      reason: 'Person ohne Planstelle / Verbleib ungeklärt (Widerspruch gegen den Übergang, § 613a Abs. 6 BGB)',
+      after: 'ohne Planstelle, Verbleib ungeklärt (Widerspruch § 613a Abs. 6 BGB)',
+    })
+    expect(text.assessment).toContain('widersprochen (§ 613a Abs. 6 BGB)')
+    expect(text.assessment).toContain('§§ 111 ff. BetrVG')
+    // Ohne Widerspruch bleibt der Text von Pool 1 unverändert.
+    expect(textOf(releasePerson({ soll: IST, sollPool: [] }, 'P005', 'VACATE', IST), 'VERBLEIB_POOL').badge).toBe('Im Pool – Verbleib ungeklärt')
+  })
+
+  it('meldet das Lösen in Pool 2 und das Verschieben zwischen den Pools', () => {
+    expect(describeRelease('VACATE', 'P005', 'Emil Probe [b10003]', undefined, true)).toBe(
+      'P005 ist jetzt vakant (Ausschreibung § 93 prüfen). Emil Probe [b10003] liegt in Pool 2 (Übergang zum neuen Arbeitgeber, § 613a BGB; kein Personalabbau).',
+    )
+    expect(describeRelease('DISSOLVE', 'P005', 'Emil Probe', undefined, true)).toBe(
+      'P005 entfällt. Emil Probe liegt in Pool 2 (Übergang zum neuen Arbeitgeber, § 613a BGB; kein Personalabbau).',
+    )
+    expect(describeRelease('VACATE', 'P003', 'Laura', 'Jonas', true)).toContain('Laura liegt in Pool 2')
+    expect(describePoolMove('Emil Probe', true)).toBe(
+      'Emil Probe liegt jetzt in Pool 2 (Übergang zum neuen Arbeitgeber, § 613a BGB): kein Personalabbau, keine Verbleibsanfrage.',
+    )
+    expect(describePoolMove('Emil Probe', false)).toContain('liegt jetzt in Pool 1 (ohne Stelle, Verbleib ungeklärt)')
+  })
+
+  it('meldet den Widerspruch mit den neu bewerteten Verbleibsanfragen und dem Hinweis zur Weiterbeschäftigung', () => {
+    expect(describeObjection('Emil Probe [b10003]', 1, 30)).toBe(
+      'Emil Probe [b10003] hat dem Übergang widersprochen (§ 613a Abs. 6 BGB) und liegt jetzt in Pool 1 (Verbleib ungeklärt beim ' +
+        'Alt-Arbeitgeber). Verbleibsanfragen im Zuständigkeitsbereich: 1 von 30 (Orientierungswert § 111 BetrVG).',
+    )
+    expect(describeObjection('Emil', 31, 30, 'Weiterbeschäftigung prüfen: 1 Mitarbeitende.')).toMatch(
+      /31 von 30 \(Orientierungswert § 111 BetrVG\)\. Weiterbeschäftigung prüfen: 1 Mitarbeitende\.$/,
+    )
+  })
+
+  it('meldet nach dem Übernehmen eines Besetzungsvorschlags Maßnahme und Herkunft aus dem Pool', () => {
+    const planned: PlanState = {
+      soll: updateNode(pool2.soll, 'P012', {
+        suggestedOccupants: [{ name: 'Emil Probe', personnelNumber: 'b10003', fte: 1, isInternal: true }],
+      }),
+      sollPool: pool2.sollPool,
+    }
+    const accepted = acceptSuggestedOccupant(planned, 'P012', 0)
+    const input = {
+      target: node(accepted.soll, 'P012'),
+      findings: analyzeDiff(IST, accepted.soll, accepted.sollPool).findings,
+      person: 'Emil Probe [b10003]',
+    }
+
+    expect(describeSuggestionAccepted({ ...input, fromPool: 2 })).toBe(
+      'P012 mit Emil Probe [b10003] besetzt (Besetzungsvorschlag § 613a übernommen; § 99 Versetzung, Höhergruppierung G9 → G11 erkannt). ' +
+        'Emil Probe [b10003] ist aus Pool 2 entfernt.',
+    )
+    expect(describeSuggestionAccepted({ ...input, fromPool: 1 })).toMatch(/ist aus Pool 1 entfernt\.$/)
+    expect(describeSuggestionAccepted({ ...input, fromPool: null })).toMatch(/erkannt\)\.$/)
   })
 })
 

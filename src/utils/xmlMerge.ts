@@ -262,7 +262,7 @@ export function listSplitCandidates(state: XmlBoardState, level: number): SplitC
 // Zusammenführen: Typen
 
 export type MergeConflictKind =
-  /** Die Datei ist kein Teilstand (`scope` fehlt oder `type="full"`) */
+  /** Die Datei ist kein Teilstand (`scope` fehlt, gilt für den Gesamtstand oder ist ein Übergangs-Export `carveout`) */
   | 'KEIN_TEILSTAND'
   /** Der Teilstand enthält keine Stellen, und den Teilbaum gibt es im Master nicht */
   | 'LEER'
@@ -603,8 +603,11 @@ export function planXmlMerge(
     conflict(
       'KEIN_TEILSTAND',
       'error',
-      `${label(index)} ist kein Teilstand (die Angabe „scope“ fehlt oder gilt für den Gesamtstand). Gesamtstände lädt ` +
-        '„XML öffnen“; zum Zusammenführen taugen nur Dateien aus „Teil-XML exportieren“ bzw. „Nach Bereichen zerlegen“.',
+      partial.scope?.type === 'carveout'
+        ? `${label(index)} ist ein Übergangs-Export für einen neuen Arbeitgeber (scope „carveout“), kein Teilstand dieses ` +
+            'Gesamtstands: Er hat kein IST und andere Stellen. „XML öffnen“ lädt ihn als eigenes Projekt.'
+        : `${label(index)} ist kein Teilstand (die Angabe „scope“ fehlt oder gilt für den Gesamtstand). Gesamtstände lädt ` +
+            '„XML öffnen“; zum Zusammenführen taugen nur Dateien aus „Teil-XML exportieren“ bzw. „Nach Bereichen zerlegen“.',
       [index],
     )
   })

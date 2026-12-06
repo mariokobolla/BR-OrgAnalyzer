@@ -1,10 +1,10 @@
 import { strFromU8, unzipSync } from 'fflate'
 import { beforeAll, describe, expect, it } from 'vitest'
-import type { OrgTree, PoolPerson, TomCapability } from '../types.ts'
+import type { MeetingMeta, OrgTree, PoolPerson, TomCapability } from '../types.ts'
 import { SAMPLE_HYBRID_BANK } from '../sampleData.ts'
 import { analyzeDiff } from './betrvg.ts'
 import { DOCUMENT_TEXT, SECTION_TITLES, TOM_SECTION_TITLE } from './meetingDocument.ts'
-import { releasePerson } from './pool.ts'
+import { objectToTransfer, releasePerson, type PlanState } from './pool.ts'
 import { parseQuickInput } from './quickInput.ts'
 import { IST, META, buildSoll } from './testScenario.ts'
 import { applyTomToSoll, reverseEngineerTom } from './tom.ts'
@@ -12,8 +12,14 @@ import { addNode, removeNode } from './treeEdit.ts'
 import { createWordBlob } from './wordExport.ts'
 
 /** Packt die Word-Datei aus; `text` liefert den sichtbaren Text eines Dokumentteils, ein Absatz je Zeile. */
-async function readWord(soll: OrgTree, pool: readonly PoolPerson[] = [], tom?: readonly TomCapability[], ist: OrgTree = IST) {
-  const blob = await createWordBlob(ist, soll, analyzeDiff(ist, soll, pool), META, '2026-12-05', tom)
+async function readWord(
+  soll: OrgTree,
+  pool: readonly PoolPerson[] = [],
+  tom?: readonly TomCapability[],
+  ist: OrgTree = IST,
+  meta: MeetingMeta = META,
+) {
+  const blob = await createWordBlob(ist, soll, analyzeDiff(ist, soll, pool), meta, '2026-12-05', tom)
   const files = unzipSync(new Uint8Array(await blob.arrayBuffer()))
   const xml = (part: string) => strFromU8(files[`word/${part}.xml`])
   const text = (part: string) =>
@@ -32,6 +38,7 @@ describe('createWordBlob', () => {
   let removal: Awaited<ReturnType<typeof readWord>>
   let obsConflict: Awaited<ReturnType<typeof readWord>>
   let pooled: Awaited<ReturnType<typeof readWord>>
+  let twoPools: Awaited<ReturnType<typeof readWord>>
 
   // Das erste Laden der Word-Bibliothek kann auf langsamen Rechnern mehrere Sekunden dauern.
   beforeAll(async () => {
@@ -46,6 +53,12 @@ describe('createWordBlob', () => {
       IST,
     )
     pooled = await readWord(state.soll, state.sollPool)
+    // Zwei Pools: Carla geht in Pool 2 (Übergang § 613a BGB), David hat widersprochen und liegt in Pool 1.
+    let plan: PlanState = { soll: IST, sollPool: [] }
+    plan = releasePerson(plan, 'P003', 'VACATE', IST, undefined, true)
+    plan = releasePerson(plan, 'P004', 'DISSOLVE', IST, undefined, true)
+    plan = objectToTransfer(plan, plan.sollPool.findIndex((person) => person.name === 'David'))
+    twoPools = await readWord(plan.soll, plan.sollPool, undefined, IST, { ...META, transitionMandate: true })
     obsConflict = await readWord(
       addNode(IST, 'P002', 'P007', {
         name: 'Gregor Exempel',
@@ -117,6 +130,41 @@ describe('createWordBlob', () => {
     for (const document of [reorg, unchanged, removal]) {
       expect(document.text('document')).not.toContain(DOCUMENT_TEXT.poolTitle)
       expect(document.xml('document')).not.toContain('w:fill="FFFBEB"')
+    }
+  })
+
+  it('trennt den Pool in Abschnitt 5 in Pool 1 (offene Verbleibsanfragen, Widerspruch) und Pool 2 (Übergang § 613a) und nennt das Übergangsmandat', () => {
+    const body = twoPools.text('document')
+
+    const hints = body.indexOf(SECTION_TITLES.hints)
+    const pool1 = body.indexOf(DOCUMENT_TEXT.poolTitle, hints)
+    const pool2 = body.indexOf(DOCUMENT_TEXT.transferPoolTitle, hints)
+    const governance = body.indexOf(SECTION_TITLES.governance)
+    expect(pool1).toBeGreaterThan(hints)
+    expect(pool2).toBeGreaterThan(pool1)
+    expect(pool2).toBeLessThan(governance)
+
+    const pool1Text = body.slice(pool1, pool2)
+    const pool2Text = body.slice(pool2, governance)
+    expect(pool1Text).toContain(DOCUMENT_TEXT.poolObjectionNote)
+    expect(pool1Text).toContain('David – Mitarbeiter-Pool (bisher P004 Referent')
+    expect(pool1Text).toContain('Widerspruch § 613a Abs. 6 BGB')
+    expect(pool1Text).toContain(DOCUMENT_TEXT.inquiryCheck)
+    expect(pool1Text).not.toContain('Carla')
+    expect(pool2Text).toContain(DOCUMENT_TEXT.transferPoolIntro)
+    expect(pool2Text).toContain('Carla – Mitarbeiter-Pool (bisher P003 Sachbearbeiterin')
+    expect(pool2Text).not.toContain(DOCUMENT_TEXT.inquiryCheck)
+    expect(pool2Text).not.toContain('David')
+
+    expect(body).toContain(
+      'Mitarbeiter-Pool (ohne Stelle / Verbleib ungeklärt): 2 Personen ohne Planstelle, Verbleib ungeklärt ' +
+        '(davon 1 Person mit vorgesehenem Übergang nach § 613a BGB, 1 Person mit Widerspruch nach § 613a Abs. 6 BGB) – siehe Abschnitt 5',
+    )
+    // Die Kopfzeile nennt das Übergangsmandat nur, wenn es gesetzt ist.
+    expect(body).toContain('Übergangsmandat (§ 21a BetrVG, bis 6 Monate)')
+    for (const document of [reorg, unchanged, removal, pooled]) {
+      expect(document.text('document')).not.toContain('Übergangsmandat')
+      expect(document.text('document')).not.toContain(DOCUMENT_TEXT.transferPoolTitle)
     }
   })
 

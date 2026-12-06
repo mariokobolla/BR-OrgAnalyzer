@@ -501,6 +501,17 @@ describe('Zusammenführen: Konflikte', () => {
     expect(plan.items.map((item) => item.action)).toEqual(['skipped', 'skipped'])
   })
 
+  it('lehnt einen Übergangs-Export für einen neuen Arbeitgeber (carveout) ab und verweist auf „XML öffnen“', () => {
+    const carveOut: XmlBoardState = { ...MASTER, ist: [], scope: { type: 'carveout', occupancyMode: 'assigned' } }
+    const plan = planXmlMerge(MASTER, [carveOut], { labels: ['uebergang.xml'] })
+
+    expect(plan.canApply).toBe(false)
+    expect(kinds(plan, 'KEIN_TEILSTAND')).toHaveLength(1)
+    expect(kinds(plan, 'KEIN_TEILSTAND')[0].message).toContain('uebergang.xml ist ein Übergangs-Export für einen neuen Arbeitgeber')
+    expect(kinds(plan, 'KEIN_TEILSTAND')[0].message).toContain('„XML öffnen“ lädt ihn als eigenes Projekt')
+    expect(plan.items.map((item) => item.action)).toEqual(['skipped'])
+  })
+
   it('erkennt überlappende Teilbäume', () => {
     const whole = extractPartialState(MASTER, 'P001').state
     const inner = extractPartialState(MASTER, 'P002').state

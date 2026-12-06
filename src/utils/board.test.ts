@@ -3,6 +3,7 @@ import type { OrgTree, TomCapability } from '../types.ts'
 import { SAMPLE_HYBRID_BANK } from '../sampleData.ts'
 import { analyzeDiff, checkContinuedEmployment, countStaffReduction, isVacant } from './betrvg.ts'
 import {
+  acceptSuggestion,
   adoptSollAsIst,
   applyTom,
   assignFromPool,
@@ -13,8 +14,12 @@ import {
   editSoll,
   editTom,
   mergeBaseline,
+  movePoolPerson,
+  objectTransfer,
   releaseSollPerson,
   sameTree,
+  setPoolConsent,
+  setPoolTarget,
   undoBoard,
   type Board,
 } from './board.ts'
@@ -441,6 +446,109 @@ describe('Mitarbeiter-Pool: Lebenszyklus einer Person ohne Stelle', () => {
     expect(result.sync).toBe('merged')
     expect(result.board.sollPool).toBe(pooled.sollPool)
     expect(node(result.board.soll, 'P005').grade).toBe(11)
+  })
+})
+
+describe('Zwei Pools im Board: Übergang § 613a, Widerspruch und Besetzungsvorschlag', () => {
+  const poolFindings = (board: Board) => analyzeDiff(board.ist, board.soll, board.sollPool).findings
+  const inquiries = (board: Board) => countStaffReduction(poolFindings(board), board.ist)
+  const hint = (board: Board) => checkContinuedEmployment(poolFindings(board), board.soll)?.text
+  /** SOLL mit einer neuen, unbesetzten Stelle P006: Ziel für Besetzungen und Anlass für den Weiterbeschäftigungs-Hinweis */
+  const withVacancy = () => editSoll(createBoard(IST), (soll) => addNode(soll, 'P002', 'P006', NEW_POSITION))
+  const SUGGESTION = { name: 'Carla', fte: 1, isInternal: true }
+  const suggested = (board: Board) =>
+    editSoll(board, (soll) => updateNode(soll, 'P006', { suggestedOccupants: [SUGGESTION] }))
+
+  it('legt eine gelöste Person in Pool 2: kein Personalabbau; der Widerspruch bewertet § 111 und § 102 sofort neu', () => {
+    const pool2 = releaseSollPerson(withVacancy(), 'P003', 'VACATE', undefined, true)
+    expect(pool2.sollPool).toMatchObject([{ name: 'Carla', transfer: true }])
+    expect(inquiries(pool2)).toBe(0)
+    expect(hint(pool2)).toBeUndefined()
+
+    const objected = objectTransfer(pool2, 0)
+    expect(objected.sollPool).toMatchObject([{ name: 'Carla', objected613a: true }])
+    expect(objected.sollPool[0]).not.toHaveProperty('transfer')
+    expect(objected.past).toHaveLength(pool2.past.length + 1)
+    expect(inquiries(objected)).toBe(1)
+    expect(hint(objected)).toContain('1 Mitarbeitende ohne Planstelle im Pool gegenüber 2 unbesetzten Vakanzen im SOLL.')
+
+    // „Rückgängig“ stellt Pool 2 wieder her, und die Zähler folgen.
+    const undone = undoBoard(objected)
+    expect(undone.sollPool).toBe(pool2.sollPool)
+    expect(inquiries(undone)).toBe(0)
+    expect(hint(undone)).toBeUndefined()
+  })
+
+  it('verschiebt zwischen den Pools, setzt Status und Zielstelle: jede Aktion ist ein Schritt für „Rückgängig“', () => {
+    const pool1 = releaseSollPerson(withVacancy(), 'P003', 'VACATE')
+    const moved = movePoolPerson(pool1, 0, true)
+    const consented = setPoolConsent(moved, 0, 'consented')
+    const targeted = setPoolTarget(consented, 0, 'P003')
+
+    expect(targeted.sollPool).toMatchObject([{ name: 'Carla', transfer: true, transferConsent: 'consented', suggestedTargetId: 'P003' }])
+    expect(targeted.past).toHaveLength(pool1.past.length + 3)
+    expect(inquiries(moved)).toBe(0)
+
+    const back = movePoolPerson(targeted, 0, false)
+    expect(back.sollPool).toEqual(pool1.sollPool)
+    expect(inquiries(back)).toBe(1)
+
+    // Ohne Wirkung bleibt das Board dasselbe, es entsteht kein leerer Schritt.
+    expect(movePoolPerson(back, 0, false)).toBe(back)
+    expect(setPoolConsent(back, 0, 'consented')).toBe(back)
+    expect(setPoolTarget(back, 0, 'P003')).toBe(back)
+    expect(objectTransfer(back, 0)).toBe(back)
+
+    expect(undoBoard(undoBoard(undoBoard(targeted))).sollPool).toBe(pool1.sollPool)
+  })
+
+  it('übernimmt einen Besetzungsvorschlag in einem Schritt: Die Person verlässt Pool 2 und besetzt die Stelle', () => {
+    const planned = suggested(releaseSollPerson(withVacancy(), 'P003', 'VACATE', undefined, true))
+    expect(node(planned.soll, 'P006').suggestedOccupants).toEqual([SUGGESTION])
+    // Die Stelle bleibt formal vakant (§ 93), bis der Vorschlag übernommen wird.
+    expect(isVacant(node(planned.soll, 'P006'))).toBe(true)
+
+    const accepted = acceptSuggestion(planned, 'P006', 0)
+
+    expect(node(accepted.soll, 'P006')).toMatchObject({ name: 'Carla', title: 'Senior Analyst PWM', grade: 11 })
+    expect(node(accepted.soll, 'P006')).not.toHaveProperty('suggestedOccupants')
+    expect(accepted.sollPool).toEqual([])
+    expect(accepted.past).toHaveLength(planned.past.length + 1)
+    expect(poolFindings(accepted).filter((finding) => finding.nodeId === 'P006').map((finding) => finding.kind)).toEqual([
+      'VERSETZUNG_99',
+      'HOEHERGRUPPIERUNG',
+    ])
+
+    const undone = undoBoard(accepted)
+    expect(undone.soll).toBe(planned.soll)
+    expect(undone.sollPool).toBe(planned.sollPool)
+    expect(acceptSuggestion(accepted, 'P006', 0)).toBe(accepted)
+  })
+
+  it('trägt eine von Hand eingetragene Person aus Pool 2 und aus dem Vorschlag aus', () => {
+    const planned = suggested(releaseSollPerson(withVacancy(), 'P003', 'VACATE', undefined, true))
+    const typed = editSoll(planned, (soll) => updateNode(soll, 'P006', { name: 'Carla' }))
+
+    expect(typed.sollPool).toEqual([])
+    expect(node(typed.soll, 'P006')).not.toHaveProperty('suggestedOccupants')
+  })
+
+  it('zählt Besetzungsvorschläge zur Planung des SOLL: Sie gehören nicht in die Ausgangslage und überstehen IST-Korrekturen', () => {
+    const base = withVacancy()
+    const planned = suggested(base)
+    expect(sameTree(planned.soll, base.soll)).toBe(false)
+
+    const corrected = editIst(planned, (ist) => updateNode(ist, 'P005', { grade: 11 }))
+    expect(corrected.sync).toBe('merged')
+    expect(node(corrected.board.soll, 'P006').suggestedOccupants).toEqual([SUGGESTION])
+
+    const adopted = adoptSollAsIst(planned)
+    expect(flattenTree(adopted.ist).some((candidate) => candidate.suggestedOccupants !== undefined)).toBe(false)
+    expect(node(adopted.ist, 'P006')).toBeDefined()
+    expect(node(adopted.soll, 'P006').suggestedOccupants).toEqual([SUGGESTION])
+    // Die Übernahme ist ein Schritt; eine zweite ändert nichts mehr.
+    expect(adopted.past).toHaveLength(planned.past.length + 1)
+    expect(adoptSollAsIst(adopted)).toBe(adopted)
   })
 })
 

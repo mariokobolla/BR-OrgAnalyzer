@@ -7,6 +7,7 @@ import type {
   PoolPerson,
   PositionOccupant,
   TomCapability,
+  TransferConsent,
 } from '../types.ts'
 import { displayName, isVacant, normalizeLocation } from './betrvg.ts'
 import { managerLabel, type NodeIndex } from './findingText.ts'
@@ -85,6 +86,8 @@ function recordToYaml(record: NodeRecord) {
     manager: record.managerId,
     // Mehrere Personen auf einer Stelle (n:1) stehen unter „besetzungen“; bei einer Person bleibt das kompakte Format.
     ...(record.occupants ? { besetzungen: record.occupants.map(occupantToYaml) } : {}),
+    // Besetzungsvorschläge (§ 613a-Zuordnung) stehen nur an Stellen, die einen haben.
+    ...(record.suggestedOccupants ? { vorschlag: record.suggestedOccupants.map(occupantToYaml) } : {}),
   }
 }
 
@@ -106,6 +109,12 @@ function capabilityToYaml(capability: TomCapability) {
   }
 }
 
+/** Schreibweise des Stands der Unterrichtung im Frontmatter; „offen“ ist der Standard und steht nicht in der Datei. */
+const CONSENT_YAML: Readonly<Record<Exclude<TransferConsent, 'pending'>, string>> = {
+  no_objection: 'kein_widerspruch',
+  consented: 'zugestimmt',
+}
+
 function poolToYaml(person: PoolPerson) {
   return {
     // „stelle“ ist die bisherige Stelle der Person; alle Angaben sind eine Momentaufnahme.
@@ -121,6 +130,11 @@ function poolToYaml(person: PoolPerson) {
     ...(person.fte !== undefined ? { fte: person.fte } : {}),
     ...(person.note ? { notiz: person.note } : {}),
     ...(person.transfer ? { uebergang: true } : {}),
+    ...(person.transferConsent && person.transferConsent !== 'pending'
+      ? { uebergang_status: CONSENT_YAML[person.transferConsent] }
+      : {}),
+    ...(person.objected613a ? { widerspruch_613a: true } : {}),
+    ...(person.suggestedTargetId ? { zielstelle: person.suggestedTargetId } : {}),
   }
 }
 
@@ -135,6 +149,8 @@ function renderFrontmatter(document: MeetingDocument): string {
     fachbereich: meta.division,
     sitzungsdatum: meta.meetingDate,
     top: meta.agendaItem,
+    // Nur beim Übergangsmandat (§ 21a BetrVG): Dateien ohne die Angabe bleiben unverändert.
+    ...(meta.transitionMandate ? { uebergangsmandat: true } : {}),
     datum: document.createdAt,
     format_version: 1,
     anzahl_gesamt: document.diff.summary.positionsNew,
@@ -277,7 +293,9 @@ function renderSpans(document: MeetingDocument): string[] {
 
 function renderHints(document: MeetingDocument): string[] {
   const lines = [`## ${SECTION_TITLES.hints}`, '']
-  if (document.hints.length === 0 && document.pool.length === 0) lines.push(DOCUMENT_TEXT.hintsEmpty)
+  if (document.hints.length === 0 && document.pool.length === 0 && document.transferPool.length === 0) {
+    lines.push(DOCUMENT_TEXT.hintsEmpty)
+  }
   for (const hint of document.hints) {
     lines.push(
       `- **${esc(hint.label)}** – ${hint.measure} (${esc(hint.before)} → ${esc(hint.after)}). ${hint.assessment}`,
@@ -293,11 +311,21 @@ function renderHints(document: MeetingDocument): string[] {
       lines.push(`> **${title}:** ${detail}`, '')
     }
     lines.push(DOCUMENT_TEXT.poolIntro, '')
+    if (document.pool.some((hint) => hint.objection)) lines.push(DOCUMENT_TEXT.poolObjectionNote, '')
     for (const hint of document.pool) {
       lines.push(
         `- **${esc(hint.label)}** – ${hint.measure} (${esc(hint.before)} → ${esc(hint.after)}). ${hint.assessment}`,
       )
       if (hint.inquiry) lines.push(`  - [ ] ${DOCUMENT_TEXT.inquiryCheck}`)
+    }
+  }
+
+  if (document.transferPool.length > 0) {
+    lines.push('', `### ${DOCUMENT_TEXT.transferPoolTitle}`, '', DOCUMENT_TEXT.transferPoolIntro, '')
+    for (const hint of document.transferPool) {
+      lines.push(
+        `- **${esc(hint.label)}** – ${hint.measure} (${esc(hint.before)} → ${esc(hint.after)}). ${hint.assessment}`,
+      )
     }
   }
 
@@ -428,12 +456,16 @@ function readShare(value: unknown, where: string, field: string, fallback?: numb
   return roundFte(value)
 }
 
-/** Liest die Besetzungen einer Stelle (n:1); ältere Dateien kennen sie nicht (`undefined`). */
-function readOccupants(value: unknown, where: string): PositionOccupant[] | undefined {
+/** Liest die Besetzungen einer Stelle (n:1) bzw. ihre Besetzungsvorschläge; ältere Dateien kennen sie nicht (`undefined`). */
+function readOccupants(
+  value: unknown,
+  where: string,
+  field: 'besetzungen' | 'vorschlag' = 'besetzungen',
+): PositionOccupant[] | undefined {
   if (value === undefined || value === null) return undefined
-  if (!Array.isArray(value)) throw new Error(`${where}: „besetzungen“ muss eine Liste sein.`)
+  if (!Array.isArray(value)) throw new Error(`${where}: „${field}“ muss eine Liste sein.`)
   return value.map((item, index): PositionOccupant => {
-    const label = `${where}, Besetzung ${index + 1}`
+    const label = `${where}, ${field === 'besetzungen' ? 'Besetzung' : 'Besetzungsvorschlag'} ${index + 1}`
     if (!isRecord(item)) throw new Error(`${label}: kein gültiger Datensatz.`)
     const name = readString(item.name).trim()
     const personnelNumber = readString(item.personalnummer).trim()
@@ -468,6 +500,7 @@ function readTree(value: unknown, key: string): OrgTree {
     const fte = readFte(item.fte, `Abschnitt „${key}“, Eintrag ${index + 1}`)
     const positionCapacity = readShare(item.kapazitaet, `Abschnitt „${key}“, Eintrag ${index + 1}`, 'kapazitaet')
     const occupants = readOccupants(item.besetzungen, `Abschnitt „${key}“, Eintrag ${index + 1}`)
+    const suggestedOccupants = readOccupants(item.vorschlag, `Abschnitt „${key}“, Eintrag ${index + 1}`, 'vorschlag')
     return {
       id: readString(item.id),
       name: readString(item.name),
@@ -477,6 +510,7 @@ function readTree(value: unknown, key: string): OrgTree {
       ...(fte === undefined ? {} : { fte }),
       ...(positionCapacity === undefined ? {} : { positionCapacity }),
       ...(occupants === undefined ? {} : { occupants }),
+      ...(suggestedOccupants === undefined ? {} : { suggestedOccupants }),
       grade,
       location: readString(item.standort),
       department: readString(item.abteilung),
@@ -491,6 +525,13 @@ function readTree(value: unknown, key: string): OrgTree {
   }
   return tree
 }
+
+/** Gültige Angaben zum Stand der Unterrichtung im Frontmatter (siehe `CONSENT_YAML`). */
+const CONSENT_FROM_YAML = new Map<string, TransferConsent>([
+  ['offen', 'pending'],
+  ['kein_widerspruch', 'no_objection'],
+  ['zugestimmt', 'consented'],
+])
 
 /** Liest den optionalen Mitarbeiter-Pool; ältere Dateien ohne `soll_pool` haben einen leeren Pool. */
 function readPool(value: unknown): PoolPerson[] {
@@ -508,6 +549,13 @@ function readPool(value: unknown): PoolPerson[] {
     if (isVacant({ name, personnelNumber })) throw new Error(`${where}: Name oder Personalnummer fehlt.`)
     const fte = readFte(item.fte, where)
     const note = readString(item.notiz).trim()
+    const transfer = item.uebergang === true
+    const status = readString(item.uebergang_status).trim()
+    const consent = status === '' ? undefined : CONSENT_FROM_YAML.get(status)
+    if (status !== '' && consent === undefined) {
+      throw new Error(`${where}: „uebergang_status“ muss offen, kein_widerspruch, zugestimmt oder leer sein.`)
+    }
+    const suggestedTargetId = readString(item.zielstelle).trim()
     return {
       oldNodeId: readString(item.stelle).trim(),
       name,
@@ -519,7 +567,11 @@ function readPool(value: unknown): PoolPerson[] {
       isInternal: item.intern !== false,
       ...(fte === undefined ? {} : { fte }),
       ...(note === '' ? {} : { note }),
-      ...(item.uebergang === true ? { transfer: true } : {}),
+      // Zustimmung und Zielstelle gehören zu Pool 2, ein Widerspruch (§ 613a Abs. 6 BGB) zu Pool 1.
+      ...(transfer ? { transfer: true } : {}),
+      ...(transfer && consent !== undefined && consent !== 'pending' ? { transferConsent: consent } : {}),
+      ...(!transfer && item.widerspruch_613a === true ? { objected613a: true } : {}),
+      ...(transfer && suggestedTargetId !== '' ? { suggestedTargetId } : {}),
     }
   })
 }
@@ -589,6 +641,7 @@ export function importFromMeetingMarkdown(markdown: string): ImportedBoard {
       division: readString(data.fachbereich),
       meetingDate: ISO_DATE.test(meetingDate) ? meetingDate : '',
       agendaItem: readString(data.top),
+      ...(data.uebergangsmandat === true ? { transitionMandate: true } : {}),
     },
     ist: readTree(data.ist, 'ist'),
     soll: readTree(data.soll, 'soll'),

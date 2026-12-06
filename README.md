@@ -6,7 +6,11 @@ zum Drucken, als PDF, als Word-Datei, als Outlook-Mail oder als Markdown-Datei. 
 Teilbetriebsübergang plant der zweite Reiter, der [TOM-Designer](#größere-vorhaben-planen-tom-designer-fte), das SOLL
 in FTE je Funktionsblock. Eine Planstelle können sich mehrere Teilzeitkräfte teilen
 ([n:1-Besetzung](#teilzeit-und-job-sharing-mehrere-personen-je-stelle-n1)): Die Prüfungen des Betriebsrats zählen dann
-Köpfe, die Planung in FTE das Stellenvolumen.
+Köpfe, die Planung in FTE das Stellenvolumen. Wer im SOLL ohne Stelle ist, liegt in einem von
+[zwei Pools](#stelle-und-person-trennen-mitarbeiter-pool) (Verbleib ungeklärt bzw. Übergang nach § 613a BGB); für den
+Betriebsübergang erzeugt der [Übergangs-Export](#übergang-zum-neuen-arbeitgeber-besetzungsvorschläge-und-carve-out-export)
+den Datenstand des neuen Arbeitgebers, und [CSV (Excel)](#csv-für-human-resources-excel) bereitet die Daten für Human
+Resources auf.
 
 ## Starten
 
@@ -61,7 +65,8 @@ Quelltext und Beispieldaten sind dann für alle einsehbar.
    [zerlegen und wieder zusammenführen](#große-organisationen-1000-stellen-und-mehr-suche-fokus-teil-xml). Für die
    revisionssichere Ablage die Datei in ein eigenes, nicht öffentliches Git-Repository legen und committen – nicht in dieses.
 5. **Weitergeben:** die Vorlage drucken, als PDF oder Word-Datei ausgeben oder per Outlook verschicken,
-   siehe [Exportformate](#exportformate).
+   siehe [Exportformate](#exportformate); die Daten für Human Resources als
+   [CSV für Excel](#csv-für-human-resources-excel) ausgeben.
 6. **Wieder öffnen:** „Vorlage öffnen (.md)“ oder „XML öffnen (.xml)“ stellt IST, SOLL, Pool, TOM und Sitzungsdaten
    aus der Datei wieder her.
 7. **Folgesitzung:** „SOLL als neues IST übernehmen“ macht den beschlossenen Stand zur Ausgangslage. Die Befunde
@@ -98,50 +103,132 @@ besetzte Kachel unterstellt weiterhin direkt.
 ### Stelle und Person trennen: Mitarbeiter-Pool
 
 Stelle und Person sind getrennt: Die ID kennzeichnet die Planstelle, die Person kommt über Namen und Personalnummer
-hinzu. Wer im SOLL keine Stelle mehr hat, liegt im **Mitarbeiter-Pool (ohne Stelle / Verbleib ungeklärt)** unter dem
-SOLL-Baum. Der Bereich erscheint, sobald Personen im Pool liegen oder eine besetzte Kachel gezogen wird.
+hinzu. Wer im SOLL keine Stelle mehr hat, liegt in einem von **zwei Pools** unter dem SOLL-Baum. Der Bereich erscheint,
+sobald Personen in einem Pool liegen oder eine besetzte Kachel gezogen wird.
+
+| Pool                                                  | Bedeutung                                                                                                                                                  | Bei § 111 und § 102 BetrVG |
+| ----------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------- |
+| **Pool 1: Ohne Stelle / Verbleib ungeklärt (Alt-AG)** | Die Person bleibt beim bisherigen Arbeitgeber, ihr Verbleib ist offen. Auch wer dem Übergang widersprochen hat, liegt hier (Kennzeichen „Widerspruch § 613a Abs. 6“) | zählt voll mit: offene Verbleibsanfrage (§ 111 BetrVG) und Weiterbeschäftigung (§ 102 Abs. 3 Nr. 3 BetrVG) |
+| **Pool 2: Übergang zum neuen Arbeitgeber (§ 613a BGB)** | Das Arbeitsverhältnis geht im Betriebsübergang auf den neuen Arbeitgeber über; mit Stand der Unterrichtung und geplanter Zielstelle                     | zählt nicht als Personalabbau der Alt-Bank, sondern als § 613a-Übergang (Dokumentation für den Interessenausgleich) |
+
+Technisch ist es ein Pool: `transfer` an der Person (`PoolPerson`) wählt den Pool (nicht gesetzt oder `false` = Pool 1,
+`true` = Pool 2). Ältere Dateien öffnen unverändert; `transfer: true` setzt auch der
+[TOM-Designer](#größere-vorhaben-planen-tom-designer-fte) bei „Bestand vorläufig fortschreiben“ für Personen im
+Betriebsübergang.
 
 **Besetzte Stelle entfernen:** Der Papierkorb an einer besetzten SOLL-Kachel fragt nach (vakante Kacheln werden wie
 bisher direkt entfernt):
 
 - *Nur Person von Stelle lösen (Stelle wird vakant):* Die Kachel bleibt als Vakanz im Baum (Ausschreibung § 93), die
-  Person wandert in den Pool. Dasselbe geschieht, wenn eine besetzte Kachel direkt auf den Pool gezogen wird.
+  Person wandert in einen Pool. Dasselbe geschieht, wenn eine besetzte Kachel direkt auf einen Pool gezogen wird.
 - *Stelle streichen, Person in den Pool verschieben:* Die Kachel wird gelöscht, ihre Unterstellten rücken auf, die
-  Person wandert in den Pool.
+  Person wandert in einen Pool.
 - *Stelle und Person komplett entfernen (z. B. Austritt/Rente):* wie bisheriges Löschen, ohne Pool.
+
+Die Auswahl **„In welchen Pool kommt die Person?“** im Dialog bietet *Pool 1: Ohne Stelle / Verbleib ungeklärt (Alt-AG)*
+(Voreinstellung) und *In Pool 2 verschieben (Übergang § 613a BGB)*. Beim direkten Ziehen einer Kachel entscheidet der Pool,
+auf den sie abgelegt wird.
 
 **Person im Pool:** Jede Person erscheint als Kachel mit Name, `[Personalnummer]` und bisheriger Stelle (ID,
 Bezeichnung, Grade, Standort, Abteilung als Momentaufnahme aus dem IST, sonst aus dem SOLL). Bei Teilzeit steht der
-Stellenanteil dabei; Personen mit vorgesehenem Übergang tragen das Kennzeichen „Übergang § 613a“ (siehe
-[TOM-Designer](#größere-vorhaben-planen-tom-designer-fte)). Jede Person lässt sich
-- per **Drag & Drop** auf eine vakante SOLL-Stelle ziehen (die Vakanzen zeigen sich dabei grün gestrichelt),
+Stellenanteil dabei. Jede Person lässt sich
+- per **Drag & Drop** auf eine vakante SOLL-Stelle ziehen (die Vakanzen zeigen sich dabei grün gestrichelt) oder in den
+  anderen Pool,
 - per **„Stelle zuweisen“** einer Vakanz zuweisen (Liste mit Suche; die bisherige Stelle steht vorn) – auch per Tastatur
   oder Touch,
-- per **„Als ausgeschieden entfernen“** aus dem Pool nehmen; das ist dann ein gewöhnlicher Wegfall.
+- aus dem Pool nehmen: **„Als ausgeschieden entfernen“** (Pool 1) bzw. **„Entfernen“** (Pool 2); das ist dann ein
+  gewöhnlicher Wegfall.
+
+Die Kachel in **Pool 1** bietet außerdem **„In Übergangs-Pool (§ 613a) verschieben“**. Die Kachel in **Pool 2** trägt das
+Kennzeichen „Übergang § 613a“ und zeigt den **Stand der Unterrichtung** (*Unterrichtung / Zustimmung offen*, *Kein
+Widerspruch*, *Zustimmung erteilt*) sowie die **Zielstelle** beim neuen Arbeitgeber (Auswahl unter den im SOLL entfallenen
+Stellen des IST; „automatisch“ = die bisherige Stelle). Dazu gibt es **„Widerspruch eingelegt (§ 613a Abs. 6)“** und
+**„Zurück in Pool 1“**:
+
+- *Widerspruch:* Mit einem Klick wechselt die Person nach Pool 1 und trägt dort das Kennzeichen „Widerspruch § 613a Abs. 6“
+  (`objected613a`). Das Arbeitsverhältnis geht nicht über, die Person bleibt beim Alt-Arbeitgeber. Verbleibsanfragen
+  (§ 111 BetrVG) und der Hinweis zur Weiterbeschäftigung (§ 102 Abs. 3 Nr. 3 BetrVG) sind sofort neu bewertet; die Meldung
+  nennt den neuen Stand. Status und Zielstelle entfallen.
+- *Zurück in Pool 1* (ohne Widerspruch) nimmt den Übergang aus der Planung; wer von Pool 1 nach Pool 2 verschoben wird,
+  verliert einen früheren Widerspruch.
+
+Alle diese Aktionen sind ein Schritt für „Rückgängig“.
 
 Beim Besetzen wechseln Name, Personalnummer und Status auf die Vakanz; Titel, Grade, Abteilung, Standort und
 Führungskraft der Stelle bleiben. Trägt jemand den Namen einer Person aus dem Pool von Hand in eine Vakanz ein, verlässt
 sie den Pool automatisch. Die Meldung nach dem Besetzen nennt, was erkannt wurde, z. B. „P012 mit Emil Probe [b10003] aus
 dem Pool besetzt (§ 99 Versetzung, Höhergruppierung G9 → G11 erkannt). Im Mitarbeiter-Pool liegt noch 1 Person.“
 
-**Auswertung:** Jede Person im Pool ist eine offene Verbleibsanfrage (`VERBLEIB_POOL`, „Person ohne Planstelle /
-Verbleib ungeklärt“) und zählt beim [Schwellenwert nach § 111 BetrVG](#personalabbau-verbleibsanfragen-und-schwellenwert)
-mit, aber nur einmal: Der Wegfall ihrer bisherigen Stelle ist dann keine zweite Verbleibsanfrage. Liegen zugleich
-Personen im Pool und unbesetzte Stellen im SOLL, erscheint ein gelber Prüfhinweis: „Weiterbeschäftigung prüfen
-(§ 102 Abs. 3 Nr. 3 BetrVG / § 1 KSchG): X Mitarbeitende ohne Planstelle im Pool gegenüber Y unbesetzten Vakanzen im
-SOLL.“ Gezählt werden Eigenpersonal im Zuständigkeitsbereich (X) und alle internen Vakanzen, auch außerhalb des
-Zuständigkeitsbereichs (Y); Externe zählen auf keiner Seite. Besetzte Stellen mit freiem Stellenanteil
+**Auswertung:** Jede Person in **Pool 1** ist eine offene Verbleibsanfrage (`VERBLEIB_POOL`, „Person ohne Planstelle /
+Verbleib ungeklärt“, bei Widerspruch mit dem Zusatz „Widerspruch § 613a Abs. 6“) und zählt beim
+[Schwellenwert nach § 111 BetrVG](#personalabbau-verbleibsanfragen-und-schwellenwert) mit, aber nur einmal: Der Wegfall
+ihrer bisherigen Stelle ist dann keine zweite Verbleibsanfrage. **Pool 2** ist ein Übergang nach § 613a BGB: Er zählt weder
+als Personalabbau noch als Kündigungskandidat bei der Alt-Bank und löst keinen Weiterbeschäftigungs-Hinweis aus; die
+Live-Erkennung führt beide Pools getrennt (Pool 1, Pool 2). Liegen zugleich Personen in Pool 1 und unbesetzte Stellen im
+SOLL, erscheint ein gelber Prüfhinweis: „Weiterbeschäftigung prüfen (§ 102 Abs. 3 Nr. 3 BetrVG / § 1 KSchG): X
+Mitarbeitende ohne Planstelle im Pool gegenüber Y unbesetzten Vakanzen im SOLL.“ Gezählt werden Eigenpersonal im
+Zuständigkeitsbereich (X) und alle internen Vakanzen, auch außerhalb des Zuständigkeitsbereichs (Y); Externe zählen auf
+keiner Seite. Besetzte Stellen mit freiem Stellenanteil
 ([Teilvakanz](#teilzeit-und-job-sharing-mehrere-personen-je-stelle-n1)) zählen ebenfalls und stehen im Hinweis gesondert
 („… und Z Teilvakanzen (freier Stellenanteil)“).
 
-**Vorlage und Datei:** Abschnitt 5 der Vorlage führt den Pool in einem eigenen Unterabschnitt auf: gelber Hinweiskasten,
-je Person Angaben zur bisherigen Stelle und ein Ankreuzfeld „Verbleibsanfrage gestellt“; Personen außerhalb des
-Zuständigkeitsbereichs stehen nur zur Information. Die Markdown-Datei speichert den Pool im Frontmatter als `soll_pool`
-(siehe [Aufbau der Markdown-Datei](#aufbau-der-markdown-datei)).
+**Vorlage und Datei:** Abschnitt 5 der Vorlage trennt die Pools in zwei Unterabschnitte. *Pool 1: offene Verbleibsanfragen
+(Alt-AG)* hat den gelben Hinweiskasten, je Person Angaben zur bisherigen Stelle und ein Ankreuzfeld „Verbleibsanfrage
+gestellt“ (bei Widerspruch mit Hinweis auf § 613a Abs. 6 BGB). *Pool 2: Vorgesehene Übergänge nach § 613a BGB (neuer
+Arbeitgeber)* dokumentiert die Übergänge für den Interessenausgleich, mit Stand der Unterrichtung und Zielstelle, ohne
+Ankreuzfeld. Personen außerhalb des Zuständigkeitsbereichs stehen nur zur Information. Die Management Summary zählt beide
+Pools in einer Zeile („… davon 1 Person mit vorgesehenem Übergang nach § 613a BGB, 1 Person mit Widerspruch nach § 613a
+Abs. 6 BGB“). Die Markdown-Datei speichert den Pool im Frontmatter als `soll_pool`, die XML-Datei als `<poolPerson>` (siehe
+[Aufbau der Markdown-Datei](#aufbau-der-markdown-datei) und [Aufbau der XML-Datei](#aufbau-der-xml-datei)).
 
 Der Pool gehört zur Planung: „IST nach SOLL übertragen“ leert ihn, „SOLL als neues IST übernehmen“ behält ihn.
 Wird eine Person aus einem übernommenen Pool in der Folgesitzung auf eine Stelle gesetzt, kennt der Vergleich sie im IST
 nicht und meldet einen Zugang (§ 99): Einstellung oder Versetzung aus einem nicht erfassten Bereich.
+
+### Übergang zum neuen Arbeitgeber: Besetzungsvorschläge und Carve-out-Export
+
+Bei einem Betriebsübergang (§ 613a BGB) beginnt der neue Arbeitgeber ohne bestehendes IST; der Betriebsrat führt die
+Geschäfte für die übergegangenen Betriebsteile bis zu sechs Monate weiter (**Übergangsmandat, § 21a BetrVG**). Dafür gibt es
+Besetzungsvorschläge an den Stellen und einen eigenen Export.
+
+**Besetzungsvorschläge (`suggestedOccupants`):** Eine vakante oder teilvakante SOLL-Kachel kann Personen *vorschlagen*, ohne
+sie zu besetzen: „💡 Vorschlag (§ 613a): Name [Personalnummer] · Anteil %“. Die Stelle bleibt formal vakant (Ausschreibung
+§ 93 BetrVG). **„Vorschlag übernehmen“** besetzt sie mit der Person (ihr Anteil, höchstens die freie Kapazität; ein Rest
+bleibt Teilvakanz), entfernt sie aus Pool 1 bzw. Pool 2 und streicht ihre übrigen Vorschläge; es ist ein Schritt für
+„Rückgängig“. Das geht nicht, wenn die Person im SOLL schon an anderer Stelle geführt wird oder die Stelle keine freie
+Kapazität hat. Im Bearbeiten-Dialog des SOLL lassen sich Vorschläge unter „Besetzungsvorschläge (§ 613a-Zuordnung)“
+erfassen, ändern und löschen. Wer eine Stelle erhält (auch von Hand), steht dort nicht mehr als Vorschlag. Vorschläge sind
+Planung des SOLL: Sie zählen beim Vergleich von IST und SOLL als Änderung und bleiben bei „SOLL als neues IST übernehmen“
+im SOLL (das neue IST kennt nur die tatsächliche Besetzung).
+
+**Übergangs-Export:** Das Menü **Teil-XML → „Gestrichene / Übergangs-Stellen exportieren (Neuer AG) …“** öffnet einen
+Dialog mit Vorschau und erzeugt `BR-OrgBoard_Uebergang_<Titel>_<Datum>.xml` (siehe [Aufbau der XML-Datei](#aufbau-der-xml-datei)).
+Der aktuelle Stand bleibt unverändert. Der Export ([carveOut.ts](./src/utils/carveOut.ts)) überträgt die im SOLL entfallenen
+Stellen des IST (`!sollIds.has(istNode.id)`) samt ihrer inneren Unterstellung; eine Stelle ohne übertragene Führungskraft
+steht auf oberster Ebene und behält ihre wirksame Abteilung.
+
+| Einstellung                          | Wirkung                                                                                                                                      |
+| ------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| Besetzung: *Vakant mit Besetzungsvorschlag* (Standard) | Die Stellen gehen als formale Vakanzen über (§ 93-Prüfung beim neuen AG); die bisherigen Personen stehen als Besetzungsvorschlag daran |
+| Besetzung: *Direkt besetzt*          | Die Stellen gehen mit den Personen über (§ 613a-Übergang, inklusive Personalnummer und Teilzeitanteil); beim neuen AG sind es Zugänge (§ 99)   |
+| Besetzung: *Nur unbesetzte Planstellen* | Reine Planstellen ohne Namen und ohne Vorschlag (für die freie Ausschreibung); kein Pool                                                    |
+| Personen: *Pool 2* (Standard), *Pool 1 und Pool 2*, *Keine* | Wessen Namen in Frage kommen; bei *Keine* die bisherigen Inhaber der übertragenen Stellen, soweit sie im SOLL keine Stelle haben      |
+| *Auch gestrichene Stellen übernehmen* | Standard aus: Es gehen nur die **übergehenden** Stellen über (mit Person in Pool 2, gewählter Zielstelle oder im Übergangsvolumen eines Funktionsblocks im TOM); an: auch der Netto-Abbau |
+| *Ziel-TOM erzeugen*                  | Das Übergangsvolumen (FTE) der Funktionsblöcke steht beim neuen AG als geplanter Aufbau (`istFte: 0`), ersatzweise aus den übertragenen Stellen abgeleitet |
+| *Übergangsmandat vermerken*          | Setzt „Übergangsmandat (§ 21a BetrVG, bis 6 Monate)“ in den Sitzungsdaten                                                                     |
+
+Die Zuordnung der Personen wählt niemanden nach der Listenreihenfolge aus, sondern folgt einer festen Reihenfolge:
+(1) die gewählte *Zielstelle* in Pool 2, (2) die *bisherige Stelle* der Person, (3) nur dann dieselbe *Abteilung*, wenn es
+genau eine Person ohne Stelle und genau eine freie Stelle gibt. Eine Stelle nimmt Personen höchstens bis zu ihrer Kapazität
+auf (n:1 bleibt erhalten). Wer keiner Stelle eindeutig zugeordnet ist, liegt im Pool 2 des neuen Arbeitgebers; die Hinweise
+im Dialog nennen es. **Personen mit Widerspruch (§ 613a Abs. 6 BGB) bleiben immer beim Alt-Arbeitgeber** und werden nie
+übernommen.
+
+**Laden beim neuen Arbeitgeber:** „XML öffnen“ erkennt `<scope type="carveout">` und öffnet die Datei als **neues Projekt**
+mit leerem IST, den übertragenen Stellen im SOLL, Pool 2 und Ziel-TOM; die Statusmeldung nennt die Zahlen. Mit leerem IST
+sind alle besetzten Stellen Zugänge (§ 99), alle vakanten neue Stellen (§ 93); Pool-Personen zählen dort nicht als
+Personalabbau. Das Ankreuzfeld **„Übergangsmandat (§ 21a BetrVG, bis 6 Monate)“** in den Sitzungsdaten setzt einen Vermerk in
+der Kopfzeile der Vorlage. Eine Carve-out-Datei lässt sich nicht in einen Gesamtstand zusammenführen (kein Teilstand).
 
 ### Teilzeit und Job-Sharing: mehrere Personen je Stelle (n:1)
 
@@ -261,7 +348,7 @@ den bisherigen Stand (Rückfrage, wenn das SOLL vom IST abweicht; „Rückgängi
 - *Bestand vorläufig fortschreiben (Listenreihenfolge):* Je Funktionsblock bleiben die besetzten Stellen in der Reihenfolge
   des Baums bis zum Verbleib-Volumen. Die nächsten Stellen entfallen für den Übergang, der Rest für den Abbau; vakante
   Stellen entfallen zuerst. Die Personen der entfallenen Stellen kommen in den Pool, die Übergangsfälle mit dem Kennzeichen
-  „Übergang § 613a“. Neuaufbau und fehlende Plätze entstehen als Vakanz (§ 93) unter der Führungskraft der Stellen des
+  „Übergang § 613a“ in Pool 2 (die übrigen in Pool 1). Neuaufbau und fehlende Plätze entstehen als Vakanz (§ 93) unter der Führungskraft der Stellen des
   Blocks; Unterstellte entfallener Führungsstellen rücken auf. Die Oberfläche warnt: „Technischer Vorschlag nach
   Listenreihenfolge – ersetzt keine Sozialauswahl / § 613a-Zuordnung!“
 - *Komplett Tabula Rasa (alle Nicht-Führungskräfte in Pool):* Für flächendeckende Bewerbungsverfahren. Statt der Personen
@@ -273,9 +360,10 @@ Stellen zählen dabei ganz: Bruchteile werden gerundet (genau eine halbe Stelle 
 Volumen gilt als Abbau, und beides meldet die Überführung als Hinweis. **Nur bei „Bestand vorläufig fortschreiben“
 entscheidet die Listenreihenfolge, welche Personen bleiben:** Das ist ein technischer Vorschlag und ersetzt weder die
 Auswahlrichtlinien (§ 95 BetrVG) noch die Sozialauswahl (§ 1 Abs. 3 KSchG) noch die Zuordnung nach § 613a BGB. Personen mit
-vorgesehenem Übergang (nur in diesem Modus) zählen nicht als Verbleibsanfragen (§ 111) und nicht für den Hinweis zur
-Weiterbeschäftigung, weil sie nicht in der Bank SE bleiben sollen; der Pool nennt sie gesondert. In den beiden anderen
-Modi zählt jede Person im Pool als offene Verbleibsanfrage.
+vorgesehenem Übergang (nur in diesem Modus, Pool 2) zählen nicht als Verbleibsanfragen (§ 111) und nicht für den Hinweis zur
+Weiterbeschäftigung, weil sie nicht in der Bank SE bleiben sollen. In den beiden anderen
+Modi zählt jede Person im Pool als offene Verbleibsanfrage; wer später einem Übergang vorgesehen wird, wird in Pool 2
+verschoben, und ein Widerspruch führt sie zurück in Pool 1.
 
 Ändert sich das IST nach dem Ableiten, weist der Reiter die betroffenen Funktionsblöcke aus („IST seit der Ableitung
 geändert“); erneutes Ableiten ersetzt die Planung nach Rückfrage. Das TOM steht in der Markdown- und in der XML-Datei.
@@ -377,7 +465,8 @@ Alle Formate entstehen im Browser. Bis auf die XML-Datei zeigen sie dieselbe Bes
 | Outlook → Als Mail kopieren | Formatierte Vorlage in der Zwischenablage, mit Strg+V in eine geöffnete Nachricht einfügen      | Antwort oder vorhandene Nachricht     |
 | Markdown (.md)              | Vorlage mit vollständigem Datenstand                                                            | Ablage in Git, späteres Bearbeiten    |
 | XML speichern (.xml)        | Gesamter Datenstand (IST, SOLL, Pool, TOM) ohne Vorlagentext, siehe [Aufbau der XML-Datei](#aufbau-der-xml-datei) | Sicherung, Austausch zwischen Rechnern |
-| Teil-XML (Menü)             | Teilstand eines Teilbaums (Fokus oder je Bereich/Abteilung) bzw. Zusammenführen von Teilständen, siehe [Große Organisationen](#große-organisationen-1000-stellen-und-mehr-suche-fokus-teil-xml) | Bearbeiten großer Organisationen in Teilen |
+| Teil-XML (Menü)             | Teilstand eines Teilbaums (Fokus oder je Bereich/Abteilung), Zusammenführen von Teilständen, siehe [Große Organisationen](#große-organisationen-1000-stellen-und-mehr-suche-fokus-teil-xml), und der [Übergangs-Export für den neuen Arbeitgeber](#übergang-zum-neuen-arbeitgeber-besetzungsvorschläge-und-carve-out-export) | Bearbeiten großer Organisationen in Teilen, Betriebsübergang |
+| CSV (Excel) (Menü)          | Alle Daten bzw. die TOM-Bilanz als CSV-Datei, siehe [CSV für Human Resources](#csv-für-human-resources-excel) | Weiterverarbeitung durch HR in Excel |
 
 - **Nur die Markdown- und die XML-Datei lassen sich wieder öffnen.** Die anderen Formate sind Ausgaben. Solange der
   aktuelle Stand nicht als Markdown oder XML gesichert ist, warnt der Browser beim Schließen der Seite.
@@ -387,6 +476,35 @@ Alle Formate entstehen im Browser. Bis auf die XML-Datei zeigen sie dieselbe Bes
   für Windows öffnet solche Dateien als neue, bearbeitbare Nachricht. Zeigt ein anderes Mailprogramm sie nur
   zum Lesen an, stattdessen „Als Mail kopieren“ verwenden.
 - **Als Mail kopieren** braucht die Erlaubnis des Browsers, in die Zwischenablage zu schreiben.
+
+### CSV für Human Resources (Excel)
+
+Das Menü **CSV (Excel)** in der Kopfzeile bietet zwei Dateien ([csvExport.ts](./src/utils/csvExport.ts)):
+
+- **Alle Daten als CSV (.csv)** → `BR-OrgBoard_Daten_<Titel>_<Datum>.csv`: eine Zeile je Besetzung (die Teilzeit-Besetzungen
+  einer geteilten Stelle je eine eigene Zeile), je Vakanz bzw. Teilvakanz, je Person in Pool 1 und Pool 2 und je im SOLL
+  entfallener Stelle des IST. Die Zeilen einer Stelle ergeben zusammen ihre Kapazität.
+- **TOM-Bilanz als CSV (.csv)** → `BR-OrgBoard_TOM_<Titel>_<Datum>.csv`: alle Funktionsblöcke mit IST-FTE, IST-Köpfen,
+  Verbleib, Übergang § 613a, Abbau, Aufbau, nicht zugeordneten FTE, Quell-Stellen und Begründung, dazu eine Summenzeile.
+
+Spalten der Datendatei: `Zustand` (`IST` = im SOLL fortgeführte Stelle, `SOLL`, `Pool 1 (Verbleib)`,
+`Pool 2 (Übergang § 613a)`, `Entfallen`), `Stellen-ID`, `Personalnummer`, `Name`, `Stellenbezeichnung`, `OHB-Strukturrolle`,
+`Grade`, `Standort`, `Abteilung`, `Intern/Extern`, `Stellenkapazität (FTE)`, `Personen-Anteil (FTE)`, `Anteil (%)`,
+`Führungskraft-ID`, `Führungskraft-Name`, `Vorgeschlagene Besetzung (§ 613a)` (Vorschlag an der Stelle bzw. „Zielstelle …“ /
+„Vorschlag für Stelle …“ bei der Person im Pool), `Status § 613a / Widerspruch`, `BR-Zuständig`, `BetrVG-Befunde` und
+`Governance-Hinweise` (in der ersten Zeile der Stelle; Befunde zu einer Person stehen in ihrer Zeile, solche außerhalb der
+BR-Zuständigkeit mit dem Zusatz „(außerhalb BR-Zuständigkeit)“).
+
+**Format für das deutsche Excel:** UTF-8 mit BOM, Semikolon als Trennzeichen, Zeilenende `\r\n`, Felder nach RFC 4180 in
+Anführungszeichen (Anführungszeichen verdoppelt), Zeilenumbrüche in Feldern als Leerzeichen, FTE mit Dezimalkomma („0,6“),
+der Anteil als ganze Prozentzahl. Textfelder, die Excel als Formel ausführen würde (führendes `=`, `+`, `-`, `@` oder ein
+Steuerzeichen), bekommen ein vorangestelltes Hochkomma (Schutz gegen Formel-Injektion); Zahlen bleiben unverändert.
+Per Doppelklick öffnet die Datei direkt in Excel. Excel entfernt dabei führende Nullen rein numerischer Personalnummern
+(`0001234`); dann die Datei über **Daten → Aus Text/CSV** laden und die Spalte als Text importieren.
+
+Unter einem [Fokus](#große-organisationen-1000-stellen-und-mehr-suche-fokus-teil-xml) gilt die Auswahl *Gesamtstand* bzw.
+*Fokus-Ausschnitt* wie bei den übrigen Exporten; im Ausschnitt rechnen Befunde und Pool nur über den Teilbaum. Die Dateien
+enthalten Personaldaten, siehe [Datenschutz](#datenschutz).
 
 ## Format der Schnelleingabe
 
@@ -468,8 +586,9 @@ nicht dazu.
 | Wegfall, geänderte Stelle       | Stelle oder Besetzung entfällt; Stellenbezeichnung oder Status neu; Arbeitszeitanteil einer Person geändert | Abschnitt 5 |
 | Fremdpersonal (§ 92, § 80 Abs. 2 BetrVG) | Extern besetzte Stelle kommt neu hinzu, ersetzt Eigenpersonal oder andere Externe, oder eine interne Person wird extern geführt; vakante und bleibende Externe nicht | Abschnitt 5 |
 | Verbleibsanfrage (§ 111 BetrVG) | Wegfall von Stelle oder Besetzung mit Eigenpersonal, das nicht auf einer anderen Stelle weitergeführt wird | Abschnitt 5, mit Ankreuzfeld |
-| Mitarbeiter-Pool (Verbleib ungeklärt) | Eigenpersonal ohne Planstelle im Pool des SOLL: offene Verbleibsanfrage, zählt beim Schwellenwert mit, siehe [Mitarbeiter-Pool](#stelle-und-person-trennen-mitarbeiter-pool) | Abschnitt 5, mit Ankreuzfeld |
-| Weiterbeschäftigung prüfen (§ 102 Abs. 3 Nr. 3 BetrVG / § 1 KSchG) | Personen im Pool und unbesetzte interne Stellen oder Teilvakanzen im SOLL zugleich | Abschnitt 5, gelber Kasten |
+| Mitarbeiter-Pool (Verbleib ungeklärt) | Pool 1: Eigenpersonal ohne Planstelle im SOLL (auch nach Widerspruch gegen den Übergang): offene Verbleibsanfrage, zählt beim Schwellenwert mit, siehe [Mitarbeiter-Pool](#stelle-und-person-trennen-mitarbeiter-pool) | Abschnitt 5, mit Ankreuzfeld |
+| Mitarbeiter-Pool (Übergang § 613a BGB) | Pool 2: Übergang zum neuen Arbeitgeber; kein Personalabbau und keine Verbleibsanfrage, Dokumentation für den Interessenausgleich | Abschnitt 5, ohne Ankreuzfeld |
+| Weiterbeschäftigung prüfen (§ 102 Abs. 3 Nr. 3 BetrVG / § 1 KSchG) | Personen in Pool 1 und unbesetzte interne Stellen oder Teilvakanzen im SOLL zugleich | Abschnitt 5, gelber Kasten |
 | Bank-Governance (Warnung/Hinweis) | Abgleich mit der bankinternen Kompetenzordnung, siehe unten     | Abschnitt 6 |
 | Regelungsabrede-Konflikt (OBS Saarbrücken) | Stelle in Saarbrücken im SOLL-Organigramm oder Berichtslinie zwischen OBS und Bank, siehe unten | Abschnitt 1, roter Warnkasten |
 | TOM- und FTE-Bilanz (§§ 111, 112 BetrVG, § 613a BGB) | Das TOM sieht Abbau, Übergang oder weniger Stellenvolumen in der Bank SE vor, siehe [TOM-Designer](#größere-vorhaben-planen-tom-designer-fte) | Abschnitt 7 (nur mit TOM), gelber Kasten |
@@ -482,8 +601,9 @@ im Sinne des § 95 Abs. 3 BetrVG vorliegt, muss der Betriebsrat rechtlich würdi
 ### Personalabbau: Verbleibsanfragen und Schwellenwert
 
 Jeder Wegfall mit Eigenpersonal ohne neue Stelle gilt als Verbleibsanfrage: Der Arbeitgeber soll mitteilen, wo die
-Person künftig beschäftigt wird (Versetzung, § 99 BetrVG; Kündigung, § 102 BetrVG). Ebenso zählt jede Person im
-[Mitarbeiter-Pool](#stelle-und-person-trennen-mitarbeiter-pool), und zwar nur einmal. Die Vorlage bietet dafür ein
+Person künftig beschäftigt wird (Versetzung, § 99 BetrVG; Kündigung, § 102 BetrVG). Ebenso zählt jede Person in Pool 1 des
+[Mitarbeiter-Pools](#stelle-und-person-trennen-mitarbeiter-pool), und zwar nur einmal, auch nach einem Widerspruch gegen den
+Übergang (§ 613a Abs. 6 BGB); Pool 2 (Übergang zum neuen Arbeitgeber) zählt nicht. Die Vorlage bietet dafür ein
 Ankreuzfeld „Verbleibsanfrage gestellt“. Die Verbleibsanfragen im Zuständigkeitsbereich werden gezählt und mit
 `STAFF_REDUCTION_THRESHOLD` verglichen (Live-Erkennung und Management Summary). Beim Erreichen weist die App auf eine
 mögliche Betriebsänderung hin (§§ 111 ff. BetrVG). Der Standardwert 30 ist ein **Orientierungswert**: Die
@@ -583,14 +703,19 @@ Druckvorschau, PDF, Word, Markdown und E-Mail. Die Alarme blockieren nichts. Ext
   einer Person bleibt das kompakte Format. Der
   [Mitarbeiter-Pool](#stelle-und-person-trennen-mitarbeiter-pool) steht im optionalen Abschnitt `soll_pool` mit einer
   Zeile je Person (`stelle` = bisherige Stelle, `name`, `personalnummer`, `titel`, `grade`, `standort`, `abteilung`,
-  `intern`, bei Bedarf `fte`, `notiz` und `uebergang: true`); ohne Personen im Pool fehlt der Abschnitt. Das TOM des
+  `intern`, bei Bedarf `fte`, `notiz` und `uebergang: true`; `uebergang: true` kennzeichnet Pool 2). Pool 2 kennt dazu
+  `uebergang_status` (`kein_widerspruch` oder `zugestimmt`; „offen“ ist der Standard und fehlt) und `zielstelle`, Pool 1
+  kennt `widerspruch_613a: true` (Widerspruch nach § 613a Abs. 6 BGB); ohne Personen im Pool fehlt der Abschnitt.
+  [Besetzungsvorschläge](#übergang-zum-neuen-arbeitgeber-besetzungsvorschläge-und-carve-out-export) stehen als `vorschlag`
+  (Liste wie `besetzungen`) in der Zeile der Stelle; ein vermerktes Übergangsmandat (§ 21a BetrVG) als `uebergangsmandat: true`
+  im Kopf des Frontmatters. Das TOM des
   [TOM-Designers](#größere-vorhaben-planen-tom-designer-fte) steht im optionalen Abschnitt `tom` mit einer Zeile je
   Funktionsblock (`id`, `name`, `abteilung`, `standort`, `grade`, `ist_fte`, `verbleib_fte`, `uebergang_fte`,
   `abbau_fte`, `aufbau_fte`, `stellen`, `begruendung`); ohne Funktionsblöcke fehlt er. Ältere Dateien ohne diese Felder
   lassen sich unverändert öffnen, Dateien ohne `soll_pool` mit leerem Pool, Dateien ohne `tom` mit leerem TOM.
 - **Beschlussvorlage:** Management Summary (bei einem Konflikt mit der Konzern-Regelungsabrede mit rotem Warnkasten),
   Tabelle der zustimmungspflichtigen Maßnahmen mit Feldern für die Beschlussfassung, Prüfung der internen
-  Ausschreibung, Führungsspannen, weitere Hinweise (mit Verbleibsanfragen und dem Mitarbeiter-Pool), die Prüfung der
+  Ausschreibung, Führungsspannen, weitere Hinweise (mit Verbleibsanfragen und den beiden Pools: Pool 1 und Pool 2), die Prüfung der
   Bank-Governance (Abschnitt 6), der SOLL-Baum (bei geteilten Stellen mit den Anteilen, z. B. „Laura Hoffmann 60 % / Jonas
   Richter 40 %“, und mit der Teilvakanz)
   als Textgrafik und ein Abschnitt für Sitzungsnotizen. Enthält der Datenstand ein TOM, folgt auf Abschnitt 6 als
@@ -606,18 +731,27 @@ und mit Attributnamen statt Werten:
 
 ```xml
 <brOrgBoard formatVersion="2" createdAt="2026-03-02">
-  <meta> <titel/> <fachbereich/> <sitzungsdatum/> <top/> </meta>
-  <scope type="partial" rootId anchorParentId department/>   <!-- nur in Teil-XML -->
+  <meta> <titel/> <fachbereich/> <sitzungsdatum/> <top/> <uebergangsmandat>true</uebergangsmandat> </meta>
+  <scope type="partial|carveout" rootId anchorParentId department occupancyMode poolScope includeCutPositions/>   <!-- nur in Teil-XML bzw. Übergangs-Export -->
   <istOrg>  <node id personnelNumber name title grade location department isInternal fte positionCapacity structureRole> … </node> </istOrg>
   <tom>     <capability id name department location targetGrade istFte sollKeepFte sollTransferFte sollCutFte sollNewFte>
               <source id/> … <rationale>Text</rationale> </capability> </tom>
-  <sollOrg> <node …> … </node> </sollOrg>
-  <sollPool> <poolPerson id personnelNumber name oldTitle oldGrade oldLocation oldDepartment isInternal fte note transfer/> </sollPool>
+  <sollOrg> <node …> <suggestedOccupant name personnelNumber fte isInternal/> … </node> </sollOrg>
+  <sollPool> <poolPerson id personnelNumber name oldTitle oldGrade oldLocation oldDepartment isInternal fte note
+                         transfer transferConsent objected613a suggestedTargetId/> </sollPool>
 </brOrgBoard>
 ```
 
 - Untergeordnete Stellen stehen als `<node>` in ihrer Führungskraft. Optionale Angaben (Personalnummer, Stellenanteil,
-  Strukturrolle, Notiz, Übergang) fehlen, wenn sie nicht gesetzt sind.
+  Strukturrolle, Notiz, Übergang, Stand der Unterrichtung, Widerspruch, Zielstelle, Übergangsmandat) fehlen, wenn sie nicht
+  gesetzt sind.
+- **Zwei Pools:** `transfer="true"` kennzeichnet Pool 2 (Übergang § 613a BGB), sonst liegt die Person in Pool 1.
+  `transferConsent` (`no_objection` oder `consented`; „pending“ ist der Standard und wird nicht geschrieben) und
+  `suggestedTargetId` gehören zu Pool 2, `objected613a="true"` (Widerspruch nach § 613a Abs. 6 BGB) zu Pool 1. Beim Lesen
+  werden Angaben, die nicht zum Pool der Person passen, ignoriert; ein ungültiges `transferConsent` ist ein Fehler.
+- **Besetzungsvorschläge:** `<suggestedOccupant name personnelNumber fte isInternal/>` unter dem `<node>` einer vakanten oder
+  teilvakanten Stelle, nur wenn es einen gibt.
+- **Übergangsmandat:** `<uebergangsmandat>true</uebergangsmandat>` in `<meta>`, nur wenn vermerkt.
 - **Mehrere Personen je Stelle (n:1):** Sie stehen als `<occupant name personnelNumber fte isInternal/>` unter dem `<node>`,
   eine abweichende Kapazität der Planstelle als Attribut `positionCapacity`. Bei genau einer Person bleibt es bei den
   Attributen am `<node>`; das `formatVersion` bleibt 2, ältere Dateien lassen sich unverändert öffnen.
@@ -626,7 +760,12 @@ und mit Attributnamen statt Werten:
   `anchorParentId` ihre Führungskraft im Gesamtstand (fehlt bei einer Wurzel auf oberster Ebene), `department` die wirksame
   Abteilung. Die Wurzel steht in den Bäumen ganz oben und behält ihre Abteilung ausdrücklich. Ohne `<scope>` (oder mit
   `type="full"`) gilt die Datei als Gesamtstand; ältere Dateien lassen sich unverändert öffnen und das `formatVersion` bleibt 2.
-  `type` muss `full` oder `partial` sein, ein Teilstand braucht `rootId`.
+  `type` muss `full`, `partial` oder `carveout` sein, ein Teilstand braucht `rootId`.
+- **Übergangs-Export (carveout):** `<scope type="carveout" occupancyMode poolScope includeCutPositions/>` kennzeichnet die
+  Datei aus „Gestrichene / Übergangs-Stellen exportieren (Neuer AG)“: `<istOrg/>` ist leer, `<sollOrg>` enthält die übertragenen
+  Stellen, `<tom>` das Ziel-TOM (`istFte="0"`). `occupancyMode` ist `assigned`, `vacantWithSuggestion` oder `vacantClean`,
+  `poolScope` ist `transferPool`, `allPools` oder `none`; beide sind nur Angaben zur Erzeugung. „XML öffnen“ lädt die Datei als
+  neues Projekt, siehe [Übergangs-Export](#übergang-zum-neuen-arbeitgeber-besetzungsvorschläge-und-carve-out-export).
 - **Prüfung beim Öffnen:** Eine leere oder ungültige Datei, ein falsches Wurzelelement, ein nicht unterstütztes
   `formatVersion`, ein fehlender Abschnitt `istOrg` oder `sollOrg`, ungültige Werte (z. B. Grade, Stellenanteil,
   negative FTE) und eine `DOCTYPE`- oder `ENTITY`-Deklaration (Schutz vor Entitätsbomben) führen zu einer
@@ -645,7 +784,9 @@ und mit Attributnamen statt Werten:
 | Orientierungswert für Personalabbau        | `STAFF_REDUCTION_THRESHOLD` in [betrvg.ts](./src/utils/betrvg.ts)       |
 | Erkennungsregeln                           | `analyzeDiff` in [betrvg.ts](./src/utils/betrvg.ts)                     |
 | Zuordnung von Personen zwischen IST und SOLL | `matchPersons` in [betrvg.ts](./src/utils/betrvg.ts)                  |
-| Mitarbeiter-Pool: Entfernen, Zuweisen, Hinweis zur Weiterbeschäftigung | [pool.ts](./src/utils/pool.ts), `checkContinuedEmployment` in [betrvg.ts](./src/utils/betrvg.ts) |
+| Mitarbeiter-Pools (Pool 1 / Pool 2): Entfernen, Zuweisen, Widerspruch, Besetzungsvorschlag, Hinweis zur Weiterbeschäftigung | [pool.ts](./src/utils/pool.ts), `checkContinuedEmployment` in [betrvg.ts](./src/utils/betrvg.ts) |
+| Übergangs-Export für den neuen Arbeitgeber (Carve-out): Auswahl der Stellen und Personen, Besetzungsvarianten | [carveOut.ts](./src/utils/carveOut.ts) |
+| CSV-Export für HR / Excel: Spalten, Format, Schutz gegen Formel-Injektion | [csvExport.ts](./src/utils/csvExport.ts) |
 | Kennzeichnungen für vakante Stellen        | `VACANCY_MARKER` in [betrvg.ts](./src/utils/betrvg.ts)                  |
 | Spaltenüberschriften der Schnelleingabe    | `HEADER_ALIASES` in [quickInput.ts](./src/utils/quickInput.ts)          |
 | Bank-Governance: Regeln, Schwellen, Fundstellen, Erkennungsmuster | [governanceCheck.ts](./src/utils/governanceCheck.ts) |
@@ -679,8 +820,12 @@ Exportierte Vorlagen und HR-Exporte enthalten Personaldaten, in jedem Format:
   schließt deshalb `BR-Vorlage_*` (Markdown, Word, Outlook-Entwurf, PDF), `BR-OrgBoard_*.xml` (XML-Datenstand) und `*.csv`
   aus. Umbenannte Dateien erfasst diese Regel nicht.
 - **Personalnummern:** Sie sind personenbezogene Kennungen. Die Markdown- und die XML-Datei enthalten sie im Datenstand
-  (Frontmatter, auch im Mitarbeiter-Pool `soll_pool`); die App zeigt sie an den Kacheln und in Tooltips an. Auf Wunsch
-  lassen sich Namen weglassen und nur Personalnummern verwenden.
+  (Frontmatter, auch im Mitarbeiter-Pool `soll_pool` und in Besetzungsvorschlägen); die App zeigt sie an den Kacheln und in
+  Tooltips an. Auf Wunsch lassen sich Namen weglassen und nur Personalnummern verwenden.
+- **Übergangs-Export und CSV:** Die Datei für den neuen Arbeitgeber (`BR-OrgBoard_Uebergang_*.xml`) und die CSV-Dateien
+  enthalten Namen, Personalnummern und Arbeitszeitanteile. Sie nur auf einer datenschutzrechtlichen Grundlage (z. B. dem
+  Betriebsübergang nach § 613a BGB bzw. der Beteiligung des Betriebsrats) und an berechtigte Stellen weitergeben; die Variante
+  „Nur unbesetzte Planstellen“ enthält keine Namen.
 - **Ablage:** nur dort speichern, wo Personaldaten liegen dürfen. Liegt der Zielordner in einem Cloud-Sync
   (z. B. OneDrive), werden die Dateien dorthin übertragen.
 - **E-Mail:** Outlook-Entwurf und kopierte Mail enthalten die vollständige Vorlage mit Namen. Nur an

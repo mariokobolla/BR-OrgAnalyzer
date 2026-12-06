@@ -6,6 +6,8 @@ import {
   buildTree,
   canFillVacancy,
   canMoveNode,
+  clearAllSuggestions,
+  clearSuggestionsFor,
   fillVacancy,
   findPersonnelNumberOwner,
   moveNode,
@@ -427,5 +429,86 @@ describe('Mehrere Besetzungen auf einer Stelle (n:1)', () => {
       expect(fillVacancy(WITH_FREE, 'P003', 'P006', { backfill: true })).toBe(WITH_FREE)
       expect(fillVacancy(WITH_FREE, 'P007', 'P004', { backfill: true })).toBe(WITH_FREE)
     })
+  })
+})
+
+describe('Besetzungsvorschläge (§ 613a-Zuordnung)', () => {
+  const base = { title: 'Sachbearbeitung', grade: 9, location: 'FRA', department: '', isInternal: true }
+  const FIONA = { name: 'Fiona Neu', personnelNumber: 'b30001', fte: 0.6, isInternal: true }
+  const GERD = { name: 'Gerd Extern', fte: 1, isInternal: false }
+  const records: NodeRecord[] = [
+    { id: 'P001', name: 'Anna', ...base, managerId: null },
+    { id: 'P002', name: '', ...base, managerId: 'P001', suggestedOccupants: [FIONA, GERD] },
+    { id: 'P003', name: '', ...base, managerId: 'P001', suggestedOccupants: [{ ...FIONA, fte: 0.4 }] },
+    { id: 'P004', name: '', ...base, managerId: 'P001' },
+  ]
+  const built = () => buildTree(records).tree
+
+  it('speichert bereinigte Vorschläge an der Stelle: erkennbare Personen, jede höchstens einmal, mit gültigem Anteil', () => {
+    const suggested = updateNode(built(), 'P004', {
+      suggestedOccupants: [
+        { name: ' Fiona Neu ', personnelNumber: ' b30001 ', fte: 0.6, isInternal: true },
+        { name: 'fiona neu', fte: 1, isInternal: true },
+        { name: 'vakant', fte: 1, isInternal: true },
+        { name: '', fte: 1, isInternal: true },
+        { name: 'Gerd Extern', fte: 7, isInternal: false },
+      ],
+    })
+
+    // Eine Vakanz-Kennzeichnung, ein leerer Eintrag und die Doppelung (gleicher Name) entfallen; ein ungültiger Anteil wird 1,0.
+    expect(nodeOf(suggested, 'P004').suggestedOccupants).toEqual([FIONA, { name: 'Gerd Extern', fte: 1, isInternal: false }])
+    expect(nodeOf(suggested, 'P004')).toMatchObject({ name: '' })
+  })
+
+  it('lässt das Feld ganz weg, wenn es keine Vorschläge gibt, und entfernt sie über updateNode', () => {
+    const tree = built()
+    expect(nodeOf(tree, 'P004')).not.toHaveProperty('suggestedOccupants')
+    expect(nodeOf(updateNode(tree, 'P002', { suggestedOccupants: [] }), 'P002')).not.toHaveProperty('suggestedOccupants')
+    expect(nodeOf(updateNode(tree, 'P002', { suggestedOccupants: undefined }), 'P002')).not.toHaveProperty('suggestedOccupants')
+    expect(nodeOf(updateNode(tree, 'P002', { grade: 10 }), 'P002').suggestedOccupants).toEqual([FIONA, GERD])
+  })
+
+  it('streicht einen Vorschlag, sobald die Person die Stelle besetzt (der Vorschlag ist dann erfüllt)', () => {
+    const seated = updateNode(built(), 'P002', { name: 'Fiona Neu', personnelNumber: 'B30001' })
+
+    expect(nodeOf(seated, 'P002')).toMatchObject({ name: 'Fiona Neu' })
+    // Die Person sitzt nun auf der Stelle; ihr Vorschlag für P002 entfällt, der für Gerd bleibt.
+    expect(nodeOf(seated, 'P002').suggestedOccupants).toEqual([GERD])
+  })
+
+  it('gibt die Datensätze unverändert zurück (toRecords und buildTree sind Umkehrungen)', () => {
+    const tree = built()
+    expect(toRecords(tree).find((record) => record.id === 'P002')?.suggestedOccupants).toEqual([FIONA, GERD])
+    expect(toRecords(tree).find((record) => record.id === 'P004')).not.toHaveProperty('suggestedOccupants')
+    expect(buildTree(toRecords(tree)).tree).toEqual(tree)
+  })
+
+  it('streicht eine Person aus den Vorschlägen aller Stellen und lässt sonst denselben Baum zurück', () => {
+    const tree = built()
+    const cleared = clearSuggestionsFor(tree, { name: 'Anderer Name', personnelNumber: 'B30001' })
+
+    expect(nodeOf(cleared, 'P002').suggestedOccupants).toEqual([GERD])
+    expect(nodeOf(cleared, 'P003')).not.toHaveProperty('suggestedOccupants')
+    expect(clearSuggestionsFor(tree, { name: 'Niemand' })).toBe(tree)
+    // Ohne Personalnummer entscheidet der Name, ohne Rücksicht auf Groß- und Kleinschreibung.
+    expect(nodeOf(clearSuggestionsFor(tree, { name: 'gerd  EXTERN' }), 'P002').suggestedOccupants).toEqual([FIONA])
+  })
+
+  it('entfernt alle Vorschläge für die Ausgangslage und lässt einen Baum ohne Vorschläge unverändert', () => {
+    const tree = built()
+    const cleared = clearAllSuggestions(tree)
+
+    expect(flattenTree(cleared).some((node) => node.suggestedOccupants !== undefined)).toBe(false)
+    expect(nodeOf(tree, 'P002').suggestedOccupants).toEqual([FIONA, GERD])
+    expect(clearAllSuggestions(cleared)).toBe(cleared)
+  })
+
+  it('zählt Vorschläge nicht als Besetzung: Die Personalnummer eines Vorschlags bleibt für andere Stellen frei', () => {
+    const tree = built()
+
+    expect(findPersonnelNumberOwner(tree, 'b30001')).toBeUndefined()
+    const seated = updateNode(tree, 'P004', { name: 'Fiona Neu', personnelNumber: 'b30001' })
+    expect(seated).not.toBe(tree)
+    expect(nodeOf(seated, 'P004')).toMatchObject({ name: 'Fiona Neu', personnelNumber: 'b30001' })
   })
 })

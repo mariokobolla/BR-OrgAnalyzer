@@ -578,6 +578,9 @@ export function analyzeDiff(oldTree: OrgTree, newTree: OrgTree, pool: readonly P
       oldDepartment: node.department.trim(),
       isInternal: node.isInternal,
       ...(pool[index].transfer ? { transfer: true } : {}),
+      ...(pool[index].transferConsent ? { transferConsent: pool[index].transferConsent } : {}),
+      ...(pool[index].objected613a ? { objected613a: true } : {}),
+      ...(pool[index].suggestedTargetId ? { suggestedTargetId: pool[index].suggestedTargetId } : {}),
       ...(pool[index].note ? { note: pool[index].note } : {}),
     })
   })

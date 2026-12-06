@@ -178,6 +178,32 @@ function cleanOccupant(occupant: PositionOccupant): PositionOccupant {
   }
 }
 
+/** Dieselbe Person: gleiche Personalnummer, sonst – wenn eine fehlt – gleicher Name (Groß-/Kleinschreibung unerheblich). */
+export function sameOccupantPerson(
+  a: Pick<PositionOccupant, 'name' | 'personnelNumber'>,
+  b: Pick<PositionOccupant, 'name' | 'personnelNumber'>,
+): boolean {
+  const left = normalizePersonnelNumber(a.personnelNumber)
+  const right = normalizePersonnelNumber(b.personnelNumber)
+  if (left !== '' && right !== '') return left === right
+  const name = a.name.trim().replace(/\s+/g, ' ').toLocaleLowerCase('de')
+  return name !== '' && name === b.name.trim().replace(/\s+/g, ' ').toLocaleLowerCase('de')
+}
+
+/**
+ * Bereinigt die Besetzungsvorschläge einer Stelle (verändert den Knoten): nur erkennbare Personen, jede höchstens einmal,
+ * und niemand, der die Stelle bereits besetzt (der Vorschlag ist dann erfüllt). Ohne Vorschläge fehlt das Feld ganz.
+ */
+function normalizeSuggestions(node: EmployeeNode, seated: readonly PositionOccupant[]): void {
+  const suggestions: PositionOccupant[] = []
+  for (const suggestion of (node.suggestedOccupants ?? []).map(cleanOccupant).filter(hasOccupantIdentity)) {
+    const taken = seated.some((person) => sameOccupantPerson(person, suggestion))
+    if (!taken && !suggestions.some((person) => sameOccupantPerson(person, suggestion))) suggestions.push(suggestion)
+  }
+  if (suggestions.length === 0) delete node.suggestedOccupants
+  else node.suggestedOccupants = suggestions
+}
+
 /**
  * Stellt die gespeicherte Form der Besetzung her (verändert den Knoten): Eine Person steht in den Feldern am Knoten,
  * mehrere stehen in `occupants`, eine Vakanz hat keinen Namen. Die Kapazität der Stelle bleibt dabei erhalten (siehe
@@ -220,6 +246,7 @@ export function normalizeOccupancy(node: EmployeeNode): void {
     if (fte === undefined) delete node.fte
     else node.fte = fte
   }
+  normalizeSuggestions(node, occupants)
 }
 
 /**

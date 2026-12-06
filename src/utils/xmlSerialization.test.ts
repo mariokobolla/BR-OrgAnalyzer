@@ -312,7 +312,7 @@ describe('XML-Speicherung: Umfang (scope) eines Teilstands', () => {
 
   it('weist ungültige Angaben mit deutscher Meldung ab', () => {
     const file = (scope: string) => `<brOrgBoard>${scope}<istOrg/><sollOrg/></brOrgBoard>`
-    expect(() => importFromXml(file('<scope type="teil"/>'))).toThrow('„type“ muss full oder partial sein.')
+    expect(() => importFromXml(file('<scope type="teil"/>'))).toThrow('„type“ muss full, partial oder carveout sein.')
     expect(() => importFromXml(file('<scope type="partial"/>'))).toThrow('Bei type="partial" fehlt das Attribut „rootId“.')
   })
 })
@@ -380,6 +380,131 @@ describe('XML-Speicherung: mehrere Besetzungen je Stelle (n:1)', () => {
       'steht mehrfach auf derselben Stelle',
     )
     expect(importFromXml(org('', 'positionCapacity="1" fte="0.6" name="X"')).ist[0]).toMatchObject({ fte: 0.6, positionCapacity: 1 })
+  })
+})
+
+describe('XML-Speicherung: zwei Pools, Besetzungsvorschläge, Übergangsmandat und Übergangs-Export', () => {
+  const FILE = (inner: string) => `<brOrgBoard><istOrg/><sollOrg/>${inner}</brOrgBoard>`
+  const pool = (attributes: string) =>
+    importFromXml(FILE(`<sollPool><poolPerson name="B" ${attributes}/></sollPool>`)).sollPool[0]
+  const plain = (extra: Partial<XmlBoardState>): XmlBoardState => ({ meta: META, ist: IST, soll: IST, sollPool: [], tom: [], ...extra })
+  const BASE: PoolPerson = { oldNodeId: 'P003', name: 'Carla', oldTitle: 'Sachbearbeiterin', oldGrade: 9, oldLocation: 'FRA', oldDepartment: '', isInternal: true }
+
+  it('speichert Stand der Unterrichtung, Zielstelle (Pool 2) und Widerspruch (Pool 1) und stellt sie unverändert wieder her', () => {
+    const people: PoolPerson[] = [
+      { ...BASE, transfer: true, transferConsent: 'consented', suggestedTargetId: 'N-P003' },
+      { ...BASE, name: 'David', transfer: true, transferConsent: 'no_objection' },
+      { ...BASE, name: 'Emil', objected613a: true },
+      { ...BASE, name: 'Fritz' },
+    ]
+    const xml = exportToXml(plain({ sollPool: people }), { createdAt: CREATED })
+
+    expect(xml).toContain('transfer="true" transferConsent="consented" suggestedTargetId="N-P003"')
+    expect(xml).toContain('transfer="true" transferConsent="no_objection"')
+    expect(xml).toContain('<poolPerson id="P003" name="Emil" oldTitle="Sachbearbeiterin" oldGrade="9" oldLocation="FRA" isInternal="true" objected613a="true"/>')
+    expect(importFromXml(xml).sollPool).toEqual(people)
+  })
+
+  it('schreibt „offen“ als Standard nicht und lässt ältere Pools mit transfer unverändert', () => {
+    const open: PoolPerson = { ...BASE, transfer: true, transferConsent: 'pending' }
+    const xml = exportToXml(plain({ sollPool: [open] }), { createdAt: CREATED })
+
+    expect(xml).toContain('transfer="true"')
+    expect(xml).not.toMatch(/transferConsent|objected613a|suggestedTargetId/)
+    expect(importFromXml(xml).sollPool).toEqual([{ ...BASE, transfer: true }])
+    // Der bisherige Pool aus dem Test oben bleibt Byte für Byte bei seinen Attributen.
+    expect(exportToXml(state(), { createdAt: CREATED })).not.toMatch(/transferConsent|objected613a|suggestedTargetId/)
+  })
+
+  it('liest Angaben zu Pool 1 und Pool 2 nachsichtig und weist ungültige mit Abschnitt und Person ab', () => {
+    // Zustimmung und Zielstelle gehören nur zu Pool 2, ein Widerspruch nur zu Pool 1.
+    expect(pool('transferConsent="consented" suggestedTargetId="P9"')).not.toHaveProperty('transferConsent')
+    expect(pool('transferConsent="consented" suggestedTargetId="P9"')).not.toHaveProperty('suggestedTargetId')
+    expect(pool('transfer="true" objected613a="true"')).not.toHaveProperty('objected613a')
+    expect(pool('objected613a="true"')).toMatchObject({ objected613a: true })
+    expect(pool('transfer="true" transferConsent="pending"')).not.toHaveProperty('transferConsent')
+    expect(pool('transfer="true" transferConsent="consented"')).toMatchObject({ transfer: true, transferConsent: 'consented' })
+
+    expect(() => pool('transfer="true" transferConsent="vielleicht"')).toThrow(
+      'Abschnitt „sollPool“, Person 1: „transferConsent“ muss pending, no_objection, consented oder leer sein.',
+    )
+    expect(() => pool('objected613a="ja"')).toThrow('Person 1: „objected613a“ muss true oder false sein.')
+  })
+
+  it('schreibt Besetzungsvorschläge als suggestedOccupant unter die Stelle und stellt sie unverändert wieder her', () => {
+    const FIONA = { name: 'Fiona Neu', personnelNumber: 'b30001', fte: 0.6, isInternal: true }
+    const GERD = { name: 'Gerd Extern', fte: 1, isInternal: false }
+    const soll = updateNode(buildSoll(), 'P007', { suggestedOccupants: [FIONA, GERD] })
+    const xml = exportToXml(plain({ soll }), { createdAt: CREATED })
+
+    expect(xml).toContain('<suggestedOccupant personnelNumber="b30001" name="Fiona Neu" fte="0.6" isInternal="true"/>')
+    expect(xml).toContain('<suggestedOccupant name="Gerd Extern" fte="1" isInternal="false"/>')
+    const imported = importFromXml(xml)
+    expect(imported.soll).toEqual(soll)
+    expect(flattenTree(imported.soll).find((node) => node.id === 'P007')?.suggestedOccupants).toEqual([FIONA, GERD])
+    // Eine Vakanz mit Vorschlag bleibt vakant.
+    expect(flattenTree(imported.soll).find((node) => node.id === 'P007')).toMatchObject({ name: '' })
+  })
+
+  it('schreibt ohne Besetzungsvorschlag kein suggestedOccupant und liest fehlerhafte mit Stelle ab', () => {
+    expect(exportToXml(state(), { createdAt: CREATED })).not.toContain('suggestedOccupant')
+    const read = (inner: string) =>
+      importFromXml(`<brOrgBoard><istOrg/><sollOrg><node id="A" location="FRA">${inner}</node></sollOrg></brOrgBoard>`).soll[0]
+
+    expect(read('')).not.toHaveProperty('suggestedOccupants')
+    expect(read('<suggestedOccupant name="Anna"/><suggestedOccupant name="Berta" fte="0.5" isInternal="false"/>').suggestedOccupants).toEqual([
+      { name: 'Anna', fte: 1, isInternal: true },
+      { name: 'Berta', fte: 0.5, isInternal: false },
+    ])
+    expect(() => read('<suggestedOccupant fte="0.5"/>')).toThrow('Abschnitt „sollOrg“, Stelle 1, Besetzungsvorschlag 1: Name oder Personalnummer fehlt.')
+    expect(() => read('<suggestedOccupant name="X" fte="3"/>')).toThrow('Besetzungsvorschlag 1: „fte“ muss eine Zahl von 0,1 bis 1,0 sein.')
+  })
+
+  it('schreibt das Übergangsmandat (§ 21a BetrVG) nur, wenn es gesetzt ist', () => {
+    const xml = exportToXml(plain({ meta: { ...META, transitionMandate: true } }), { createdAt: CREATED })
+
+    expect(xml).toContain('<uebergangsmandat>true</uebergangsmandat>')
+    expect(importFromXml(xml).meta).toEqual({ ...META, transitionMandate: true })
+    expect(exportToXml(plain({}), { createdAt: CREATED })).not.toContain('uebergangsmandat')
+    expect(importFromXml(exportToXml(plain({}), { createdAt: CREATED })).meta).not.toHaveProperty('transitionMandate')
+
+    const meta = (value: string) =>
+      importFromXml(`<brOrgBoard><meta><uebergangsmandat>${value}</uebergangsmandat></meta><istOrg/><sollOrg/></brOrgBoard>`).meta
+    expect(meta('1').transitionMandate).toBe(true)
+    expect(meta('false')).not.toHaveProperty('transitionMandate')
+    expect(meta('')).not.toHaveProperty('transitionMandate')
+  })
+
+  it('kennzeichnet den Übergangs-Export für einen neuen Arbeitgeber mit scope type="carveout" samt Erzeugungsangaben', () => {
+    const CARVE_OUT = { type: 'carveout', occupancyMode: 'vacantWithSuggestion', poolScope: 'allPools', includeCutPositions: true } as const
+    const xml = exportToXml(plain({ ist: [], scope: CARVE_OUT }), { createdAt: CREATED })
+
+    expect(xml).toContain('<scope type="carveout" occupancyMode="vacantWithSuggestion" poolScope="allPools" includeCutPositions="true"/>')
+    expect(xml).toMatch(/<istOrg\s*\/>/)
+    const imported = importFromXml(xml)
+    expect(imported.scope).toEqual(CARVE_OUT)
+    expect(imported.ist).toEqual([])
+
+    // Ohne Erzeugungsangaben genügt der Typ; includeCutPositions steht nur, wenn es gesetzt ist.
+    const minimal = exportToXml(plain({ scope: { type: 'carveout' } }), { createdAt: CREATED })
+    expect(minimal).toContain('<scope type="carveout"/>')
+    expect(importFromXml(minimal).scope).toEqual({ type: 'carveout' })
+    expect(exportToXml(plain({ scope: { type: 'carveout', includeCutPositions: false } }))).not.toContain('includeCutPositions')
+  })
+
+  it('weist ungültige Erzeugungsangaben des Übergangs-Exports mit deutscher Meldung ab', () => {
+    const scope = (attributes: string) => importFromXml(`<brOrgBoard><scope type="carveout" ${attributes}/><istOrg/><sollOrg/></brOrgBoard>`)
+
+    expect(() => scope('occupancyMode="besetzt"')).toThrow(
+      'Abschnitt „scope“: „occupancyMode“ muss assigned, vacantWithSuggestion, vacantClean oder leer sein.',
+    )
+    expect(() => scope('poolScope="alle"')).toThrow('„poolScope“ muss transferPool, allPools, none oder leer sein.')
+    expect(() => scope('includeCutPositions="vielleicht"')).toThrow('Abschnitt „scope“: „includeCutPositions“ muss true oder false sein.')
+    expect(scope('occupancyMode="assigned" poolScope="none" includeCutPositions="0"').scope).toEqual({
+      type: 'carveout',
+      occupancyMode: 'assigned',
+      poolScope: 'none',
+    })
   })
 })
 

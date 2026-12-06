@@ -8,6 +8,7 @@ import {
   normalizePersonnelNumber,
   occupancyOf,
   positionCapacityOf,
+  sameOccupantPerson,
   setOccupants,
 } from './occupancy.ts'
 import { isStructureRole } from './structureRole.ts'
@@ -26,6 +27,7 @@ export type NodeAttributes = Pick<
   | 'fte'
   | 'positionCapacity'
   | 'occupants'
+  | 'suggestedOccupants'
   | 'grade'
   | 'location'
   | 'department'
@@ -178,6 +180,8 @@ export function toRecords(tree: OrgTree): NodeRecord[] {
     // Kapazität und Besetzungen nur, wenn sie vom Standard abweichen bzw. mehrere Personen die Stelle teilen.
     ...(node.positionCapacity !== undefined ? { positionCapacity: node.positionCapacity } : {}),
     ...(node.occupants ? { occupants: node.occupants.map((occupant) => ({ ...occupant })) } : {}),
+    // Besetzungsvorschläge (§ 613a) nur, wenn es welche gibt.
+    ...(node.suggestedOccupants ? { suggestedOccupants: node.suggestedOccupants.map((person) => ({ ...person })) } : {}),
     grade: node.grade,
     location: node.location,
     department: node.department,
@@ -288,6 +292,33 @@ export function setNodeOccupants(tree: OrgTree, nodeId: string, occupants: reado
   if (duplicate || numbers.some((number) => findPersonnelNumberOwner(next, number, nodeId))) return tree
   setOccupants(found.node, occupants)
   return normalizeTree(next)
+}
+
+/**
+ * Streicht die Person aus den Besetzungsvorschlägen aller Stellen des Baums, z. B. nachdem sie eine Stelle erhalten hat.
+ * Ohne Vorschlag für die Person bleibt derselbe Baum.
+ */
+export function clearSuggestionsFor(tree: OrgTree, person: Pick<PositionOccupant, 'name' | 'personnelNumber'>): OrgTree {
+  const concerned = (node: EmployeeNode) => node.suggestedOccupants?.some((suggestion) => sameOccupantPerson(suggestion, person))
+  if (!flattenTree(tree).some(concerned)) return tree
+  const next = structuredClone(tree)
+  for (const node of flattenTree(next)) {
+    if (node.suggestedOccupants) {
+      node.suggestedOccupants = node.suggestedOccupants.filter((suggestion) => !sameOccupantPerson(suggestion, person))
+    }
+  }
+  return normalizeTree(next)
+}
+
+/**
+ * Entfernt alle Besetzungsvorschläge aus dem Baum: Sie sind Planung des SOLL und gehören nicht in die Ausgangslage (IST).
+ * Gibt es keine, kommt derselbe Baum zurück.
+ */
+export function clearAllSuggestions(tree: OrgTree): OrgTree {
+  if (!flattenTree(tree).some((node) => node.suggestedOccupants !== undefined)) return tree
+  const next = structuredClone(tree)
+  for (const node of flattenTree(next)) delete node.suggestedOccupants
+  return next
 }
 
 /** Person, die von `source` wechselt: die einzige oder die mit `occupantIndex`; sonst `undefined`. */

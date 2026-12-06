@@ -116,6 +116,8 @@ export interface Hint {
   assessment: string
   /** Verbleibsanfrage an den Arbeitgeber: Die Vorlage bietet ein Ankreuzfeld, ob sie gestellt wurde. */
   inquiry?: boolean
+  /** Person in Pool 1 mit Widerspruch gegen den Übergang (§ 613a Abs. 6 BGB) */
+  objection?: boolean
 }
 
 /** Eine Zeile der TOM- und FTE-Bilanz: FTE in deutscher Schreibweise („6,0“). */
@@ -169,10 +171,15 @@ export interface MeetingDocument {
   hints: Hint[]
   outside: Hint[]
   /**
-   * Personen im Mitarbeiter-Pool im Zuständigkeitsbereich des Betriebsrats: ohne Planstelle, Verbleib ungeklärt.
-   * Jede ist eine offene Verbleibsanfrage (`inquiry`) und steht in Abschnitt 5.
+   * Pool 1 (ohne Stelle, Verbleib ungeklärt beim Alt-Arbeitgeber) im Zuständigkeitsbereich des Betriebsrats, auch mit
+   * Widerspruch nach § 613a Abs. 6 BGB. Jede Person ist eine offene Verbleibsanfrage (`inquiry`) und steht in Abschnitt 5.
    */
   pool: Hint[]
+  /**
+   * Pool 2 (vorgesehener Übergang nach § 613a BGB) im Zuständigkeitsbereich des Betriebsrats: Dokumentation für den
+   * Interessenausgleich; kein Personalabbau und keine Verbleibsanfrage. Steht in Abschnitt 5.
+   */
+  transferPool: Hint[]
   /** Prüfhinweis zur Weiterbeschäftigung, wenn Personen im Pool und unbesetzte Stellen im SOLL zugleich bestehen */
   continuedEmployment: ContinuedEmployment | null
   /** Befunde der Prüfung gegen die bankinterne Kompetenzordnung im Zuständigkeitsbereich des Betriebsrats; nicht blockierend */
@@ -314,11 +321,21 @@ export const DOCUMENT_TEXT = {
     '(Unterrichtungs- und Beratungsrechte, §§ 90, 92 BetrVG).',
   hintsEmpty: 'Keine weiteren Prüfhinweise im Zuständigkeitsbereich des Betriebsrats.',
   inquiryCheck: 'Verbleibsanfrage gestellt',
-  poolTitle: POOL_TITLE,
+  // Beginnt mit dem Titel des Mitarbeiter-Pools, der auch die Zeile der Management Summary benennt.
+  poolTitle: `${POOL_TITLE} – Pool 1: offene Verbleibsanfragen (Alt-AG)`,
   poolIntro:
     'Personen, die im SOLL keine Planstelle mehr haben und deren Verbleib ungeklärt ist. Jede ist eine offene ' +
     'Verbleibsanfrage: Der Arbeitgeber soll mitteilen, wo sie künftig beschäftigt wird. Sie zählen beim Personalabbau mit ' +
     '(Orientierungswert § 111 BetrVG); Externe zählen nicht.',
+  poolObjectionNote:
+    'Personen mit Widerspruch nach § 613a Abs. 6 BGB bleiben beim bisherigen Arbeitgeber. Ohne Planstelle zählen sie wie ' +
+    'alle Personen in Pool 1 bei den Verbleibsanfragen (§ 111 BetrVG) und bei der Weiterbeschäftigung (§ 102 Abs. 3 Nr. 3 BetrVG).',
+  transferPoolTitle: 'Pool 2: Vorgesehene Übergänge nach § 613a BGB (neuer Arbeitgeber)',
+  transferPoolIntro:
+    'Personen, deren Arbeitsverhältnis nach dem Plan im Betriebsübergang (§ 613a BGB) auf den neuen Arbeitgeber ' +
+    'übergeht – zur Dokumentation für den Interessenausgleich (§ 112 BetrVG). Ein Übergang ist kein Personalabbau und ' +
+    'keine Verbleibsanfrage. Jede Person kann dem Übergang innerhalb eines Monats nach der Unterrichtung widersprechen ' +
+    '(§ 613a Abs. 6 BGB); sie bleibt dann beim bisherigen Arbeitgeber und steht in Pool 1.',
   continuedEmploymentTitle: CONTINUED_EMPLOYMENT_TITLE,
   governanceEmpty:
     'Im Zuständigkeitsbereich des Betriebsrats wurden keine Auffälligkeiten gegenüber der bankinternen Kompetenzordnung erkannt.',
@@ -354,6 +371,9 @@ export const DOCUMENT_TEXT = {
 
 const PROCEDURE =
   'Mitbestimmung bei personellen Einzelmaßnahmen (§ 99 BetrVG), interne Stellenausschreibung (§ 93 BetrVG)'
+
+/** Kopfzeile der Vorlage und Bezeichnung des Kennzeichens in den Sitzungsdaten. */
+export const TRANSITION_MANDATE_LABEL = 'Übergangsmandat (§ 21a BetrVG, bis 6 Monate)'
 
 export function todayIso(): string {
   const now = new Date()
@@ -448,6 +468,7 @@ function poolToHint(finding: PoolFinding, oldById: NodeIndex, newById: NodeIndex
     after: text.after,
     assessment: text.assessment,
     ...(isStaffReduction(finding, oldById) ? { inquiry: true } : {}),
+    ...(finding.objected613a && finding.transfer !== true ? { objection: true } : {}),
   }
 }
 
@@ -461,11 +482,22 @@ function staffReductionText(inquiries: number): string {
   return `${count(inquiries, 'Verbleibsanfrage', 'Verbleibsanfragen')} von ${STAFF_REDUCTION_THRESHOLD} – ${status}`
 }
 
-/** Mitarbeiter-Pool in der Management Summary, mit Verweis auf Abschnitt 5 und ggf. dem Hinweis zur Weiterbeschäftigung. */
-function poolText(persons: number, continued: ContinuedEmployment | null, transfers: number): string {
-  const transferPart =
-    transfers > 0 ? ` (davon ${count(transfers, 'Person', 'Personen')} mit vorgesehenem Übergang nach § 613a BGB)` : ''
-  const text = `${count(persons, 'Person', 'Personen')} ohne Planstelle, Verbleib ungeklärt${transferPart} – siehe Abschnitt 5`
+/**
+ * Mitarbeiter-Pool in der Management Summary (Pool 1 und Pool 2 zusammen), mit Verweis auf Abschnitt 5 und ggf. dem
+ * Hinweis zur Weiterbeschäftigung.
+ */
+function poolText(
+  persons: number,
+  continued: ContinuedEmployment | null,
+  transfers: number,
+  objections: number,
+): string {
+  const parts = [
+    transfers > 0 ? `${count(transfers, 'Person', 'Personen')} mit vorgesehenem Übergang nach § 613a BGB` : '',
+    objections > 0 ? `${count(objections, 'Person', 'Personen')} mit Widerspruch nach § 613a Abs. 6 BGB` : '',
+  ].filter(Boolean)
+  const detail = parts.length > 0 ? ` (davon ${parts.join(', ')})` : ''
+  const text = `${count(persons, 'Person', 'Personen')} ohne Planstelle, Verbleib ungeklärt${detail} – siehe Abschnitt 5`
   if (!continued) return text
   const open = [
     continued.vacancies > 0 ? count(continued.vacancies, 'unbesetzte Vakanz', 'unbesetzte Vakanzen') : '',
@@ -555,7 +587,7 @@ function summarize(
     hints: number
     outside: number
     inquiries: number
-    pool: { persons: number; transfers: number; continued: ContinuedEmployment | null }
+    pool: { persons: number; transfers: number; objections: number; continued: ContinuedEmployment | null }
     governance: { total: number; warnings: number }
     obs: number
     tom: TomSection | null
@@ -597,7 +629,17 @@ function summarize(
     { label: 'Weitere Prüfhinweise (Wegfall, geänderte Stellen, Fremdpersonal)', value: amount(amounts.hints) },
     // Nur mit Personen im Pool: Wer den Pool nicht nutzt, sieht keine zusätzliche Zeile.
     ...(amounts.pool.persons > 0
-      ? [{ label: POOL_TITLE, value: poolText(amounts.pool.persons, amounts.pool.continued, amounts.pool.transfers) }]
+      ? [
+          {
+            label: POOL_TITLE,
+            value: poolText(
+              amounts.pool.persons,
+              amounts.pool.continued,
+              amounts.pool.transfers,
+              amounts.pool.objections,
+            ),
+          },
+        ]
       : []),
     {
       label: 'Personalabbau: Verbleibsanfragen (Orientierungswert § 111 BetrVG)',
@@ -744,7 +786,12 @@ export function buildMeetingDocument(
     ...entries.filter((entry) => !entry.finding.brRelevant).map((entry) => toHint(entry, oldById)),
     ...poolFindings.filter((finding) => !finding.brRelevant).map((finding) => poolToHint(finding, oldById, newById)),
   ]
-  const pool = poolFindings.filter((finding) => finding.brRelevant).map((finding) => poolToHint(finding, oldById, newById))
+  const pool = poolFindings
+    .filter((finding) => finding.brRelevant && finding.transfer !== true)
+    .map((finding) => poolToHint(finding, oldById, newById))
+  const transferPool = poolFindings
+    .filter((finding) => finding.brRelevant && finding.transfer === true)
+    .map((finding) => poolToHint(finding, oldById, newById))
   const continuedEmployment = checkContinuedEmployment(diff.findings, newTree)
   const governance = checkGovernance(oldTree, newTree).filter((finding) => finding.brRelevant)
   const obsConflicts = analyzeObsConflicts(newTree)
@@ -775,6 +822,8 @@ export function buildMeetingDocument(
       { label: 'Fachbereich', value: meta.division || '–' },
       { label: 'Sitzungsdatum', value: meta.meetingDate ? formatDate(meta.meetingDate) : '–' },
       { label: 'TOP', value: meta.agendaItem || '–' },
+      // Nur beim Übergangsmandat: Vorlagen ohne die Angabe behalten ihre Kopfzeilen.
+      ...(meta.transitionMandate ? [{ label: TRANSITION_MANDATE_LABEL, value: 'Ja' }] : []),
       { label: 'Verfahren', value: PROCEDURE },
       { label: 'Stand der Vorlage', value: `${formatDate(createdAt)}, erstellt mit BR-OrgBoard` },
     ],
@@ -785,8 +834,9 @@ export function buildMeetingDocument(
       outside: outside.length,
       inquiries: countStaffReduction(diff.findings, oldTree),
       pool: {
-        persons: pool.length,
-        transfers: poolFindings.filter((finding) => finding.brRelevant && finding.transfer === true).length,
+        persons: pool.length + transferPool.length,
+        transfers: transferPool.length,
+        objections: pool.filter((hint) => hint.objection).length,
         continued: continuedEmployment,
       },
       governance: { total: governance.length, warnings: countSeverities(governance).warnings },
@@ -818,6 +868,7 @@ export function buildMeetingDocument(
     hints: hints.map((entry) => toHint(entry, oldById)),
     outside,
     pool,
+    transferPool,
     continuedEmployment,
     governance,
     tom,

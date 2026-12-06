@@ -1,9 +1,11 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import {
+  ArrowRightLeft,
   ChevronDown,
   ClipboardCopy,
   FileCode,
   FileDown,
+  FileSpreadsheet,
   FileStack,
   FileText,
   Focus,
@@ -32,6 +34,13 @@ interface ExportButtonsProps {
   onFocusXml: () => void
   onSplitXml: () => void
   onMergeXml: () => void
+  /** „Gestrichene / Übergangs-Stellen exportieren (Neuer AG) …“: öffnet den Einstellungsdialog des Übergangs-Exports */
+  onCarveOutXml: () => void
+  /** „Alle Daten als CSV“ für Human Resources / Excel */
+  onCsvData: () => void
+  /** „TOM-Bilanz als CSV“; nur mit Funktionsblöcken im TOM */
+  onCsvTom: () => void
+  canExportTomCsv: boolean
 }
 
 interface MenuItem {
@@ -48,11 +57,11 @@ interface MenuButtonProps {
   title: string
   disabled: boolean
   /** Breite des Menüs in Pixeln, passend zur Tailwind-Klasse */
-  width: 256 | 320
+  width: 256 | 320 | 384
   items: readonly MenuItem[]
 }
 
-const WIDTH_CLASS = { 256: 'w-64', 320: 'w-80' } as const
+const WIDTH_CLASS = { 256: 'w-64', 320: 'w-80', 384: 'w-96' } as const
 
 const MENU_ITEM =
   'flex w-full cursor-pointer items-center gap-2 px-3 py-2 text-left text-sm text-slate-700 hover:bg-slate-100 ' +
@@ -145,8 +154,9 @@ function MenuButton({ icon: Icon, label, title, disabled, width, items }: MenuBu
 }
 
 /**
- * Exportbereich der Kopfzeile: Druckvorschau, Word, Outlook (Auswahlmenü), Markdown, XML und das Menü „Teil-XML“ für große
- * Organisationen. Die Schaltflächen stehen ohne eigenen Rahmen direkt in der Leiste und brechen dort mit um.
+ * Exportbereich der Kopfzeile: Druckvorschau, Word, Outlook (Auswahlmenü), Markdown, XML, das Menü „Teil-XML“ für große
+ * Organisationen und den Übergang zu einem neuen Arbeitgeber sowie das Menü „CSV (Excel)“ für Human Resources. Die
+ * Schaltflächen stehen ohne eigenen Rahmen direkt in der Leiste und brechen dort mit um.
  */
 export function ExportButtons({
   disabled,
@@ -161,6 +171,10 @@ export function ExportButtons({
   onFocusXml,
   onSplitXml,
   onMergeXml,
+  onCarveOutXml,
+  onCsvData,
+  onCsvTom,
+  canExportTomCsv,
 }: ExportButtonsProps) {
   return (
     <>
@@ -228,9 +242,9 @@ export function ExportButtons({
       <MenuButton
         icon={FileStack}
         label="Teil-XML"
-        title="Große Organisationen: Teilbaum als Teil-XML speichern, nach Bereichen zerlegen oder Teil-XMLs zusammenführen"
+        title="Große Organisationen und Betriebsübergang: Teilbaum als Teil-XML speichern, nach Bereichen zerlegen, Teil-XMLs zusammenführen oder Stellen für den neuen Arbeitgeber exportieren"
         disabled={disabled}
-        width={320}
+        width={384}
         items={[
           {
             icon: Focus,
@@ -243,6 +257,32 @@ export function ExportButtons({
           },
           { icon: Scissors, label: 'Nach Bereichen/Abteilungen zerlegen …', onSelect: onSplitXml },
           { icon: Merge, label: 'Teil-XML zusammenführen (Merge) …', onSelect: onMergeXml },
+          {
+            icon: ArrowRightLeft,
+            label: 'Gestrichene / Übergangs-Stellen exportieren (Neuer AG) …',
+            onSelect: onCarveOutXml,
+            title:
+              'Erzeugt einen eigenen Datenstand für den neuen Arbeitgeber (§ 613a BGB, Übergangsmandat § 21a BetrVG): ' +
+              'leeres IST, übertragene Stellen im SOLL mit Besetzungsvorschlägen',
+          },
+        ]}
+      />
+
+      <MenuButton
+        icon={FileSpreadsheet}
+        label="CSV (Excel)"
+        title="Daten für Human Resources: UTF-8 mit BOM, Semikolon und Dezimalkomma – öffnet direkt im deutschen Excel"
+        disabled={disabled}
+        width={256}
+        items={[
+          { icon: FileSpreadsheet, label: 'Alle Daten als CSV (.csv)', onSelect: onCsvData },
+          {
+            icon: FileSpreadsheet,
+            label: 'TOM-Bilanz als CSV (.csv)',
+            onSelect: onCsvTom,
+            disabled: !canExportTomCsv,
+            title: canExportTomCsv ? undefined : 'Das TOM hat noch keine Funktionsblöcke',
+          },
         ]}
       />
     </>

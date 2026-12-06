@@ -1,15 +1,21 @@
-import type { OrgTree, PoolPerson, TomCapability } from '../types.ts'
+import type { OrgTree, PoolPerson, TomCapability, TransferConsent } from '../types.ts'
 import {
+  acceptSuggestedOccupant,
   assignPoolPerson,
   dismissPoolPerson,
+  moveToRetentionPool,
+  moveToTransferPool,
+  objectToTransfer,
   reconcilePool,
   releasePerson,
+  setSuggestedTarget,
+  setTransferConsent,
   type PlanState,
   type ReleaseMode,
 } from './pool.ts'
 import { sameOccupants } from './occupancy.ts'
 import { applyTomToSoll, type TomApplyOptions, type TomApplyResult } from './tom.ts'
-import { buildTree, toRecords, type BuildIssue, type BuildResult, type NodeRecord } from './treeEdit.ts'
+import { buildTree, clearAllSuggestions, toRecords, type BuildIssue, type BuildResult, type NodeRecord } from './treeEdit.ts'
 
 /** Ein Stand von IST, SOLL, Mitarbeiter-Pool und TOM, zu dem „Rückgängig“ zurückkehren kann. */
 export interface Snapshot {
@@ -52,7 +58,13 @@ const MERGE_FIELDS = [
 const OCCUPANCY_FIELDS = ['name', 'personnelNumber', 'isInternal', 'fte', 'positionCapacity', 'occupants'] as const
 
 /** Alle Angaben, in denen sich zwei Stände einer Stelle unterscheiden können. */
-const COMPARED_FIELDS = [...MERGE_FIELDS, 'positionCapacity', 'occupants', 'managerId'] as const
+const COMPARED_FIELDS = [
+  ...MERGE_FIELDS,
+  'positionCapacity',
+  'occupants',
+  'suggestedOccupants',
+  'managerId',
+] as const
 
 export function createBoard(
   ist: OrgTree,
@@ -68,7 +80,7 @@ function snapshot({ ist, soll, sollPool, tom }: Board): Snapshot {
 }
 
 function sameField(a: NodeRecord, b: NodeRecord, field: (typeof COMPARED_FIELDS)[number]): boolean {
-  return field === 'occupants' ? sameOccupants(a.occupants, b.occupants) : a[field] === b[field]
+  return field === 'occupants' || field === 'suggestedOccupants' ? sameOccupants(a[field], b[field]) : a[field] === b[field]
 }
 
 /** Gleiche Angaben und gleiche Führungskraft (ohne die Unterstellten). */
@@ -285,11 +297,13 @@ export function copyIstToSoll(board: Board): Board {
 /**
  * „SOLL als neues IST übernehmen“: der geplante Stand wird zur Ausgangslage der nächsten Reorganisation. Der
  * Mitarbeiter-Pool bleibt bestehen: Wer ohne Planstelle ist, bleibt ein ungeklärter Fall, bis er eine Stelle erhält oder
- * als ausgeschieden entfernt wird.
+ * als ausgeschieden entfernt wird. Offene Besetzungsvorschläge (§ 613a) bleiben im SOLL; die Ausgangslage kennt nur die
+ * tatsächliche Besetzung.
  */
 export function adoptSollAsIst(board: Board): Board {
-  if (sameTree(board.ist, board.soll)) return board
-  return { ...board, ist: board.soll, past: [...board.past, snapshot(board)] }
+  const ist = clearAllSuggestions(board.soll)
+  if (sameTree(board.ist, ist)) return board
+  return { ...board, ist, past: [...board.past, snapshot(board)] }
 }
 
 /** Übernimmt das Ergebnis einer Aktion am Mitarbeiter-Pool und merkt den bisherigen Stand; ohne Änderung bleibt das Board. */
@@ -301,10 +315,16 @@ function applyPlan(board: Board, next: PlanState): Board {
 /**
  * Entfernt die Besetzung einer Stelle im SOLL: die Person kommt in den Pool und die Stelle bleibt vakant (`VACATE`) oder
  * entfällt (`DISSOLVE`), oder beides entfällt ohne Pool (`REMOVE`). Siehe `releasePerson`; mit `occupantIndex` betrifft es
- * bei einer geteilten Stelle nur diese Person.
+ * bei einer geteilten Stelle nur diese Person, mit `transfer` kommt die Person in Pool 2 (Übergang § 613a BGB).
  */
-export function releaseSollPerson(board: Board, nodeId: string, mode: ReleaseMode, occupantIndex?: number): Board {
-  return applyPlan(board, releasePerson(board, nodeId, mode, board.ist, occupantIndex))
+export function releaseSollPerson(
+  board: Board,
+  nodeId: string,
+  mode: ReleaseMode,
+  occupantIndex?: number,
+  transfer = false,
+): Board {
+  return applyPlan(board, releasePerson(board, nodeId, mode, board.ist, occupantIndex, transfer))
 }
 
 /** Besetzt die Stelle `targetId` (vakant oder mit freier Kapazität) mit der Person `poolIndex` aus dem Pool. Siehe `assignPoolPerson`. */
@@ -315,4 +335,32 @@ export function assignFromPool(board: Board, poolIndex: number, targetId: string
 /** Nimmt die Person `poolIndex` als ausgeschieden aus dem Pool. Siehe `dismissPoolPerson`. */
 export function dismissFromPool(board: Board, poolIndex: number): Board {
   return applyPlan(board, dismissPoolPerson(board, poolIndex))
+}
+
+/** Verschiebt die Person `poolIndex` zwischen Pool 1 (`toTransferPool` false) und Pool 2. Siehe `moveToTransferPool`. */
+export function movePoolPerson(board: Board, poolIndex: number, toTransferPool: boolean): Board {
+  return applyPlan(
+    board,
+    toTransferPool ? moveToTransferPool(board, poolIndex) : moveToRetentionPool(board, poolIndex),
+  )
+}
+
+/** Widerspruch der Person `poolIndex` gegen den Übergang (§ 613a Abs. 6 BGB): von Pool 2 nach Pool 1. Siehe `objectToTransfer`. */
+export function objectTransfer(board: Board, poolIndex: number): Board {
+  return applyPlan(board, objectToTransfer(board, poolIndex))
+}
+
+/** Stand der Unterrichtung bzw. Zustimmung der Person `poolIndex` in Pool 2. Siehe `setTransferConsent`. */
+export function setPoolConsent(board: Board, poolIndex: number, consent: TransferConsent): Board {
+  return applyPlan(board, setTransferConsent(board, poolIndex, consent))
+}
+
+/** Geplante Zielstelle beim neuen Arbeitgeber der Person `poolIndex` in Pool 2. Siehe `setSuggestedTarget`. */
+export function setPoolTarget(board: Board, poolIndex: number, targetId: string | undefined): Board {
+  return applyPlan(board, setSuggestedTarget(board, poolIndex, targetId))
+}
+
+/** Übernimmt den Besetzungsvorschlag `suggestionIndex` der Stelle `nodeId`. Siehe `acceptSuggestedOccupant`. */
+export function acceptSuggestion(board: Board, nodeId: string, suggestionIndex: number): Board {
+  return applyPlan(board, acceptSuggestedOccupant(board, nodeId, suggestionIndex))
 }

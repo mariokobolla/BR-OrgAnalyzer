@@ -4,12 +4,12 @@ import { SAMPLE_HYBRID_BANK } from '../sampleData.ts'
 import { analyzeDiff } from './betrvg.ts'
 import { exportToMeetingMarkdown, importFromMeetingMarkdown } from './markdownExport.ts'
 import { meetingFileName } from './meetingDocument.ts'
-import { releasePerson } from './pool.ts'
+import { releasePerson, objectToTransfer, setSuggestedTarget, setTransferConsent, type PlanState } from './pool.ts'
 import { parseQuickInput } from './quickInput.ts'
 import { IST, META, buildSoll } from './testScenario.ts'
 import { applyTomToSoll, reverseEngineerTom } from './tom.ts'
 import { flattenTree } from './tree.ts'
-import { addNode, moveNode, removeNode, updateNode } from './treeEdit.ts'
+import { addNode, buildTree, moveNode, removeNode, updateNode } from './treeEdit.ts'
 
 function exportMarkdown(ist: OrgTree, soll: OrgTree, meta: MeetingMeta = META): string {
   return exportToMeetingMarkdown(ist, soll, analyzeDiff(ist, soll), { meta, createdAt: '2026-12-05' })
@@ -466,6 +466,176 @@ describe('Mitarbeiter-Pool in Datei und Beschlussvorlage', () => {
     expect(importFromMeetingMarkdown(markdown).sollPool).toEqual([paris])
   })
 })
+
+describe('Zwei Pools, Besetzungsvorschläge und Übergangsmandat in Datei und Beschlussvorlage', () => {
+  const VACANCY = { name: '', title: 'Sachbearbeiter/in Reporting', grade: 9, location: 'FRA', department: '', isInternal: true } as const
+  const SUGGESTION = { name: 'Fiona Neu', personnelNumber: 'b30001', fte: 0.6, isInternal: true }
+
+  /**
+   * SOLL mit Vakanz P007: Carla (P003) liegt in Pool 2 (Übergang, Zustimmung „kein Widerspruch“, Zielstelle P007), David (P004)
+   * hat widersprochen und liegt in Pool 1, Hugo (P006, Paris) liegt in Pool 2 außerhalb der BR-Zuständigkeit.
+   */
+  function twoPools(): PlanState {
+    let plan: PlanState = { soll: addNode(IST, 'P002', 'P007', VACANCY), sollPool: [] }
+    plan = releasePerson(plan, 'P003', 'VACATE', IST, undefined, true)
+    plan = releasePerson(plan, 'P004', 'DISSOLVE', IST, undefined, true)
+    plan = objectToTransfer(plan, plan.sollPool.findIndex((person) => person.name === 'David'))
+    plan = releasePerson(plan, 'P006', 'DISSOLVE', IST, undefined, true)
+    const carla = plan.sollPool.findIndex((person) => person.name === 'Carla')
+    return setSuggestedTarget(setTransferConsent(plan, carla, 'no_objection'), carla, 'P007')
+  }
+
+  const render = (plan: PlanState, meta: MeetingMeta = META) =>
+    exportToMeetingMarkdown(IST, plan.soll, analyzeDiff(IST, plan.soll, plan.sollPool), { meta, createdAt: '2026-12-05' })
+
+  it('speichert Stand der Unterrichtung, Zielstelle und Widerspruch im soll_pool und stellt sie unverändert wieder her', () => {
+    const plan = twoPools()
+    const markdown = render(plan)
+
+    expect(markdown).toContain('uebergang: true, uebergang_status: kein_widerspruch, zielstelle: P007 }')
+    expect(markdown).toContain('widerspruch_613a: true }')
+    expect(markdown.match(/widerspruch_613a/g)).toHaveLength(1)
+    expect(markdown.match(/uebergang_status/g)).toHaveLength(1)
+    expect(importFromMeetingMarkdown(markdown).sollPool).toEqual(plan.sollPool)
+  })
+
+  it('schreibt „offen“ als Standard nicht und lässt Pools ohne die neuen Angaben unverändert', () => {
+    const base: PoolPerson = { oldNodeId: 'P003', name: 'Carla', oldTitle: 'Sachbearbeiterin', oldGrade: 9, oldLocation: 'FRA', oldDepartment: 'Ordering', isInternal: true }
+    const open: PoolPerson = { ...base, transfer: true, transferConsent: 'pending' }
+    expect(exportWithPool(IST, [open])).not.toMatch(/uebergang_status|widerspruch_613a|zielstelle/)
+    expect(exportWithPool(IST, [open])).toContain('uebergang: true')
+    expect(importFromMeetingMarkdown(exportWithPool(IST, [open])).sollPool).toEqual([{ ...base, transfer: true }])
+    const old = pooledWithoutNewFields()
+    expect(exportWithPool(old.soll, old.sollPool)).not.toMatch(/uebergang_status|widerspruch_613a|zielstelle/)
+  })
+
+  it('liest die neuen Angaben nachsichtig und weist einen ungültigen Stand der Unterrichtung mit Eintrag ab', () => {
+    const file = (entry: string) => `---\nist: []\nsoll: []\nsoll_pool:\n  - { name: Anna, ${entry} }\n---\n`
+    const person = (entry: string) => importFromMeetingMarkdown(file(entry)).sollPool[0]
+
+    expect(person('uebergang: true, uebergang_status: zugestimmt')).toMatchObject({ transfer: true, transferConsent: 'consented' })
+    expect(person('uebergang: true, uebergang_status: offen')).not.toHaveProperty('transferConsent')
+    // Zustimmung und Zielstelle gehören zu Pool 2, ein Widerspruch zu Pool 1.
+    expect(person('uebergang_status: zugestimmt, zielstelle: P1')).not.toHaveProperty('transferConsent')
+    expect(person('uebergang_status: zugestimmt, zielstelle: P1')).not.toHaveProperty('suggestedTargetId')
+    expect(person('widerspruch_613a: true')).toMatchObject({ objected613a: true })
+    expect(person('uebergang: true, widerspruch_613a: true')).not.toHaveProperty('objected613a')
+    expect(() => person('uebergang: true, uebergang_status: vielleicht')).toThrow(
+      'Abschnitt „soll_pool“, Eintrag 1: „uebergang_status“ muss offen, kein_widerspruch, zugestimmt oder leer sein.',
+    )
+  })
+
+  it('trennt Abschnitt 5 in Pool 1 (offene Verbleibsanfragen, auch mit Widerspruch) und Pool 2 (vorgesehene Übergänge)', () => {
+    const markdown = render(twoPools())
+
+    const pool1 = markdown.indexOf('### Mitarbeiter-Pool (ohne Stelle / Verbleib ungeklärt) – Pool 1: offene Verbleibsanfragen (Alt-AG)')
+    const pool2 = markdown.indexOf('### Pool 2: Vorgesehene Übergänge nach § 613a BGB (neuer Arbeitgeber)')
+    const governance = markdown.indexOf('## 6. Prüfung interne Bank-Governance')
+    expect(markdown.indexOf('## 5. Weitere Prüfhinweise')).toBeLessThan(pool1)
+    expect(pool1).toBeLessThan(pool2)
+    expect(pool2).toBeLessThan(governance)
+
+    const pool1Text = markdown.slice(pool1, pool2)
+    const pool2Text = markdown.slice(pool2, governance)
+    // Pool 1: David mit Widerspruch und Verbleibsanfrage; der Hinweis zum Widerspruch steht davor.
+    expect(pool1Text).toContain('Personen mit Widerspruch nach § 613a Abs. 6 BGB bleiben beim bisherigen Arbeitgeber.')
+    expect(pool1Text).toMatch(
+      /- \*\*David\*\* – Mitarbeiter-Pool \(bisher P004 Referent[^\n]*Verbleib ungeklärt \(Widerspruch § 613a Abs. 6 BGB\)\)\. Die Person hat dem Übergang ihres Arbeitsverhältnisses widersprochen[^\n]*\n {2}- \[ \] Verbleibsanfrage gestellt\n/,
+    )
+    expect(pool1Text).not.toContain('Carla')
+    expect(pool1Text.match(/Verbleibsanfrage gestellt/g)).toHaveLength(1)
+    // Pool 2: Carla zur Dokumentation für den Interessenausgleich, ohne Kontrollkästchen.
+    expect(pool2Text).toContain('zur Dokumentation für den Interessenausgleich (§ 112 BetrVG)')
+    expect(pool2Text).toContain('(§ 613a Abs. 6 BGB)')
+    expect(pool2Text).toMatch(/- \*\*Carla\*\* – Mitarbeiter-Pool \(bisher P003 Sachbearbeiterin[^\n]*Übergang vorgesehen/)
+    expect(pool2Text).toContain('Kein Widerspruch')
+    expect(pool2Text).toContain('Zielstelle P007')
+    expect(pool2Text).not.toContain('Verbleibsanfrage gestellt')
+    expect(pool2Text).not.toContain('David')
+  })
+
+  it('weist Pool 1 und Pool 2 in der Management Summary aus: Übergang und Widerspruch, ein Übergang ist kein Personalabbau', () => {
+    const markdown = render(twoPools())
+
+    expect(markdown).toContain(
+      '- **Mitarbeiter-Pool (ohne Stelle / Verbleib ungeklärt):** 2 Personen ohne Planstelle, Verbleib ungeklärt ' +
+        '(davon 1 Person mit vorgesehenem Übergang nach § 613a BGB, 1 Person mit Widerspruch nach § 613a Abs. 6 BGB) – siehe Abschnitt 5',
+    )
+    // Nur David (Widerspruch) zählt bei den Verbleibsanfragen, Carla (Übergang) nicht.
+    expect(markdown).toContain(
+      '- **Personalabbau: Verbleibsanfragen (Orientierungswert § 111 BetrVG):** 1 Verbleibsanfrage von 30 – Orientierungswert nicht erreicht',
+    )
+    // Hugo (Paris) steht nur zur Information, nicht in den Pools von Abschnitt 5.
+    expect(markdown).toContain('- Hugo, PAR – Mitarbeiter-Pool')
+  })
+
+  it('lässt Abschnitt 5 mit Personen nur in Pool 2 ohne Pool-1-Überschrift und ohne Hinweis zum Widerspruch', () => {
+    const plan = releasePerson({ soll: IST, sollPool: [] }, 'P003', 'VACATE', IST, undefined, true)
+    const markdown = render(plan)
+
+    expect(markdown).toContain('### Pool 2: Vorgesehene Übergänge nach § 613a BGB (neuer Arbeitgeber)')
+    expect(markdown).not.toContain('Pool 1: offene Verbleibsanfragen')
+    expect(markdown).not.toContain('Personen mit Widerspruch nach § 613a Abs. 6 BGB bleiben')
+    expect(markdown).not.toContain('Keine weiteren Prüfhinweise im Zuständigkeitsbereich des Betriebsrats.')
+    expect(markdown).not.toContain('Verbleibsanfrage gestellt')
+    expect(markdown).toContain('(davon 1 Person mit vorgesehenem Übergang nach § 613a BGB) – siehe Abschnitt 5')
+  })
+
+  it('speichert Besetzungsvorschläge als vorschlag an der Stelle und stellt sie unverändert wieder her', () => {
+    const soll = updateNode(addNode(IST, 'P002', 'P007', VACANCY), 'P007', { suggestedOccupants: [SUGGESTION] })
+    const markdown = exportMarkdown(IST, soll)
+
+    expect(markdown).toContain('vorschlag: [ { name: Fiona Neu, personalnummer: b30001, fte: 0.6, intern: true } ] }')
+    expect(markdown.match(/vorschlag:/g)).toHaveLength(1)
+    const imported = importFromMeetingMarkdown(markdown)
+    expect(imported.soll).toEqual(soll)
+    expect(flattenTree(imported.soll).find((node) => node.id === 'P007')?.suggestedOccupants).toEqual([SUGGESTION])
+    expect(exportMarkdown(IST, buildSoll())).not.toContain('vorschlag')
+  })
+
+  it('weist fehlerhafte Besetzungsvorschläge mit Abschnitt und Eintrag ab', () => {
+    const file = (entry: string) => `---\nist: []\nsoll:\n  - { id: A, name: "", titel: T, standort: FRA, ${entry} }\n---\n`
+
+    expect(importFromMeetingMarkdown(file('vorschlag: [{ name: Anna }]')).soll[0].suggestedOccupants).toEqual([
+      { name: 'Anna', fte: 1, isInternal: true },
+    ])
+    expect(() => importFromMeetingMarkdown(file('vorschlag: 5'))).toThrow('Abschnitt „soll“, Eintrag 1: „vorschlag“ muss eine Liste sein.')
+    expect(() => importFromMeetingMarkdown(file('vorschlag: [{ fte: 0.5 }]'))).toThrow(
+      'Abschnitt „soll“, Eintrag 1, Besetzungsvorschlag 1: Name oder Personalnummer fehlt.',
+    )
+  })
+
+  it('vermerkt das Übergangsmandat (§ 21a BetrVG) im Frontmatter und in der Kopfzeile der Vorlage – nur, wenn es gesetzt ist', () => {
+    const mandate: MeetingMeta = { ...META, transitionMandate: true }
+    const markdown = exportMarkdown(IST, IST, mandate)
+
+    expect(markdown).toContain('uebergangsmandat: true\n')
+    expect(markdown).toContain('- **Übergangsmandat (§ 21a BetrVG, bis 6 Monate):** Ja')
+    expect(markdown.indexOf('- **TOP:**')).toBeLessThan(markdown.indexOf('- **Übergangsmandat'))
+    expect(markdown.indexOf('- **Übergangsmandat')).toBeLessThan(markdown.indexOf('- **Verfahren:**'))
+    expect(importFromMeetingMarkdown(markdown).meta).toEqual(mandate)
+
+    const plain = exportMarkdown(IST, IST)
+    expect(plain).not.toMatch(/uebergangsmandat|Übergangsmandat/)
+    expect(importFromMeetingMarkdown(plain).meta).not.toHaveProperty('transitionMandate')
+  })
+
+  it('öffnet eine Vorlage für den neuen Arbeitgeber mit leerem IST und vakanten Stellen samt Vorschlag', () => {
+    const soll = updateNode(buildTree([{ id: 'N1', name: '', title: 'Sachbearbeiter/in', grade: 9, location: 'FRA', department: 'Reporting', isInternal: true, managerId: null }]).tree, 'N1', { suggestedOccupants: [SUGGESTION] })
+    const markdown = exportToMeetingMarkdown([], soll, analyzeDiff([], soll), { meta: { ...META, transitionMandate: true }, createdAt: '2026-12-05' })
+
+    const imported = importFromMeetingMarkdown(markdown)
+    expect(imported.ist).toEqual([])
+    expect(imported.soll).toEqual(soll)
+    expect(markdown).toContain('- **Neue / unbesetzte Stellen (Ausschreibung § 93 BetrVG prüfen):** 1')
+    expect(markdown).toContain('ist: []')
+  })
+})
+
+/** Pool ohne die neuen Angaben, wie ihn ältere Dateien kennen. */
+function pooledWithoutNewFields(): PlanState {
+  return releasePerson({ soll: IST, sollPool: [] }, 'P003', 'VACATE', IST)
+}
 
 describe('importFromMeetingMarkdown', () => {
   it('lehnt Dateien ohne Frontmatter oder mit widersprüchlichen Daten ab', () => {

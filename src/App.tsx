@@ -13,6 +13,7 @@ import {
   X,
   type LucideIcon,
 } from 'lucide-react'
+import { CarveOutDialog } from './components/CarveOutDialog.tsx'
 import { DocumentViewerModal } from './components/DocumentViewerModal.tsx'
 import { EditDialog, type ManagerOption } from './components/EditDialog.tsx'
 import { ExportButtons } from './components/ExportButtons.tsx'
@@ -21,7 +22,7 @@ import { GovernancePanel } from './components/GovernancePanel.tsx'
 import { MergeDialog, type MergeFile } from './components/MergeDialog.tsx'
 import { OrgTreeView, type TreeEditing } from './components/OrgTreeView.tsx'
 import { PoolAssignDialog, type AssignCandidate } from './components/PoolAssignDialog.tsx'
-import { PoolPanel } from './components/PoolPanel.tsx'
+import { PoolPanel, type PoolTarget } from './components/PoolPanel.tsx'
 import { QuickInputPanel } from './components/QuickInputPanel.tsx'
 import { ReleasePersonDialog } from './components/ReleasePersonDialog.tsx'
 import { FocusNote, PartialNote, type ExportScope } from './components/ScopeNotes.tsx'
@@ -32,15 +33,18 @@ import { TreeToolbar, type FocusCrumb } from './components/TreeToolbar.tsx'
 import { BUTTON_SECONDARY, BUTTON_SMALL, CARD, INPUT, LABEL } from './components/ui.ts'
 import { ViewTabs, type ViewTab } from './components/ViewTabs.tsx'
 import { SAMPLE_CHOICES, SAMPLE_HYBRID_BANK, SAMPLE_PART_TIME_BANK, SAMPLE_QUICK_INPUT, type SampleId } from './sampleData.ts'
-import type { DiffFinding, EmployeeNode, MeetingMeta, OrgTree, PoolPerson, TomCapability } from './types.ts'
+import type { DiffFinding, EmployeeNode, MeetingMeta, OrgTree, PoolPerson, TomCapability, TransferConsent } from './types.ts'
 import {
   LOCATION_LABELS,
+  STAFF_REDUCTION_THRESHOLD,
   analyzeDiff,
   checkContinuedEmployment,
   countStaffReduction,
+  isSamePerson,
   isVacant,
 } from './utils/betrvg.ts'
 import {
+  acceptSuggestion,
   adoptSollAsIst,
   applyMerge,
   applyTom,
@@ -51,17 +55,26 @@ import {
   editIst,
   editSoll,
   editTom,
+  movePoolPerson,
+  objectTransfer,
   releaseSollPerson,
   sameTree,
+  setPoolConsent,
+  setPoolTarget,
   undoBoard,
   type Board,
 } from './utils/board.ts'
+import { extractCarveOutXml, type CarveOutOptions } from './utils/carveOut.ts'
+import { csvFileName, exportOrgToCsv, exportTomToCsv } from './utils/csvExport.ts'
 import { downloadBlob } from './utils/download.ts'
 import {
   describeFinding,
+  describeObjection,
   describeOccupation,
   describePoolAssignment,
+  describePoolMove,
   describeRelease,
+  describeSuggestionAccepted,
   formerPositionLabel,
   nodeLabel,
   nodeLabelWithNumber,
@@ -77,7 +90,7 @@ import {
   introducesLevelMisfit,
 } from './utils/governanceCheck.ts'
 import { exportToMeetingMarkdown, importFromMeetingMarkdown } from './utils/markdownExport.ts'
-import { EMPTY_META, meetingFileName } from './utils/meetingDocument.ts'
+import { EMPTY_META, TRANSITION_MANDATE_LABEL, meetingFileName } from './utils/meetingDocument.ts'
 import { getNodeOccupants, occupancyOf, occupantName, sameOccupants } from './utils/occupancy.ts'
 import { copyFormattedEmailToClipboard, downloadOutlookDraft } from './utils/outlookExport.ts'
 import type { ReleaseMode } from './utils/pool.ts'
@@ -98,6 +111,7 @@ import {
   addNode,
   canFillVacancy,
   canMoveNode,
+  clearAllSuggestions,
   fillVacancy,
   findPersonnelNumberOwner,
   moveNode,
@@ -215,6 +229,8 @@ export default function App() {
   /** Gewählte Teil-XML-Dateien, solange der Dialog zum Zusammenführen offen ist */
   const [mergeFiles, setMergeFiles] = useState<MergeFile[] | null>(null)
   const [splitOpen, setSplitOpen] = useState(false)
+  /** Einstellungsdialog „Gestrichene / Übergangs-Stellen exportieren (Neuer AG)“ geöffnet */
+  const [carveOutOpen, setCarveOutOpen] = useState(false)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const xmlInputRef = useRef<HTMLInputElement>(null)
   const mergeInputRef = useRef<HTMLInputElement>(null)
@@ -274,6 +290,15 @@ export default function App() {
       continuedEmployment: checkContinuedEmployment(diff.findings, sollTree),
       /** Stellen im SOLL mit freier Kapazität (vakant oder Teilvakanz): Ziele für Personen aus dem Pool */
       vacancies: [...sollById.values()].filter((node) => occupancyOf(node).remainingFte > 0),
+      /** Mögliche Zielstellen beim neuen Arbeitgeber für Pool 2: Stellen des IST, die es im SOLL nicht mehr gibt */
+      poolTargets: [...istById.values()]
+        .filter((node) => !sollById.has(node.id))
+        .map(
+          (node): PoolTarget => ({
+            id: node.id,
+            label: `${nodeLabelWithNumber(node)}${node.grade === null ? '' : ` · G${node.grade}`} · ${node.location}`,
+          }),
+        ),
       governance,
       governanceByNode: groupGovernanceByNode(governance),
       /** Konflikte mit der Konzern-Regelungsabrede: gelten unabhängig von der BR-Zuständigkeit der betroffenen Stelle */
@@ -284,8 +309,8 @@ export default function App() {
       sollFindings,
       istDepartments: effectiveDepartments(istTree),
       sollDepartments: effectiveDepartments(sollTree),
-      /** SOLL entspricht dem IST: nichts geplant, nichts zu übertragen. Der Pool zählt zur Planung. */
-      baselineEqual: sameTree(istTree, sollTree),
+      /** SOLL entspricht dem IST: nichts geplant, nichts zu übertragen. Der Pool und Besetzungsvorschläge zählen zur Planung. */
+      baselineEqual: sameTree(istTree, clearAllSuggestions(sollTree)),
       planEqual: sameTree(istTree, sollTree) && poolPersons.length === 0,
       gradeOptions: [...grades].sort((a, b) => a - b),
       locationOptions: [...locations],
@@ -402,6 +427,7 @@ export default function App() {
     setPartialScope(scope)
     setMergeFiles(null)
     setSplitOpen(false)
+    setCarveOutOpen(false)
     setInputOpen(false)
     return istClosed.size > 0 || sollClosed.size > 0
   }
@@ -460,8 +486,27 @@ export default function App() {
     try {
       const imported = parse(await file.text())
       const scope = imported.scope?.type === 'partial' ? imported.scope : null
+      // Ein Übergangs-Export für den neuen Arbeitgeber (carveout) ist ein eigenes Projekt: leeres IST, übertragene Stellen im SOLL.
+      const carveOut = imported.scope?.type === 'carveout'
       const large = openBoard(imported.ist, imported.soll, imported.meta, imported.sollPool, imported.tom, scope)
       setInputIssues([])
+      if (carveOut) {
+        const positions = flattenTree(imported.soll)
+        const proposals = positions.reduce((sum, node) => sum + (node.suggestedOccupants?.length ?? 0), 0)
+        const blocks = imported.tom.length
+        setNotice({
+          kind: 'success',
+          text:
+            `„${file.name}“ geladen: Übergangs-Export für den neuen Arbeitgeber als neues Projekt. Es gibt noch kein IST; im SOLL ` +
+            `${positions.length === 1 ? 'steht 1 übertragene Stelle' : `stehen ${positions.length} übertragene Stellen`} ` +
+            `(${positions.filter(isVacant).length} vakant${proposals > 0 ? `, ${proposals} ${proposals === 1 ? 'Besetzungsvorschlag' : 'Besetzungsvorschläge'} nach § 613a` : ''}), ` +
+            `${imported.sollPool.length} in Pool 2, ${blocks} ${blocks === 1 ? 'Funktionsblock' : 'Funktionsblöcke'} im TOM.` +
+            `${proposals > 0 ? ' „Vorschlag übernehmen“ besetzt eine Stelle mit der vorgeschlagenen Person.' : ''}` +
+            `${imported.meta.transitionMandate ? ' Übergangsmandat (§ 21a BetrVG) ist vermerkt.' : ''}` +
+            `${large ? LARGE_TREE_NOTICE : ''}`,
+        })
+        return
+      }
       setNotice(
         scope
           ? {
@@ -532,7 +577,7 @@ export default function App() {
   }
 
   const adoptSollAsBaseline = () => {
-    if (!board || sameTree(board.ist, board.soll)) return
+    if (!board || sameTree(board.ist, clearAllSuggestions(board.soll))) return
     const unsaved = dirty ? 'Der aktuelle Stand ist noch nicht als Markdown (.md) oder XML gesichert. ' : ''
     const pool =
       board.sollPool.length > 0
@@ -719,6 +764,85 @@ export default function App() {
     }
   }
 
+  /**
+   * Alle Daten als CSV für Human Resources / Excel (Stellen, Besetzungen, beide Pools, Befunde). Unter einem Fokus mit
+   * „Fokus-Ausschnitt“ enthält die Datei nur den Teilbaum, sonst den Gesamtstand; die Prüfpunkte gelten für genau diesen Stand.
+   */
+  const exportCsvData = () => {
+    const data = exportData()
+    if (!data) return
+    try {
+      const governance = checkGovernance(data.ist, data.soll)
+      const csv = exportOrgToCsv({ ist: data.ist, soll: data.soll, sollPool: data.diff.pool }, data.diff, governance)
+      const fileName = csvFileName('daten', data.meta)
+      downloadBlob(fileName, new Blob([csv], { type: 'text/csv;charset=utf-8' }))
+      // Kopfzeile und abschließender Zeilenumbruch gehören nicht zu den Datenzeilen.
+      const rows = csv.split('\r\n').length - 2
+      setNotice({
+        kind: 'success',
+        text:
+          `CSV-Datei „${fileName}“ erzeugt (Download-Ordner des Browsers): ${rows} ${rows === 1 ? 'Zeile' : 'Zeilen'}${data.excerpt ? ' für den Ausschnitt' : ''}. ` +
+          'Per Doppelklick im deutschen Excel öffnen. Die Datei enthält personenbezogene Daten (Namen, Personalnummern): bitte vertraulich behandeln.',
+      })
+    } catch (error) {
+      console.error(error)
+      setNotice({ kind: 'error', text: 'Die CSV-Datei konnte nicht erzeugt werden.' })
+    }
+  }
+
+  /** TOM-Bilanz als CSV: je Funktionsblock IST, Verbleib, Übergang, Abbau und Aufbau, dazu eine Summenzeile. */
+  const exportCsvTom = () => {
+    const data = exportData()
+    if (!data) return
+    if (data.tom.length === 0) {
+      setNotice({ kind: 'warning', text: 'Das TOM hat noch keine Funktionsblöcke: Es gibt keine Bilanz zu exportieren.' })
+      return
+    }
+    try {
+      const heads = capabilityHeads(data.ist, data.tom)
+      const csv = exportTomToCsv(data.tom, summarizeTom(data.tom, heads), heads)
+      const fileName = csvFileName('tom', data.meta)
+      downloadBlob(fileName, new Blob([csv], { type: 'text/csv;charset=utf-8' }))
+      setNotice({
+        kind: 'success',
+        text: `TOM-Bilanz „${fileName}“ als CSV erzeugt (Download-Ordner des Browsers): ${data.tom.length} ${data.tom.length === 1 ? 'Funktionsblock' : 'Funktionsblöcke'} und Summenzeile.`,
+      })
+    } catch (error) {
+      console.error(error)
+      setNotice({ kind: 'error', text: 'Die TOM-Bilanz konnte nicht als CSV erzeugt werden.' })
+    }
+  }
+
+  /**
+   * Übergangs-Export für den neuen Arbeitgeber (§ 613a BGB, § 21a BetrVG): speichert die übertragenen Stellen samt
+   * Besetzungsvorschlägen, Pool 2 und Ziel-TOM als eigenen Datenstand mit leerem IST. Der aktuelle Stand bleibt unverändert.
+   */
+  const confirmCarveOut = (options: CarveOutOptions) => {
+    setCarveOutOpen(false)
+    if (!masterState) return
+    try {
+      const file = extractCarveOutXml(masterState, options)
+      downloadBlob(file.fileName, new Blob([file.xml], { type: 'application/xml;charset=utf-8' }))
+      const { summary } = file
+      setNotice({
+        kind: file.notes.length > 0 ? 'warning' : 'success',
+        text:
+          `Übergangs-XML „${file.fileName}“ gesichert (Download-Ordner des Browsers): ` +
+          `${summary.positions} ${summary.positions === 1 ? 'Stelle' : 'Stellen'}, ${summary.placedPersons} ` +
+          `${options.occupancyMode === 'assigned' ? 'direkt besetzt' : 'als Besetzungsvorschlag'}, ${summary.poolPersons} in Pool 2, ` +
+          `${summary.capabilities} ${summary.capabilities === 1 ? 'Funktionsblock' : 'Funktionsblöcke'} im Ziel-TOM. ` +
+          `Der aktuelle Stand bleibt unverändert; beim neuen Arbeitgeber öffnet die Datei als neues Projekt mit leerem IST.` +
+          `${file.notes.length > 0 ? ` ${file.notes.join(' ')}` : ''}`,
+      })
+    } catch (error) {
+      console.error(error)
+      setNotice({
+        kind: 'error',
+        text: error instanceof Error ? error.message : 'Die Übergangs-XML konnte nicht erzeugt werden.',
+      })
+    }
+  }
+
   const exportWord = async () => {
     const data = exportData()
     if (!data || wordBusy) return
@@ -875,6 +999,7 @@ export default function App() {
           fte: node.fte,
           positionCapacity: node.positionCapacity,
           occupants: node.occupants,
+          suggestedOccupants: node.suggestedOccupants,
           grade: node.grade,
           location: node.location,
           department: node.department,
@@ -888,6 +1013,7 @@ export default function App() {
           fte: undefined,
           positionCapacity: undefined,
           occupants: undefined,
+          suggestedOccupants: undefined,
           grade: null,
           location: manager?.location ?? '',
           department: '',
@@ -913,14 +1039,15 @@ export default function App() {
         findPersonnelNumberOwner={(personnelNumber) =>
           findPersonnelNumberOwner(tree, personnelNumber, node?.id)?.id ?? null
         }
+        allowSuggestions={side === 'soll'}
         onClose={() => setEditor(null)}
         onSave={(attributes, managerId) => {
           const unchanged =
             node !== undefined &&
             managerId === initialManagerId &&
             (Object.keys(initial) as (keyof NodeAttributes)[]).every((key) =>
-              key === 'occupants'
-                ? sameOccupants(attributes.occupants, initial.occupants)
+              key === 'occupants' || key === 'suggestedOccupants'
+                ? sameOccupants(attributes[key], initial[key])
                 : attributes[key] === initial[key],
             )
           if (!unchanged) {
@@ -1035,15 +1162,16 @@ export default function App() {
   }
 
   /**
-   * Entfernt die Besetzung einer SOLL-Stelle: Person in den Pool (Stelle bleibt vakant bzw. wird gestrichen) oder Stelle
-   * und Person komplett entfernen. Mit `occupantIndex` betrifft es nur diese Person einer geteilten Stelle.
+   * Entfernt die Besetzung einer SOLL-Stelle: Person in einen Pool (Stelle bleibt vakant bzw. wird gestrichen) oder Stelle
+   * und Person komplett entfernen. Mit `occupantIndex` betrifft es nur diese Person einer geteilten Stelle; mit
+   * `transfer` kommt die Person in Pool 2 (Übergang § 613a BGB) statt in Pool 1.
    */
-  const confirmRelease = (nodeId: string, mode: ReleaseMode, occupantIndex?: number) => {
+  const confirmRelease = (nodeId: string, mode: ReleaseMode, occupantIndex?: number, transfer = false) => {
     setReleaseRequest(null)
     setDraggedSollNode(null)
     if (!board || !view) return
     const node = view.sollById.get(nodeId)
-    const next = releaseSollPerson(board, nodeId, mode, occupantIndex)
+    const next = releaseSollPerson(board, nodeId, mode, occupantIndex, transfer)
     if (!node || next === board) {
       setNotice({ kind: 'error', text: 'Die Stelle konnte nicht entfernt werden: Sie ist nicht mehr besetzt.' })
       return
@@ -1060,6 +1188,7 @@ export default function App() {
         node.id,
         leaving ? poolPersonLabel(leaving) : personLabel(node),
         staying.length > 0 ? staying.map(occupantName).join(' / ') : undefined,
+        transfer,
       ),
     )
   }
@@ -1104,6 +1233,77 @@ export default function App() {
     })
   }
 
+  /** Verschiebt die Person `index` zwischen Pool 1 und Pool 2 (ohne Widerspruch). */
+  const movePool = (index: number, toTransferPool: boolean) => {
+    setDraggedPoolPerson(null)
+    if (!board) return
+    const person = board.sollPool[index]
+    const next = movePoolPerson(board, index, toTransferPool)
+    if (!person || next === board) return
+    setBoard(next)
+    setNotice({ kind: 'success', text: describePoolMove(poolPersonLabel(person), toTransferPool) })
+  }
+
+  /**
+   * Widerspruch gegen den Übergang (§ 613a Abs. 6 BGB): Die Person wechselt von Pool 2 nach Pool 1; Verbleibsanfragen
+   * (§ 111 BetrVG) und Weiterbeschäftigung (§ 102 Abs. 3 Nr. 3 BetrVG) sind sofort neu bewertet.
+   */
+  const objectInPool = (index: number) => {
+    if (!board) return
+    const person = board.sollPool[index]
+    const next = objectTransfer(board, index)
+    if (!person || next === board) return
+    setBoard(next)
+    const { findings } = analyzeDiff(next.ist, next.soll, next.sollPool)
+    const inquiries = countStaffReduction(findings, next.ist)
+    const continued = checkContinuedEmployment(findings, next.soll)
+    setNotice({
+      kind: continued !== null || inquiries >= STAFF_REDUCTION_THRESHOLD ? 'warning' : 'success',
+      text: describeObjection(poolPersonLabel(person), inquiries, STAFF_REDUCTION_THRESHOLD, continued?.text),
+    })
+  }
+
+  const consentInPool = (index: number, consent: TransferConsent) => {
+    if (!board) return
+    const next = setPoolConsent(board, index, consent)
+    if (next !== board) setBoard(next)
+  }
+
+  const targetInPool = (index: number, targetId: string | undefined) => {
+    if (!board) return
+    const next = setPoolTarget(board, index, targetId)
+    if (next !== board) setBoard(next)
+  }
+
+  /** „Vorschlag übernehmen“: Die vorgeschlagene Person besetzt die Stelle (§ 613a-Zuordnung) und verlässt Pool 1 bzw. Pool 2. */
+  const acceptSuggestionOn = (nodeId: string, suggestionIndex: number) => {
+    if (!board || !view) return
+    const suggestion = view.sollById.get(nodeId)?.suggestedOccupants?.[suggestionIndex]
+    const next = acceptSuggestion(board, nodeId, suggestionIndex)
+    const target = flattenTree(next.soll).find((node) => node.id === nodeId)
+    if (!suggestion || next === board || !target) {
+      setNotice({
+        kind: 'error',
+        text:
+          'Der Vorschlag konnte nicht übernommen werden: Die Stelle hat keine freie Kapazität mehr, oder die Person ' +
+          'ist im SOLL schon an anderer Stelle geführt.',
+      })
+      return
+    }
+    const pooled = board.sollPool.find((person) => isSamePerson(person, suggestion))
+    setBoard(next)
+    announce(
+      board,
+      next,
+      describeSuggestionAccepted({
+        target,
+        findings: analyzeDiff(board.ist, next.soll, next.sollPool).findings,
+        person: poolPersonLabel(suggestion),
+        fromPool: pooled ? (pooled.transfer === true ? 2 : 1) : null,
+      }),
+    )
+  }
+
   const renderReleaseDialog = () => {
     if (!view || releaseRequest === null) return null
     const node = view.sollById.get(releaseRequest.nodeId)
@@ -1127,7 +1327,7 @@ export default function App() {
                 .join(' / '),
             }
           : {})}
-        onConfirm={(mode) => confirmRelease(node.id, mode, releaseRequest.occupantIndex)}
+        onConfirm={(mode, transfer) => confirmRelease(node.id, mode, releaseRequest.occupantIndex, transfer)}
         onClose={() => setReleaseRequest(null)}
       />
     )
@@ -1189,6 +1389,7 @@ export default function App() {
               onDropOnVacancy: (sourceId, targetId, occupantIndex) =>
                 setFillRequest({ targetId, sourceId, ...(occupantIndex === undefined ? {} : { occupantIndex }) }),
               onFill: (targetId) => setFillRequest({ targetId }),
+              onAcceptSuggestion: acceptSuggestionOn,
             }
           : undefined,
       pool:
@@ -1210,8 +1411,15 @@ export default function App() {
     }
   }
 
-  const setMetaField = (field: keyof MeetingMeta) => (event: ChangeEvent<HTMLInputElement>) =>
+  const setMetaField = (field: Exclude<keyof MeetingMeta, 'transitionMandate'>) => (event: ChangeEvent<HTMLInputElement>) =>
     setMeta((current) => ({ ...current, [field]: event.target.value }))
+
+  /** Übergangsmandat (§ 21a BetrVG): Das Kennzeichen steht nur, wenn es gesetzt ist; ohne Haken fehlt es ganz. */
+  const setTransitionMandate = (event: ChangeEvent<HTMLInputElement>) =>
+    setMeta((current) => {
+      const { transitionMandate: _previous, ...rest } = current
+      return event.target.checked ? { ...rest, transitionMandate: true } : rest
+    })
 
   const noticeStyle = notice ? NOTICE_STYLES[notice.kind] : null
 
@@ -1283,6 +1491,10 @@ export default function App() {
               onFocusXml={exportFocusXml}
               onSplitXml={() => setSplitOpen(true)}
               onMergeXml={() => mergeInputRef.current?.click()}
+              onCarveOutXml={() => setCarveOutOpen(true)}
+              onCsvData={exportCsvData}
+              onCsvTom={exportCsvTom}
+              canExportTomCsv={(board?.tom.length ?? 0) > 0}
             />
             <input
               ref={mergeInputRef}
@@ -1391,6 +1603,21 @@ export default function App() {
                   onChange={setMetaField('agendaItem')}
                   placeholder="z. B. 4.1 Reorganisation Business Services"
                 />
+              </label>
+              <label className="flex cursor-pointer items-start gap-2 text-sm sm:col-span-2 xl:col-span-4">
+                <input
+                  type="checkbox"
+                  className="mt-1"
+                  checked={meta.transitionMandate === true}
+                  onChange={setTransitionMandate}
+                />
+                <span>
+                  <span className="font-semibold">{TRANSITION_MANDATE_LABEL}</span>
+                  <span className="block text-xs text-slate-500">
+                    Der bisherige Betriebsrat führt die Geschäfte für übergegangene Betriebsteile weiter (höchstens sechs
+                    Monate, § 21a BetrVG). Vermerk in der Beschlussvorlage; typisch beim neuen Arbeitgeber ohne bestehendes IST.
+                  </span>
+                </span>
               </label>
             </section>
 
@@ -1525,7 +1752,9 @@ export default function App() {
                           emptyText={
                             shown.focus !== null && shown.ist.length === 0
                               ? 'Die fokussierte Stelle gibt es im IST nicht (neue Stelle im SOLL).'
-                              : undefined
+                              : board.ist.length === 0 && board.soll.length > 0
+                                ? 'Es gibt noch kein IST (z. B. beim neuen Arbeitgeber nach einem Übergangs-Export): Alle Stellen im SOLL gelten als neu (Ausschreibung § 93, Einstellung § 99 BetrVG).'
+                                : undefined
                           }
                         />
                       </div>
@@ -1568,8 +1797,8 @@ export default function App() {
                           editing={treeEditing('soll')}
                           hint={
                             shown.focus
-                              ? 'Teilbaum im Fokus: Kacheln per Drag & Drop innerhalb des Teilbaums umhängen; Personen ohne Stelle kommen in den Mitarbeiter-Pool.'
-                              : 'Kacheln per Drag & Drop umhängen; Personen ohne Stelle kommen in den Mitarbeiter-Pool.'
+                              ? 'Teilbaum im Fokus: Kacheln per Drag & Drop innerhalb des Teilbaums umhängen; Personen ohne Stelle kommen in Pool 1 (Verbleib ungeklärt) oder Pool 2 (Übergang § 613a).'
+                              : 'Kacheln per Drag & Drop umhängen; Personen ohne Stelle kommen in Pool 1 (Verbleib ungeklärt) oder Pool 2 (Übergang § 613a).'
                           }
                           collapsed={sollCollapsed}
                           onCollapsedChange={setSollCollapsed}
@@ -1590,8 +1819,15 @@ export default function App() {
                           releasableNodeId={releasableNodeId}
                           releasableOccupant={releasableOccupant}
                           draggedPerson={draggedPoolPerson}
+                          targets={view.poolTargets}
                           onDragPerson={setDraggedPoolPerson}
-                          onDropNode={(nodeId, occupantIndex) => confirmRelease(nodeId, 'VACATE', occupantIndex)}
+                          onDropNode={(nodeId, occupantIndex, transfer) =>
+                            confirmRelease(nodeId, 'VACATE', occupantIndex, transfer)
+                          }
+                          onMove={movePool}
+                          onObject={objectInPool}
+                          onConsent={consentInPool}
+                          onTarget={targetInPool}
                           onAssign={setAssignRequest}
                           onDismiss={dismissPoolPerson}
                         />
@@ -1648,6 +1884,9 @@ export default function App() {
       )}
       {splitOpen && masterState && (
         <SplitDialog state={masterState} onConfirm={confirmSplit} onClose={() => setSplitOpen(false)} />
+      )}
+      {carveOutOpen && masterState && (
+        <CarveOutDialog state={masterState} onConfirm={confirmCarveOut} onClose={() => setCarveOutOpen(false)} />
       )}
       {preview !== null && <DocumentViewerModal meta={meta} markdown={preview} onClose={() => setPreview(null)} />}
     </div>

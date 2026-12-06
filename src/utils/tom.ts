@@ -290,6 +290,28 @@ export function capabilityHeads(ist: OrgTree, capabilities: readonly TomCapabili
   return result
 }
 
+/**
+ * Stellen des IST, die laut SOLL-TOM im Betriebsübergang (§ 613a BGB) übergehen bzw. netto wegfallen: dieselbe Zuordnung
+ * der Stellen nach den Mengen Verbleib, Übergang und Abbau wie bei der Ableitung des SOLL (`applyTomToSoll`: besetzte vor
+ * vakanten, dann die Reihenfolge im Organigramm). Das betrifft Stellen, nicht Personen. Schlüssel sind die Stellen-IDs.
+ */
+export function capabilityPositionSets(
+  ist: OrgTree,
+  capabilities: readonly TomCapability[],
+): { transfer: Set<string>; cut: Set<string> } {
+  const nodes = indexTree(ist)
+  const claimed = new Set<string>()
+  const transferIds = new Set<string>()
+  const cutIds = new Set<string>()
+  for (const capability of capabilities) {
+    const positions = positionsOf(capability, nodes, claimed)
+    const { transfer, cut } = allocate(positions, capability.sollKeepFte, capability.sollTransferFte)
+    for (const node of transfer) transferIds.add(node.id)
+    for (const node of cut) cutIds.add(node.id)
+  }
+  return { transfer: transferIds, cut: cutIds }
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // FTE-Bilanz
 

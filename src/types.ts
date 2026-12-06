@@ -72,6 +72,13 @@ export interface EmployeeNode {
    * Auswertungen ist `getNodeOccupants` in utils/occupancy.ts.
    */
   occupants?: PositionOccupant[]
+  /**
+   * Besetzungsvorschläge (§ 613a-Zuordnung) für eine vakante oder teilvakante Stelle, z. B. aus dem Übergangs-Export für
+   * einen neuen Arbeitgeber (utils/carveOut.ts). Ein Vorschlag besetzt die Stelle nicht und ändert keinen Befund; er
+   * lässt sich übernehmen (utils/pool.ts, `acceptSuggestedOccupant`). Nur gesetzt, wenn es Vorschläge gibt; wer die
+   * Stelle bereits besetzt, steht nicht mehr darin.
+   */
+  suggestedOccupants?: PositionOccupant[]
   /** Eingruppierung; null = keine Angabe (z. B. AT) */
   grade: number | null
   location: LocationCode
@@ -89,9 +96,17 @@ export interface EmployeeNode {
 export type OrgTree = EmployeeNode[]
 
 /**
- * Person im Mitarbeiter-Pool des SOLL: Sie hat dort keine Planstelle mehr, ihr Verbleib ist ungeklärt. Die Angaben zur
- * bisherigen Stelle sind eine Momentaufnahme: Der Pool bleibt aussagekräftig, auch wenn die Stelle im SOLL entfallen ist
- * oder neu besetzt wird.
+ * Stand der Unterrichtung und Zustimmung bei einem Betriebsübergang (§ 613a BGB) für eine Person in Pool 2:
+ * `pending` = offen (Standard, auch bei fehlender Angabe), `no_objection` = kein Widerspruch, `consented` = Zustimmung
+ * erteilt. Ein Widerspruch (§ 613a Abs. 6 BGB) ist kein Stand, sondern verschiebt die Person nach Pool 1 (`objected613a`).
+ */
+export type TransferConsent = 'pending' | 'no_objection' | 'consented'
+
+/**
+ * Person im Mitarbeiter-Pool des SOLL: Sie hat dort keine Planstelle mehr. Der Mitarbeiter-Pool besteht aus zwei
+ * getrennten Pools: Pool 1 (`transfer` fehlt): ohne Stelle, Verbleib ungeklärt (Alt-Arbeitgeber), Pool 2
+ * (`transfer === true`): Übergang zum neuen Arbeitgeber (§ 613a BGB). Die Angaben zur bisherigen Stelle sind eine
+ * Momentaufnahme: Der Pool bleibt aussagekräftig, auch wenn die Stelle im SOLL entfallen ist oder neu besetzt wird.
  */
 export interface PoolPerson {
   /** Bisherige Stelle der Person (im IST, sonst im SOLL); leer, wenn unbekannt */
@@ -111,11 +126,21 @@ export interface PoolPerson {
   /** Hinweis zum Grund, z. B. aus der TOM-Planung: Abbau, Übergang, Neubewerbung; erscheint im Pool und in der Vorlage */
   note?: string
   /**
-   * Die Person geht nach der Planung im Betriebsübergang (§ 613a BGB) an eine andere Gesellschaft über. Sie liegt im Pool,
-   * weil sie im SOLL keine Planstelle hat, zählt aber weder als Verbleibsanfrage noch für die Weiterbeschäftigungsprüfung:
-   * Ein Übergang ist kein Personalabbau.
+   * Die Person geht nach der Planung im Betriebsübergang (§ 613a BGB) an eine andere Gesellschaft über (Pool 2). Sie liegt
+   * im Pool, weil sie im SOLL keine Planstelle hat, zählt aber weder als Verbleibsanfrage noch für die
+   * Weiterbeschäftigungsprüfung: Ein Übergang ist kein Personalabbau. Fehlt die Angabe, liegt die Person in Pool 1.
    */
   transfer?: boolean
+  /** Pool 2: Stand der Unterrichtung bzw. Zustimmung; fehlt die Angabe, gilt `pending` */
+  transferConsent?: TransferConsent
+  /**
+   * Die Person hat dem Übergang ihres Arbeitsverhältnisses widersprochen (§ 613a Abs. 6 BGB) und ist deshalb von Pool 2
+   * nach Pool 1 gewechselt: Sie bleibt beim Alt-Arbeitgeber, ihr Verbleib ist ungeklärt, und sie zählt bei den
+   * Verbleibsanfragen (§ 111 BetrVG) und für die Weiterbeschäftigung (§ 102 Abs. 3 Nr. 3 BetrVG) mit.
+   */
+  objected613a?: boolean
+  /** Pool 2: geplante Zielstelle beim neuen Arbeitgeber (Stellen-ID); Grundlage für den Übergangs-Export (carveOut.ts) */
+  suggestedTargetId?: string
 }
 
 export type TransferReason = 'MANAGER_WECHSEL' | 'ABTEILUNGS_WECHSEL' | 'STANDORT_WECHSEL' | 'STELLEN_WECHSEL'
@@ -226,8 +251,14 @@ export interface PoolFinding extends FindingBase {
   oldLocation: string
   oldDepartment: string
   isInternal: boolean
-  /** Nur gesetzt, wenn die Person im Betriebsübergang übergeht: keine Verbleibsanfrage, siehe PoolPerson.transfer */
+  /** Nur gesetzt, wenn die Person im Betriebsübergang übergeht (Pool 2): keine Verbleibsanfrage, siehe PoolPerson.transfer */
   transfer?: boolean
+  /** Pool 2: Stand der Unterrichtung bzw. Zustimmung, siehe PoolPerson.transferConsent */
+  transferConsent?: TransferConsent
+  /** Pool 1: Die Person hat dem Übergang widersprochen (§ 613a Abs. 6 BGB), siehe PoolPerson.objected613a */
+  objected613a?: boolean
+  /** Pool 2: geplante Zielstelle beim neuen Arbeitgeber, siehe PoolPerson.suggestedTargetId */
+  suggestedTargetId?: string
   /** Nur gesetzt mit Hinweis zum Grund, siehe PoolPerson.note */
   note?: string
 }
@@ -274,6 +305,17 @@ export type DiffFinding =
   | PoolFinding
 
 export type FindingKind = DiffFinding['kind']
+
+/**
+ * Besetzung der übertragenen Stellen im Übergangs-Export für einen neuen Arbeitgeber (utils/carveOut.ts):
+ * - `assigned`: die Stellen gehen direkt mit den besetzten Personen über (§ 613a BGB)
+ * - `vacantWithSuggestion`: formale Vakanzen (§ 93 BetrVG) mit den bisherigen Personen als Besetzungsvorschlag
+ * - `vacantClean`: nur unbesetzte Planstellen ohne Namen und ohne Vorschlag (freie Ausschreibung)
+ */
+export type CarveOutOccupancyMode = 'assigned' | 'vacantWithSuggestion' | 'vacantClean'
+
+/** Welche Pool-Personen der Übergangs-Export einbezieht: Pool 2 (Übergang), beide Pools oder keine. */
+export type CarveOutPoolScope = 'transferPool' | 'allPools' | 'none'
 
 export interface DiffResult {
   /** In SOLL-Baumreihenfolge, entfallene Stellen und Personen im Mitarbeiter-Pool am Ende */
@@ -334,6 +376,11 @@ export interface MeetingMeta {
   meetingDate: string
   /** Tagesordnungspunkt, z. B. '4.1 Reorganisation Business Services' */
   agendaItem: string
+  /**
+   * Übergangsmandat (§ 21a BetrVG, bis zu 6 Monate): Der Betriebsrat nimmt die Beteiligungsrechte für einen abgespaltenen
+   * Betriebsteil wahr, z. B. beim neuen Arbeitgeber ohne bestehendes IST. Optional; fehlt die Angabe, gilt „nein“.
+   */
+  transitionMandate?: boolean
 }
 
 /**

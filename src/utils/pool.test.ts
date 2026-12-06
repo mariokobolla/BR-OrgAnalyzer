@@ -1,7 +1,21 @@
 import { describe, expect, it } from 'vitest'
 import type { EmployeeNode, OrgTree, PoolPerson } from '../types.ts'
-import { analyzeDiff, checkContinuedEmployment, isVacant } from './betrvg.ts'
-import { assignPoolPerson, dismissPoolPerson, reconcilePool, releasePerson, type PlanState } from './pool.ts'
+import { analyzeDiff, checkContinuedEmployment, countStaffReduction, isVacant } from './betrvg.ts'
+import { occupancyOf } from './occupancy.ts'
+import {
+  acceptSuggestedOccupant,
+  assignPoolPerson,
+  dismissPoolPerson,
+  moveToRetentionPool,
+  moveToTransferPool,
+  objectToTransfer,
+  reconcilePool,
+  releasePerson,
+  setSuggestedTarget,
+  setTransferConsent,
+  splitPool,
+  type PlanState,
+} from './pool.ts'
 import { parseQuickInput } from './quickInput.ts'
 import { flattenTree } from './tree.ts'
 import { addNode, moveNode, updateNode } from './treeEdit.ts'
@@ -357,5 +371,200 @@ describe('Pool bei mehreren Besetzungen je Stelle (n:1)', () => {
     expect(checkContinuedEmployment(findings, step3.soll)?.detail).toBe(
       '1 Mitarbeitende ohne Planstelle im Pool gegenüber 1 unbesetzten Vakanz und 2 Teilvakanzen (freier Stellenanteil) im SOLL.',
     )
+  })
+})
+
+describe('Zwei Pools: Pool 1 (Verbleib ungeklärt) und Pool 2 (Übergang § 613a BGB)', () => {
+  /** SOLL mit einer zusätzlichen Vakanz P008, damit Personen in Pool 1 den Weiterbeschäftigungs-Hinweis auslösen können */
+  const WITH_VACANCY = addNode(IST, 'P002', 'P008', {
+    name: '',
+    title: 'Sachbearbeiter/in',
+    grade: 9,
+    location: 'FRA',
+    department: '',
+    isInternal: true,
+  })
+  const findings = (state: PlanState) => analyzeDiff(IST, state.soll, state.sollPool).findings
+  const inquiries = (state: PlanState) => countStaffReduction(findings(state), IST)
+  const hint = (state: PlanState) => checkContinuedEmployment(findings(state), state.soll)
+  /** Carla verlässt ihre Stelle und liegt in Pool 1 bzw. – mit `transfer` – in Pool 2 */
+  const released = (transfer: boolean) => releasePerson(start(WITH_VACANCY), 'P003', 'VACATE', IST, undefined, transfer)
+  const IN_POOL_2: PoolPerson = { ...CARLA, transfer: true }
+  const SUGGESTION = { name: 'Carla', personnelNumber: 'b10003', fte: 1, isInternal: true }
+  const suggestions = (state: PlanState, id: string) => node(state.soll, id).suggestedOccupants
+
+  it('legt beim Lösen wahlweise in Pool 2 (Übergang § 613a): mit Kennzeichen, ohne Wirkung beim Austritt', () => {
+    expect(released(true).sollPool).toEqual([IN_POOL_2])
+    expect(released(false).sollPool).toEqual([CARLA])
+    expect(releasePerson(start(), 'P004', 'DISSOLVE', IST, undefined, true).sollPool).toMatchObject([
+      { name: 'David', transfer: true },
+    ])
+    expect(releasePerson(start(), 'P003', 'REMOVE', IST, undefined, true).sollPool).toEqual([])
+  })
+
+  it('trennt den Pool in Pool 1 (auch mit Widerspruch) und Pool 2 und behält die Position im gemeinsamen Pool', () => {
+    const pool: PoolPerson[] = [CARLA, { ...CARLA, name: 'David', transfer: true }, { ...CARLA, name: 'Emil', objected613a: true }]
+    const { retention, transfer } = splitPool(pool)
+
+    expect(retention.map((entry) => [entry.person.name, entry.index])).toEqual([
+      ['Carla', 0],
+      ['Emil', 2],
+    ])
+    expect(transfer.map((entry) => [entry.person.name, entry.index])).toEqual([['David', 1]])
+    expect(splitPool([])).toEqual({ retention: [], transfer: [] })
+  })
+
+  it('zählt Pool 2 nicht als Personalabbau und löst keinen Weiterbeschäftigungs-Hinweis aus; Pool 1 zählt voll', () => {
+    expect(inquiries(released(false))).toBe(1)
+    expect(hint(released(false))?.poolPersons).toBe(1)
+
+    expect(inquiries(released(true))).toBe(0)
+    expect(hint(released(true))).toBeNull()
+  })
+
+  it('Widerspruch nach § 613a Abs. 6 BGB: Die Person wechselt nach Pool 1 und zählt sofort bei § 111 und § 102 mit', () => {
+    const before = setSuggestedTarget(setTransferConsent(released(true), 0, 'no_objection'), 0, 'P003')
+    expect(before.sollPool).toEqual([{ ...IN_POOL_2, transferConsent: 'no_objection', suggestedTargetId: 'P003' }])
+    expect(inquiries(before)).toBe(0)
+
+    const objected = objectToTransfer(before, 0)
+
+    // Status und Zielstelle beim neuen Arbeitgeber entfallen, der Widerspruch ist vermerkt.
+    expect(objected.sollPool).toEqual([{ ...CARLA, objected613a: true }])
+    expect(objected.soll).toBe(before.soll)
+    expect(splitPool(objected.sollPool).retention).toHaveLength(1)
+    expect(inquiries(objected)).toBe(1)
+    expect(hint(objected)?.detail).toBe(
+      '1 Mitarbeitende ohne Planstelle im Pool gegenüber 3 unbesetzten Vakanzen im SOLL.',
+    )
+    expect(findings(objected).find((finding) => finding.kind === 'VERBLEIB_POOL')).toMatchObject({
+      personName: 'Carla',
+      objected613a: true,
+    })
+    expect(findings(objected).find((finding) => finding.kind === 'VERBLEIB_POOL')).not.toHaveProperty('transfer')
+  })
+
+  it('verschiebt zwischen den Pools: nach Pool 2 entfällt ein Widerspruch, zurück nach Pool 1 entfallen Status und Zielstelle', () => {
+    const objected = objectToTransfer(released(true), 0)
+
+    const back = moveToTransferPool(objected, 0)
+    expect(back.sollPool).toEqual([IN_POOL_2])
+    expect(inquiries(back)).toBe(0)
+
+    const planned = setSuggestedTarget(setTransferConsent(back, 0, 'consented'), 0, 'P003')
+    const retained = moveToRetentionPool(planned, 0)
+    expect(retained.sollPool).toEqual([CARLA])
+    expect(retained.sollPool[0]).not.toHaveProperty('objected613a')
+    expect(inquiries(retained)).toBe(1)
+  })
+
+  it('lässt den Stand unverändert, wenn die Person im anderen Pool liegt oder es sie nicht gibt', () => {
+    const pool1 = released(false)
+    const pool2 = released(true)
+
+    expect(moveToTransferPool(pool2, 0)).toBe(pool2)
+    expect(moveToRetentionPool(pool1, 0)).toBe(pool1)
+    expect(objectToTransfer(pool1, 0)).toBe(pool1)
+    expect(setTransferConsent(pool1, 0, 'consented')).toBe(pool1)
+    expect(setSuggestedTarget(pool1, 0, 'P003')).toBe(pool1)
+    for (const index of [1, -1, 0.5]) {
+      expect(moveToTransferPool(pool1, index)).toBe(pool1)
+      expect(moveToRetentionPool(pool2, index)).toBe(pool2)
+      expect(objectToTransfer(pool2, index)).toBe(pool2)
+    }
+  })
+
+  it('setzt Stand der Unterrichtung und Zielstelle nur in Pool 2; „offen“ ist der Standard und wird nicht gespeichert', () => {
+    const pool2 = released(true)
+    const consented = setTransferConsent(pool2, 0, 'consented')
+
+    expect(consented.sollPool[0].transferConsent).toBe('consented')
+    expect(setTransferConsent(consented, 0, 'consented')).toBe(consented)
+    expect(setTransferConsent(consented, 0, 'pending').sollPool[0]).not.toHaveProperty('transferConsent')
+    expect(setTransferConsent(pool2, 0, 'pending')).toBe(pool2)
+
+    const targeted = setSuggestedTarget(pool2, 0, ' P003 ')
+    expect(targeted.sollPool[0].suggestedTargetId).toBe('P003')
+    expect(setSuggestedTarget(targeted, 0, 'P003')).toBe(targeted)
+    expect(setSuggestedTarget(targeted, 0, '').sollPool[0]).not.toHaveProperty('suggestedTargetId')
+    expect(setSuggestedTarget(pool2, 0, undefined)).toBe(pool2)
+  })
+
+  describe('acceptSuggestedOccupant: Besetzungsvorschlag übernehmen', () => {
+    /** Carla liegt im Pool; P006 und P003 (ihre alte Stelle) tragen sie als Vorschlag */
+    const planned = (transfer: boolean): PlanState => {
+      const pooled = releasePerson(start(), 'P003', 'VACATE', IST, undefined, transfer)
+      const soll = updateNode(updateNode(pooled.soll, 'P006', { suggestedOccupants: [SUGGESTION] }), 'P003', {
+        suggestedOccupants: [{ ...SUGGESTION, fte: 0.5 }],
+      })
+      return { soll, sollPool: pooled.sollPool }
+    }
+
+    it('besetzt die Stelle mit der vorgeschlagenen Person; sie verlässt Pool 1 bzw. Pool 2 und alle Vorschläge', () => {
+      for (const transfer of [false, true]) {
+        const state = planned(transfer)
+        expect(suggestions(state, 'P006')).toEqual([SUGGESTION])
+        expect(state.sollPool).toHaveLength(1)
+
+        const next = acceptSuggestedOccupant(state, 'P006', 0)
+
+        expect(node(next.soll, 'P006')).toMatchObject({ name: 'Carla', personnelNumber: 'b10003', isInternal: true, title: 'Senior Analyst' })
+        expect(node(next.soll, 'P006')).not.toHaveProperty('suggestedOccupants')
+        expect(node(next.soll, 'P003')).not.toHaveProperty('suggestedOccupants')
+        expect(next.sollPool).toEqual([])
+        // Stelle, Titel und Grade bleiben die ausgeschriebene Stelle: Der Vergleich meldet einen Stellenwechsel.
+        expect(findings(next).filter((finding) => finding.nodeId === 'P006').map((finding) => finding.kind)).toEqual([
+          'VERSETZUNG_99',
+          'HOEHERGRUPPIERUNG',
+        ])
+      }
+    })
+
+    it('besetzt auch mit einer Person, die in keinem Pool liegt, und lässt den Pool unberührt', () => {
+      const FIONA = { name: 'Fiona Neu', fte: 1, isInternal: true }
+      const state = start(updateNode(IST, 'P006', { suggestedOccupants: [FIONA] }), [CARLA])
+      const next = acceptSuggestedOccupant(state, 'P006', 0)
+
+      expect(node(next.soll, 'P006')).toMatchObject({ name: 'Fiona Neu' })
+      expect(next.sollPool).toEqual([CARLA])
+    })
+
+    it('übernimmt den Anteil der Person, höchstens die freie Kapazität; ein Rest bleibt als Teilvakanz offen', () => {
+      const part = updateNode(IST, 'P006', {
+        fte: 0.6,
+        suggestedOccupants: [{ name: 'Fiona Neu', fte: 1, isInternal: true }],
+      })
+      const capped = acceptSuggestedOccupant(start(part), 'P006', 0)
+      expect(occupancyOf(node(capped.soll, 'P006'))).toMatchObject({ capacity: 0.6, occupiedFte: 0.6, remainingFte: 0, headcount: 1 })
+
+      const shared = updateNode(
+        updateNode(IST, 'P003', { occupants: [{ name: 'Laura Hoffmann', fte: 0.6, isInternal: true }] }),
+        'P003',
+        { suggestedOccupants: [{ name: 'Jonas Richter', fte: 0.4, isInternal: true }] },
+      )
+      const filled = acceptSuggestedOccupant(start(shared), 'P003', 0)
+      expect((node(filled.soll, 'P003').occupants ?? []).map((person) => [person.name, person.fte])).toEqual([
+        ['Laura Hoffmann', 0.6],
+        ['Jonas Richter', 0.4],
+      ])
+      expect(node(filled.soll, 'P003')).not.toHaveProperty('suggestedOccupants')
+    })
+
+    it('lässt den Stand unverändert: ohne freie Kapazität, bei unbekanntem Vorschlag oder wenn die Person schon sitzt', () => {
+      const FIONA = { name: 'Fiona Neu', fte: 1, isInternal: true }
+      const full = start(updateNode(IST, 'P004', { suggestedOccupants: [FIONA] }))
+      expect(acceptSuggestedOccupant(full, 'P004', 0)).toBe(full)
+
+      const open = start(updateNode(IST, 'P006', { suggestedOccupants: [FIONA] }))
+      for (const index of [1, -1, 0.5]) expect(acceptSuggestedOccupant(open, 'P006', index)).toBe(open)
+      expect(acceptSuggestedOccupant(open, 'P999', 0)).toBe(open)
+      expect(acceptSuggestedOccupant(open, 'P002', 0)).toBe(open)
+
+      // Carla sitzt im SOLL auf P003: Der Vorschlag für P006 lässt sich nicht übernehmen, auch nicht mit nur der Personalnummer.
+      const seated = start(updateNode(IST, 'P006', { suggestedOccupants: [SUGGESTION] }))
+      expect(acceptSuggestedOccupant(seated, 'P006', 0)).toBe(seated)
+      const byNumber = start(updateNode(IST, 'P006', { suggestedOccupants: [{ name: 'C. Andere', personnelNumber: 'B10003', fte: 1, isInternal: true }] }))
+      expect(acceptSuggestedOccupant(byNumber, 'P006', 0)).toBe(byNumber)
+    })
   })
 })

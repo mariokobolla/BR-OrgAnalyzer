@@ -1,8 +1,19 @@
-import type { EmployeeNode, MeetingMeta, OrgTree, PoolPerson, PositionOccupant, TomCapability } from '../types.ts'
+import type {
+  CarveOutOccupancyMode,
+  CarveOutPoolScope,
+  EmployeeNode,
+  MeetingMeta,
+  OrgTree,
+  PoolPerson,
+  PositionOccupant,
+  TomCapability,
+  TransferConsent,
+} from '../types.ts'
 import { isVacant, normalizeLocation } from './betrvg.ts'
 import { FTE_MAX, FTE_MIN, formatFte, isValidFte, normalizeFte, roundFte } from './fte.ts'
 import { EMPTY_META, ISO_DATE, fileNameSlug, todayIso } from './meetingDocument.ts'
 import { hasOccupantIdentity } from './occupancy.ts'
+import { TRANSFER_CONSENT_VALUES } from './pool.ts'
 import { STRUCTURE_ROLES, parseStructureRole } from './structureRole.ts'
 import { buildTree, type NodeRecord } from './treeEdit.ts'
 
@@ -26,13 +37,17 @@ import { buildTree, type NodeRecord } from './treeEdit.ts'
  * `scope` ist optional und kennzeichnet einen Teilstand (siehe xmlMerge.ts): `type="partial"` mit der Wurzel des
  * herausgeschnittenen Teilbaums (`rootId`), ihrer Führungskraft im Gesamtstand (`anchorParentId`, fehlt bei einer Wurzel der
  * obersten Ebene) und ihrer wirksamen Abteilung. Ohne `scope` (und bei `type="full"`) enthält die Datei den Gesamtstand.
+ * `type="carveout"` kennzeichnet den Übergangs-Export für einen neuen Arbeitgeber (siehe carveOut.ts): leeres IST, die
+ * übertragenen Stellen im SOLL, dazu `occupancyMode`, `poolScope` und `includeCutPositions` als Angaben zur Erzeugung.
  * Ältere Dateien kennen das Element nicht; Programme, die es nicht kennen, überlesen es und öffnen den Teilstand wie
  * einen eigenen Datenstand.
  *
  * Die Unterstellung ergibt sich aus der Schachtelung der `node`-Elemente. Optionale Angaben stehen nur, wenn sie gesetzt
- * sind (Personalnummer, Strukturrolle, Stellenanteil unter 1,0, Stellenkapazität, Hinweis, Übergang). Teilen sich
- * mehrere Personen eine Stelle (n:1), stehen sie als `<occupant name="…" fte="0.6" …/>` unter dem `node`; bei einer
- * Person bleibt das kompakte Format. Ältere Dateien ohne `tom` oder `sollPool` öffnen mit leerem TOM bzw. Pool.
+ * sind (Personalnummer, Strukturrolle, Stellenanteil unter 1,0, Stellenkapazität, Hinweis, Übergang, Zustimmung,
+ * Widerspruch, Zielstelle, Übergangsmandat). Teilen sich mehrere Personen eine Stelle (n:1), stehen sie als
+ * `<occupant name="…" fte="0.6" …/>` unter dem `node`; bei einer Person bleibt das kompakte Format. Besetzungsvorschläge
+ * (§ 613a-Zuordnung) einer vakanten Stelle stehen als `<suggestedOccupant …/>` unter dem `node`. Ältere Dateien ohne
+ * `tom` oder `sollPool` öffnen mit leerem TOM bzw. Pool.
  */
 
 /** Version des XML-Formats (die Markdown-Vorlage trägt ihre eigene `format_version`). */
@@ -41,17 +56,24 @@ export const XML_FORMAT_VERSION = 2
 const ROOT = 'brOrgBoard'
 
 /**
- * Umfang einer XML-Datei: der Gesamtstand oder ein Teilstand (Teilbaum mit zugehörigen Funktionsblöcken und Pool-Personen),
- * der sich später in den Gesamtstand zurückführen lässt (`planXmlMerge` in xmlMerge.ts). Ohne Angabe gilt der Gesamtstand.
+ * Umfang einer XML-Datei: der Gesamtstand, ein Teilstand (Teilbaum mit zugehörigen Funktionsblöcken und Pool-Personen),
+ * der sich später in den Gesamtstand zurückführen lässt (`planXmlMerge` in xmlMerge.ts), oder ein Übergangs-Export für
+ * einen neuen Arbeitgeber (`extractCarveOutState` in carveOut.ts). Ohne Angabe gilt der Gesamtstand.
  */
 export interface XmlScope {
-  type: 'full' | 'partial'
+  type: 'full' | 'partial' | 'carveout'
   /** Wurzel des Teilbaums; nur bei `partial` */
   rootId?: string
   /** Führungskraft der Wurzel im Gesamtstand (der Anker); fehlt bei einer Wurzel der obersten Ebene */
   anchorParentId?: string
   /** Wirksame Abteilung der Wurzel; ordnet Funktionsblöcke ohne Stellen zu */
   department?: string
+  /** Nur bei `carveout`: Besetzung der übertragenen Stellen */
+  occupancyMode?: CarveOutOccupancyMode
+  /** Nur bei `carveout`: einbezogene Pool-Personen */
+  poolScope?: CarveOutPoolScope
+  /** Nur bei `carveout`: auch gestrichene (nicht übergehende) Stellen wurden übernommen */
+  includeCutPositions?: boolean
 }
 
 /** Der gesamte Datenstand einer Sitzung. */
@@ -108,6 +130,15 @@ function element(doc: XMLDocument, name: string, attributes: Attributes = {}, te
   return created
 }
 
+function occupantElement(doc: XMLDocument, tag: 'occupant' | 'suggestedOccupant', person: PositionOccupant): Element {
+  return element(doc, tag, {
+    personnelNumber: person.personnelNumber,
+    name: person.name,
+    fte: person.fte,
+    isInternal: person.isInternal,
+  })
+}
+
 function nodeElement(doc: XMLDocument, node: EmployeeNode): Element {
   const created = element(doc, 'node', {
     id: node.id,
@@ -123,16 +154,9 @@ function nodeElement(doc: XMLDocument, node: EmployeeNode): Element {
     structureRole: node.structureRole,
   })
   // Mehrere Personen auf einer Stelle (n:1): je eine Besetzung; bei einer Person bleibt das kompakte Format.
-  for (const person of node.occupants ?? []) {
-    created.appendChild(
-      element(doc, 'occupant', {
-        personnelNumber: person.personnelNumber,
-        name: person.name,
-        fte: person.fte,
-        isInternal: person.isInternal,
-      }),
-    )
-  }
+  for (const person of node.occupants ?? []) created.appendChild(occupantElement(doc, 'occupant', person))
+  // Besetzungsvorschläge (§ 613a-Zuordnung) stehen nur an Stellen, die einen haben.
+  for (const person of node.suggestedOccupants ?? []) created.appendChild(occupantElement(doc, 'suggestedOccupant', person))
   for (const child of node.children) created.appendChild(nodeElement(doc, child))
   return created
 }
@@ -159,6 +183,10 @@ function poolElement(doc: XMLDocument, pool: readonly PoolPerson[]): Element {
         fte: person.fte,
         note: person.note,
         transfer: person.transfer ? true : undefined,
+        // „pending“ ist der Standard und steht nicht in der Datei.
+        transferConsent: person.transferConsent === 'pending' ? undefined : person.transferConsent,
+        objected613a: person.objected613a ? true : undefined,
+        suggestedTargetId: person.suggestedTargetId,
       }),
     )
   }
@@ -194,6 +222,9 @@ function scopeElement(doc: XMLDocument, scope: XmlScope): Element {
     rootId: scope.rootId,
     anchorParentId: scope.anchorParentId,
     department: scope.department,
+    occupancyMode: scope.occupancyMode,
+    poolScope: scope.poolScope,
+    includeCutPositions: scope.includeCutPositions ? true : undefined,
   })
 }
 
@@ -220,6 +251,8 @@ export function exportToXml(state: XmlBoardState, options: { createdAt?: string 
   meta.appendChild(element(doc, 'fachbereich', {}, state.meta.division))
   meta.appendChild(element(doc, 'sitzungsdatum', {}, state.meta.meetingDate))
   meta.appendChild(element(doc, 'top', {}, state.meta.agendaItem))
+  // Nur beim Übergangsmandat (§ 21a BetrVG): Dateien ohne dieses Element bleiben unverändert.
+  if (state.meta.transitionMandate) meta.appendChild(element(doc, 'uebergangsmandat', {}, 'true'))
 
   root.appendChild(meta)
   if (state.scope) root.appendChild(scopeElement(doc, state.scope))
@@ -283,12 +316,16 @@ function readShare(value: string, where: string, name: string, fallback?: number
   return roundFte(number)
 }
 
-/** Besetzungen einer Stelle (n:1); ältere Dateien kennen sie nicht (`undefined`). */
-function readOccupants(item: Element, where: string): PositionOccupant[] | undefined {
-  const occupants = childElements(item, 'occupant')
+/** Besetzungen einer Stelle (n:1) bzw. ihre Besetzungsvorschläge; ältere Dateien kennen sie nicht (`undefined`). */
+function readOccupants(
+  item: Element,
+  where: string,
+  tag: 'occupant' | 'suggestedOccupant' = 'occupant',
+): PositionOccupant[] | undefined {
+  const occupants = childElements(item, tag)
   if (occupants.length === 0) return undefined
   return occupants.map((occupant, index): PositionOccupant => {
-    const label = `${where}, Besetzung ${index + 1}`
+    const label = `${where}, ${tag === 'occupant' ? 'Besetzung' : 'Besetzungsvorschlag'} ${index + 1}`
     const name = attribute(occupant, 'name')
     const personnelNumber = attribute(occupant, 'personnelNumber')
     if (!hasOccupantIdentity({ name, personnelNumber })) throw new Error(`${label}: Name oder Personalnummer fehlt.`)
@@ -326,6 +363,7 @@ function readOrg(section: Element | undefined, key: string): OrgTree {
       const fte = readFte(attribute(item, 'fte'), where)
       const positionCapacity = readShare(attribute(item, 'positionCapacity'), where, 'positionCapacity')
       const occupants = readOccupants(item, where)
+      const suggestedOccupants = readOccupants(item, where, 'suggestedOccupant')
       const personnelNumber = attribute(item, 'personnelNumber')
       records.push({
         id,
@@ -336,6 +374,7 @@ function readOrg(section: Element | undefined, key: string): OrgTree {
         ...(fte === undefined ? {} : { fte }),
         ...(positionCapacity === undefined ? {} : { positionCapacity }),
         ...(occupants === undefined ? {} : { occupants }),
+        ...(suggestedOccupants === undefined ? {} : { suggestedOccupants }),
         grade: readGrade(attribute(item, 'grade'), where, 'grade'),
         location: attribute(item, 'location'),
         department: attribute(item, 'department'),
@@ -364,6 +403,13 @@ function readPool(section: Element | undefined): PoolPerson[] {
     if (isVacant({ name, personnelNumber })) throw new Error(`${where}: Name oder Personalnummer fehlt.`)
     const fte = readFte(attribute(item, 'fte'), where)
     const note = attribute(item, 'note')
+    const transfer = readBoolean(attribute(item, 'transfer'), false, where, 'transfer')
+    const consent = attribute(item, 'transferConsent')
+    if (consent !== '' && !TRANSFER_CONSENT_VALUES.includes(consent as TransferConsent)) {
+      throw new Error(`${where}: „transferConsent“ muss ${TRANSFER_CONSENT_VALUES.join(', ')} oder leer sein.`)
+    }
+    const objected = readBoolean(attribute(item, 'objected613a'), false, where, 'objected613a')
+    const suggestedTargetId = attribute(item, 'suggestedTargetId')
     return {
       oldNodeId: attribute(item, 'id'),
       name,
@@ -375,7 +421,11 @@ function readPool(section: Element | undefined): PoolPerson[] {
       isInternal: readBoolean(attribute(item, 'isInternal'), true, where, 'isInternal'),
       ...(fte === undefined ? {} : { fte }),
       ...(note === '' ? {} : { note }),
-      ...(readBoolean(attribute(item, 'transfer'), false, where, 'transfer') ? { transfer: true } : {}),
+      // Zustimmung und Zielstelle gehören zu Pool 2, ein Widerspruch (§ 613a Abs. 6 BGB) zu Pool 1.
+      ...(transfer ? { transfer: true } : {}),
+      ...(transfer && consent !== '' && consent !== 'pending' ? { transferConsent: consent as TransferConsent } : {}),
+      ...(!transfer && objected ? { objected613a: true } : {}),
+      ...(transfer && suggestedTargetId !== '' ? { suggestedTargetId } : {}),
     }
   })
 }
@@ -412,20 +462,49 @@ function readTom(section: Element | undefined): TomCapability[] {
 function readMeta(section: Element | undefined): MeetingMeta {
   if (!section) return { ...EMPTY_META }
   const date = childText(section, 'sitzungsdatum')
+  const mandate = childText(section, 'uebergangsmandat')
   return {
     title: childText(section, 'titel'),
     division: childText(section, 'fachbereich'),
     meetingDate: ISO_DATE.test(date) ? date : '',
     agendaItem: childText(section, 'top'),
+    ...(mandate === 'true' || mandate === '1' ? { transitionMandate: true } : {}),
   }
 }
+
+const CARVE_OUT_OCCUPANCY_MODES: readonly CarveOutOccupancyMode[] = ['assigned', 'vacantWithSuggestion', 'vacantClean']
+const CARVE_OUT_POOL_SCOPES: readonly CarveOutPoolScope[] = ['transferPool', 'allPools', 'none']
 
 /** Umfang der Datei; ohne `scope` (ältere Dateien) gibt es keine Angabe und der Gesamtstand gilt. */
 function readScope(section: Element | undefined): XmlScope | undefined {
   if (!section) return undefined
   const type = attribute(section, 'type') || 'full'
-  if (type !== 'full' && type !== 'partial') throw new Error('Abschnitt „scope“: „type“ muss full oder partial sein.')
+  if (type !== 'full' && type !== 'partial' && type !== 'carveout') {
+    throw new Error('Abschnitt „scope“: „type“ muss full, partial oder carveout sein.')
+  }
   if (type === 'full') return { type: 'full' }
+  if (type === 'carveout') {
+    const occupancyMode = attribute(section, 'occupancyMode')
+    const poolScope = attribute(section, 'poolScope')
+    if (occupancyMode !== '' && !CARVE_OUT_OCCUPANCY_MODES.includes(occupancyMode as CarveOutOccupancyMode)) {
+      throw new Error(`Abschnitt „scope“: „occupancyMode“ muss ${CARVE_OUT_OCCUPANCY_MODES.join(', ')} oder leer sein.`)
+    }
+    if (poolScope !== '' && !CARVE_OUT_POOL_SCOPES.includes(poolScope as CarveOutPoolScope)) {
+      throw new Error(`Abschnitt „scope“: „poolScope“ muss ${CARVE_OUT_POOL_SCOPES.join(', ')} oder leer sein.`)
+    }
+    const includeCutPositions = readBoolean(
+      attribute(section, 'includeCutPositions'),
+      false,
+      'Abschnitt „scope“',
+      'includeCutPositions',
+    )
+    return {
+      type: 'carveout',
+      ...(occupancyMode === '' ? {} : { occupancyMode: occupancyMode as CarveOutOccupancyMode }),
+      ...(poolScope === '' ? {} : { poolScope: poolScope as CarveOutPoolScope }),
+      ...(includeCutPositions ? { includeCutPositions: true } : {}),
+    }
+  }
   const rootId = attribute(section, 'rootId')
   if (rootId === '') throw new Error('Abschnitt „scope“: Bei type="partial" fehlt das Attribut „rootId“.')
   const anchorParentId = attribute(section, 'anchorParentId')

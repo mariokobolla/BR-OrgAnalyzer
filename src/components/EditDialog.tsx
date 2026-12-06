@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
-import { Plus, Trash2, Users } from 'lucide-react'
+import { Lightbulb, Plus, Trash2, Users } from 'lucide-react'
 import type { PositionOccupant, StructureRole } from '../types.ts'
 import { BR_LOCATIONS, isVacancyMarker } from '../utils/betrvg.ts'
 import {
@@ -42,6 +42,8 @@ interface EditDialogProps {
   locationOptions: readonly string[]
   /** ID der Stelle, die die Personalnummer bereits führt (ohne die bearbeitete Stelle); null = frei */
   findPersonnelNumberOwner: (personnelNumber: string) => string | null
+  /** Besetzungsvorschläge (§ 613a-Zuordnung) anzeigen und bearbeiten; gibt es nur im SOLL */
+  allowSuggestions?: boolean
   onSave: (attributes: NodeAttributes, managerId: string | null) => void
   onClose: () => void
 }
@@ -88,6 +90,7 @@ export function EditDialog({
   gradeOptions,
   locationOptions,
   findPersonnelNumberOwner,
+  allowSuggestions = false,
   onSave,
   onClose,
 }: EditDialogProps) {
@@ -110,6 +113,11 @@ export function EditDialog({
   /** Nächste Schlüsselnummer für eine neue Zeile */
   const [rowCounter, setRowCounter] = useState(rows.length)
   const [capacityText, setCapacityText] = useState(() => formatShareInput(positionCapacityOf(initial), 'percent'))
+  /** Besetzungsvorschläge (§ 613a-Zuordnung); der Anteil steht immer in Prozent */
+  const [suggestionRows, setSuggestionRows] = useState<OccupantRow[]>(() =>
+    (initial.suggestedOccupants ?? []).map((person, index) => occupantRow(index, person, 'percent')),
+  )
+  const [suggestionCounter, setSuggestionCounter] = useState(suggestionRows.length)
 
   useEffect(() => {
     const dialog = dialogRef.current
@@ -163,6 +171,35 @@ export function EditDialog({
   const overbooked = occupiedFte > capacityFte
   const freeFte = sumFte([capacityFte, -occupiedFte])
 
+  // Besetzungsvorschläge: Nur Zeilen mit Name oder Personalnummer zählen; ein ungültiger Anteil sperrt das Übernehmen.
+  const filledSuggestions = suggestionRows.filter((row) =>
+    hasOccupantIdentity({ name: row.name.trim(), personnelNumber: row.personnelNumber }),
+  )
+  const suggestionError = (row: OccupantRow): string | null =>
+    hasOccupantIdentity({ name: row.name.trim(), personnelNumber: row.personnelNumber }) &&
+    parseShareInput(row.share, 'percent') === undefined
+      ? 'Der Anteil muss in Prozent (10 bis 100 %) angegeben werden.'
+      : null
+  const suggestionsInvalid = allowSuggestions && suggestionRows.some((row) => suggestionError(row) !== null)
+  const suggestionPatch = (): { suggestedOccupants?: PositionOccupant[] } => {
+    if (!allowSuggestions) return {}
+    const suggestions: PositionOccupant[] = filledSuggestions.map((row) => ({
+      name: row.name.trim(),
+      ...(row.personnelNumber.trim() === '' ? {} : { personnelNumber: row.personnelNumber.trim() }),
+      fte: parseShareInput(row.share, 'percent')!,
+      isInternal: row.isInternal,
+    }))
+    return { suggestedOccupants: suggestions.length > 0 ? suggestions : undefined }
+  }
+
+  const updateSuggestion = (key: number, patch: Partial<OccupantRow>) =>
+    setSuggestionRows((current) => current.map((row) => (row.key === key ? { ...row, ...patch } : row)))
+
+  const addSuggestion = () => {
+    setSuggestionRows((current) => [...current, occupantRow(suggestionCounter, undefined, 'percent')])
+    setSuggestionCounter(suggestionCounter + 1)
+  }
+
   const changeUnit = (next: ShareUnit) => {
     if (next === unit) return
     setRows((current) => current.map((row) => ({ ...row, share: convertShare(row.share, unit, next) })))
@@ -196,6 +233,7 @@ export function EditDialog({
 
   const submit = (event: FormEvent) => {
     event.preventDefault()
+    if (suggestionsInvalid) return
     if (shared) {
       if (sharedInvalid || capacity === undefined) return
       const occupants: PositionOccupant[] = filled.map((row, index) => ({
@@ -214,6 +252,7 @@ export function EditDialog({
           isInternal: occupants.length === 0 ? form.isInternal : occupants.some((person) => person.isInternal),
           positionCapacity: capacity,
           occupants,
+          ...suggestionPatch(),
         },
         managerId,
       )
@@ -228,6 +267,7 @@ export function EditDialog({
         fte: normalizeFte(fteValue),
         positionCapacity: undefined,
         occupants: undefined,
+        ...suggestionPatch(),
       },
       managerId,
     )
@@ -602,6 +642,88 @@ export function EditDialog({
               </div>
             </>
           )}
+
+          {allowSuggestions && (
+            <fieldset className="space-y-2 rounded-lg border border-indigo-200 bg-indigo-50/60 px-3 py-2.5 sm:col-span-2">
+              <legend className="flex items-center gap-1.5 px-1 text-xs font-semibold text-indigo-900">
+                <Lightbulb size={13} aria-hidden />
+                Besetzungsvorschläge (§ 613a-Zuordnung, optional)
+              </legend>
+              <p className={HINT}>
+                Vorgeschlagene Personen für diese Stelle, z. B. beim Übergang zu einem neuen Arbeitgeber. Die Stelle bleibt
+                formal vakant (Ausschreibung § 93 BetrVG), bis ein Vorschlag mit „Vorschlag übernehmen“ besetzt wird.
+              </p>
+              {suggestionRows.length > 0 && (
+                <ul className="space-y-2">
+                  {suggestionRows.map((row, index) => {
+                    const error = suggestionError(row)
+                    const position = index + 1
+                    return (
+                      <li
+                        key={row.key}
+                        className="grid gap-2 sm:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_5.5rem_6.5rem_2rem] sm:items-center"
+                      >
+                        <input
+                          className={INPUT}
+                          value={row.name}
+                          onChange={(event) => updateSuggestion(row.key, { name: event.target.value })}
+                          placeholder="Name"
+                          aria-label={`Name des Besetzungsvorschlags ${position}`}
+                        />
+                        <input
+                          className={INPUT}
+                          value={row.personnelNumber}
+                          onChange={(event) => updateSuggestion(row.key, { personnelNumber: event.target.value })}
+                          placeholder="Personalnummer"
+                          autoComplete="off"
+                          spellCheck={false}
+                          maxLength={32}
+                          aria-label={`Personalnummer des Besetzungsvorschlags ${position}`}
+                        />
+                        <input
+                          type="number"
+                          inputMode="decimal"
+                          step="any"
+                          className={`${INPUT} tabular-nums`}
+                          value={row.share}
+                          onChange={(event) => updateSuggestion(row.key, { share: event.target.value })}
+                          aria-label={`Arbeitszeitanteil des Besetzungsvorschlags ${position} in Prozent`}
+                          aria-invalid={error !== null}
+                        />
+                        <select
+                          className={INPUT}
+                          value={row.isInternal ? 'INT' : 'EXT'}
+                          onChange={(event) => updateSuggestion(row.key, { isInternal: event.target.value === 'INT' })}
+                          aria-label={`Beschäftigung des Besetzungsvorschlags ${position}`}
+                        >
+                          <option value="INT">intern</option>
+                          <option value="EXT">extern</option>
+                        </select>
+                        <button
+                          type="button"
+                          className="grid size-8 cursor-pointer place-items-center rounded text-slate-500 hover:bg-red-50 hover:text-red-700 focus-visible:outline-2 focus-visible:outline-blue-600"
+                          onClick={() => setSuggestionRows((current) => current.filter((candidate) => candidate.key !== row.key))}
+                          aria-label={`Besetzungsvorschlag ${position} entfernen`}
+                          title="Besetzungsvorschlag entfernen"
+                        >
+                          <Trash2 size={15} aria-hidden />
+                        </button>
+                        {error !== null && (
+                          <p role="alert" className="text-xs font-semibold text-red-700 sm:col-span-5">
+                            {error}
+                          </p>
+                        )}
+                      </li>
+                    )
+                  })}
+                </ul>
+              )}
+              <button type="button" className={BUTTON_SMALL} onClick={addSuggestion}>
+                <Plus size={13} aria-hidden />
+                Besetzungsvorschlag hinzufügen (Anteil in %)
+              </button>
+            </fieldset>
+          )}
         </div>
 
         <div className="flex justify-end gap-2 rounded-b-xl border-t border-slate-200 bg-slate-50 px-5 py-3">
@@ -611,7 +733,7 @@ export function EditDialog({
           <button
             type="submit"
             className={BUTTON_PRIMARY}
-            disabled={shared ? sharedInvalid : personnelNumberError !== null || fteError !== null}
+            disabled={(shared ? sharedInvalid : personnelNumberError !== null || fteError !== null) || suggestionsInvalid}
           >
             Übernehmen
           </button>

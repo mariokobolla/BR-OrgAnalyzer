@@ -1,5 +1,5 @@
 import { useMemo, useState, type DragEvent } from 'react'
-import { BookOpen, ChevronDown, ChevronRight, Focus, MapPin, Pencil, Plus, Trash2, UserMinus, UserPlus } from 'lucide-react'
+import { BookOpen, Check, ChevronDown, ChevronRight, Focus, MapPin, Pencil, Plus, Trash2, UserMinus, UserPlus } from 'lucide-react'
 import type { DiffFinding, EmployeeNode, GovernanceFinding, OrgTree } from '../types.ts'
 import { LOCATION_LABELS, displayName } from '../utils/betrvg.ts'
 import type { FindingText } from '../utils/findingText.ts'
@@ -22,6 +22,8 @@ export interface VacancyFilling {
   onDropOnVacancy: (sourceId: string, targetId: string, occupantIndex?: number) => void
   /** Schaltfläche an der Stelle mit freier Kapazität: Person im Dialog wählen (ohne Drag & Drop) */
   onFill: (targetId: string) => void
+  /** „Vorschlag übernehmen“: Besetzungsvorschlag Nr. `suggestionIndex` der Stelle als Besetzung eintragen (§ 613a-Zuordnung) */
+  onAcceptSuggestion?: (targetId: string, suggestionIndex: number) => void
 }
 
 /** Zusammenspiel mit dem Mitarbeiter-Pool unter dem SOLL-Baum; nur dort belegt. */
@@ -428,6 +430,43 @@ export function OrgTreeView({
                     Kapazität von {formatPercent(occupancy.capacity)} – Ziff. 6 Kompetenzordnung
                   </li>
                 )}
+              </ul>
+            )}
+
+            {freeCapacity && node.suggestedOccupants && node.suggestedOccupants.length > 0 && (
+              <ul className="mt-1 space-y-1" aria-label={`Besetzungsvorschläge für ${node.id}`}>
+                {node.suggestedOccupants.map((person, index) => {
+                  const name = occupantName(person)
+                  return (
+                    <li
+                      key={`${index}-${name}`}
+                      title="Besetzungsvorschlag (§ 613a BGB): Die Stelle bleibt vakant, bis der Vorschlag übernommen wird"
+                      className="flex flex-wrap items-center gap-x-1.5 gap-y-1 rounded-md border border-indigo-200 bg-indigo-50 px-2 py-1 text-xs text-indigo-950"
+                    >
+                      <span>
+                        <span aria-hidden>💡 </span>
+                        Vorschlag (§ 613a): <strong>{name}</strong>
+                        {person.personnelNumber && person.name.trim() !== '' && (
+                          <span className="font-mono text-[11px] text-indigo-700"> [{person.personnelNumber}]</span>
+                        )}{' '}
+                        · {formatPercent(person.fte)}
+                        {!person.isInternal && ' · extern'}
+                      </span>
+                      {fill?.onAcceptSuggestion && (
+                        <button
+                          type="button"
+                          className={BUTTON_SMALL}
+                          onClick={() => fill.onAcceptSuggestion?.(node.id, index)}
+                          aria-label={`Vorschlag ${name} für Stelle ${node.id} übernehmen`}
+                          title="Die vorgeschlagene Person auf diese Stelle setzen; sie verschwindet aus Pool 1 bzw. Pool 2"
+                        >
+                          <Check size={13} aria-hidden />
+                          Vorschlag übernehmen
+                        </button>
+                      )}
+                    </li>
+                  )
+                })}
               </ul>
             )}
 

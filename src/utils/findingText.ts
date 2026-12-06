@@ -2,7 +2,7 @@ import type { DiffFinding, EmployeeNode, PoolFinding, PoolPerson } from '../type
 import { LOCATION_LABELS, MAX_DIRECT_REPORTS, displayName, isStaffReduction, isVacant } from './betrvg.ts'
 import { formatFte, formatPercent } from './fte.ts'
 import { occupancyOf } from './occupancy.ts'
-import type { ReleaseMode } from './pool.ts'
+import { TRANSFER_CONSENT_LABELS, type ReleaseMode } from './pool.ts'
 
 export type NodeIndex = ReadonlyMap<string, EmployeeNode>
 
@@ -182,10 +182,23 @@ const POOL_TRANSFER_ASSESSMENT =
   'Abs. 6 BGB). Ein Übergang ist kein Personalabbau und zählt nicht als Verbleibsanfrage; ob eine Betriebsänderung ' +
   'vorliegt (Spaltung, § 111 BetrVG), prüfen.'
 
+const POOL_OBJECTION_ASSESSMENT =
+  'Die Person hat dem Übergang ihres Arbeitsverhältnisses widersprochen (§ 613a Abs. 6 BGB): Das Arbeitsverhältnis geht ' +
+  'nicht über und besteht beim Alt-Arbeitgeber fort.'
+
 /** Bewertung einer Person im Pool; ein Hinweis zum Grund (z. B. aus der TOM-Planung) steht vorn. */
 function poolAssessment(finding: PoolFinding): string {
   const base = finding.transfer ? POOL_TRANSFER_ASSESSMENT : finding.isInternal ? POOL_ASSESSMENT : POOL_EXTERNAL_ASSESSMENT
-  return finding.note ? `${finding.note} ${base}` : base
+  const text = finding.objected613a && !finding.transfer ? `${POOL_OBJECTION_ASSESSMENT} ${base}` : base
+  return finding.note ? `${finding.note} ${text}` : text
+}
+
+/** Stand der Person in Pool 2 für den Zustand „nach der Planung“: Zustimmung (sofern nicht offen) und Zielstelle. */
+function transferDetails(finding: PoolFinding): string {
+  const consent = finding.transferConsent && finding.transferConsent !== 'pending' ? TRANSFER_CONSENT_LABELS[finding.transferConsent] : ''
+  const target = finding.suggestedTargetId ? `Zielstelle ${finding.suggestedTargetId}` : ''
+  const parts = [consent, target].filter(Boolean)
+  return parts.length === 0 ? '' : ` (${parts.join(', ')})`
 }
 
 const POOL_DEPARTURE_ASSESSMENT =
@@ -493,22 +506,34 @@ function describeKind(finding: DiffFinding, oldById: NodeIndex, newById: NodeInd
       }
     }
 
-    case 'VERBLEIB_POOL':
+    case 'VERBLEIB_POOL': {
+      const objected = finding.objected613a === true && !finding.transfer
       return {
         measure: 'Mitarbeiter-Pool',
-        badge: finding.transfer ? 'Im Pool – Übergang vorgesehen (§ 613a BGB)' : 'Im Pool – Verbleib ungeklärt',
+        badge: finding.transfer
+          ? 'Im Pool – Übergang vorgesehen (§ 613a BGB)'
+          : objected
+            ? 'Im Pool – Widerspruch § 613a Abs. 6'
+            : 'Im Pool – Verbleib ungeklärt',
         reason: finding.transfer
           ? 'Person ohne Planstelle, Übergang im Betriebsübergang vorgesehen'
-          : 'Person ohne Planstelle / Verbleib ungeklärt',
+          : objected
+            ? 'Person ohne Planstelle / Verbleib ungeklärt (Widerspruch gegen den Übergang, § 613a Abs. 6 BGB)'
+            : 'Person ohne Planstelle / Verbleib ungeklärt',
         before: `bisher ${formerPositionLabel({
           oldNodeId: finding.nodeId,
           oldTitle: finding.oldTitle,
           oldGrade: finding.oldGrade,
           oldLocation: finding.oldLocation,
         })}`,
-        after: finding.transfer ? 'ohne Planstelle, Übergang vorgesehen' : 'ohne Planstelle, Verbleib ungeklärt',
+        after: finding.transfer
+          ? `ohne Planstelle, Übergang vorgesehen${transferDetails(finding)}`
+          : objected
+            ? 'ohne Planstelle, Verbleib ungeklärt (Widerspruch § 613a Abs. 6 BGB)'
+            : 'ohne Planstelle, Verbleib ungeklärt',
         assessment: poolAssessment(finding),
       }
+    }
   }
 }
 
@@ -607,19 +632,66 @@ export function describePoolAssignment({ target, findings, remaining, person }: 
 /**
  * Rückmeldung nach dem Entfernen einer besetzten Stelle im SOLL, siehe `ReleaseMode`. Bleiben nach dem Lösen einer
  * einzelnen Person andere auf der geteilten Stelle (`stays`), bleibt die Stelle bestehen und ein Anteil ist frei.
+ * Mit `transfer` kommt die Person in Pool 2 (Übergang § 613a BGB) statt in den Mitarbeiter-Pool (Pool 1).
  */
-export function describeRelease(mode: ReleaseMode, positionId: string, person: string, stays?: string): string {
+export function describeRelease(
+  mode: ReleaseMode,
+  positionId: string,
+  person: string,
+  stays?: string,
+  transfer = false,
+): string {
+  const where = transfer
+    ? 'in Pool 2 (Übergang zum neuen Arbeitgeber, § 613a BGB; kein Personalabbau)'
+    : 'im Mitarbeiter-Pool (ohne Stelle, Verbleib ungeklärt)'
   if (stays && mode !== 'DISSOLVE') {
     return mode === 'VACATE'
-      ? `${person} liegt im Mitarbeiter-Pool (ohne Stelle, Verbleib ungeklärt). ${partVacancyNote(positionId, stays)}`
+      ? `${person} liegt ${where}. ${partVacancyNote(positionId, stays)}`
       : `${person} ist entfernt (kein Pool). ${partVacancyNote(positionId, stays)}`
   }
   switch (mode) {
     case 'VACATE':
-      return `${positionId} ist jetzt vakant (Ausschreibung § 93 prüfen). ${person} liegt im Mitarbeiter-Pool (ohne Stelle, Verbleib ungeklärt).`
+      return `${positionId} ist jetzt vakant (Ausschreibung § 93 prüfen). ${person} liegt ${where}.`
     case 'DISSOLVE':
-      return `${positionId} entfällt. ${person} liegt im Mitarbeiter-Pool (ohne Stelle, Verbleib ungeklärt).`
+      return `${positionId} entfällt. ${person} liegt ${where}.`
     case 'REMOVE':
       return `${positionId} und ${person} sind entfernt (kein Pool). Im Vergleich gilt das als Wegfall.`
   }
+}
+
+/** Rückmeldung nach dem Verschieben einer Person zwischen Pool 1 und Pool 2 (ohne Widerspruch). */
+export function describePoolMove(person: string, toTransferPool: boolean): string {
+  return toTransferPool
+    ? `${person} liegt jetzt in Pool 2 (Übergang zum neuen Arbeitgeber, § 613a BGB): kein Personalabbau, keine Verbleibsanfrage.`
+    : `${person} liegt jetzt in Pool 1 (ohne Stelle, Verbleib ungeklärt): zählt bei den Verbleibsanfragen (§ 111 BetrVG) und für die Weiterbeschäftigung (§ 102 Abs. 3 Nr. 3 BetrVG) mit.`
+}
+
+/**
+ * Rückmeldung nach einem Widerspruch gegen den Übergang (§ 613a Abs. 6 BGB): Die Person wechselt von Pool 2 nach Pool 1.
+ * `inquiries` sind die Verbleibsanfragen im Zuständigkeitsbereich nach dem Wechsel, `continued` der Prüfhinweis zur
+ * Weiterbeschäftigung (falls vorhanden).
+ */
+export function describeObjection(person: string, inquiries: number, threshold: number, continued?: string): string {
+  return (
+    `${person} hat dem Übergang widersprochen (§ 613a Abs. 6 BGB) und liegt jetzt in Pool 1 (Verbleib ungeklärt beim ` +
+    `Alt-Arbeitgeber). Verbleibsanfragen im Zuständigkeitsbereich: ${inquiries} von ${threshold} ` +
+    `(Orientierungswert § 111 BetrVG).${continued ? ` ${continued}` : ''}`
+  )
+}
+
+export interface SuggestionSummary {
+  /** Die Stelle im SOLL, die jetzt besetzt ist */
+  target: EmployeeNode
+  /** Prüfpunkte des neuen SOLL gegenüber dem IST */
+  findings: readonly DiffFinding[]
+  /** Die übernommene Person */
+  person: string
+  /** Pool, aus dem die Person entfernt wurde: 1, 2 oder `null`, wenn sie in keinem Pool lag */
+  fromPool: 1 | 2 | null
+}
+
+/** Rückmeldung nach dem Übernehmen eines Besetzungsvorschlags (§ 613a-Zuordnung). */
+export function describeSuggestionAccepted({ target, findings, person, fromPool }: SuggestionSummary): string {
+  const pool = fromPool === null ? '' : ` ${person} ist aus Pool ${fromPool} entfernt.`
+  return `${target.id} mit ${person} besetzt (Besetzungsvorschlag § 613a übernommen; ${describeMeasures(findings, target.id)}).${pool}`
 }
