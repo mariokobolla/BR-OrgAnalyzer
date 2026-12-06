@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
-import { BUTTON_PRIMARY, BUTTON_SECONDARY, INPUT, LABEL } from './ui.ts'
+import { BUTTON_PRIMARY, BUTTON_SECONDARY, HINT_TEXT, INPUT, LABEL, RADIO_OPTION } from './ui.ts'
 
 /** Besetzte Stelle, deren Person die Vakanz übernehmen kann. */
 export interface FillCandidate {
@@ -29,11 +29,9 @@ interface FillVacancyDialogProps {
   onClose: () => void
 }
 
-const HINT = 'block text-xs font-normal text-slate-500'
+const HINT = HINT_TEXT
 
-const OPTION =
-  'flex cursor-pointer items-start gap-2 rounded-md border border-slate-200 px-3 py-2 text-sm ' +
-  'has-[:checked]:border-blue-600 has-[:checked]:bg-blue-50 has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-50'
+const OPTION = RADIO_OPTION
 
 export function FillVacancyDialog({
   targetLabel,

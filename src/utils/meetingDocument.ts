@@ -5,23 +5,28 @@ import type {
   GovernanceFinding,
   MeetingMeta,
   OrgTree,
+  PoolFinding,
 } from '../types.ts'
 import {
   BR_LOCATIONS,
   CONSENT_KINDS,
+  CONTINUED_EMPLOYMENT_TITLE,
   MAX_DIRECT_REPORTS,
   STAFF_REDUCTION_THRESHOLD,
+  checkContinuedEmployment,
   countStaffReduction,
   displayName,
   groupFindingsByNode,
   isStaffReduction,
   isVacant,
+  type ContinuedEmployment,
 } from './betrvg.ts'
 import {
   describeFinding,
   formatLocation,
   managerLabel,
   nodeLabel,
+  poolFindingLabel,
   type FindingText,
   type NodeIndex,
 } from './findingText.ts'
@@ -33,6 +38,7 @@ import {
   type ObsConflict,
 } from './governance.ts'
 import { checkGovernance, countSeverities } from './governanceCheck.ts'
+import { POOL_TITLE } from './pool.ts'
 import { effectiveDepartments, flattenTree, indexTree } from './tree.ts'
 
 export interface DocumentOptions {
@@ -127,6 +133,13 @@ export interface MeetingDocument {
   spans: SpanRow[]
   hints: Hint[]
   outside: Hint[]
+  /**
+   * Personen im Mitarbeiter-Pool im Zuständigkeitsbereich des Betriebsrats: ohne Planstelle, Verbleib ungeklärt.
+   * Jede ist eine offene Verbleibsanfrage (`inquiry`) und steht in Abschnitt 5.
+   */
+  pool: Hint[]
+  /** Prüfhinweis zur Weiterbeschäftigung, wenn Personen im Pool und unbesetzte Stellen im SOLL zugleich bestehen */
+  continuedEmployment: ContinuedEmployment | null
   /** Befunde der Prüfung gegen die bankinterne Kompetenzordnung im Zuständigkeitsbereich des Betriebsrats; nicht blockierend */
   governance: GovernanceFinding[]
   /**
@@ -221,6 +234,12 @@ export const DOCUMENT_TEXT = {
     '(Unterrichtungs- und Beratungsrechte, §§ 90, 92 BetrVG).',
   hintsEmpty: 'Keine weiteren Prüfhinweise im Zuständigkeitsbereich des Betriebsrats.',
   inquiryCheck: 'Verbleibsanfrage gestellt',
+  poolTitle: POOL_TITLE,
+  poolIntro:
+    'Personen, die im SOLL keine Planstelle mehr haben und deren Verbleib ungeklärt ist. Jede ist eine offene ' +
+    'Verbleibsanfrage: Der Arbeitgeber soll mitteilen, wo sie künftig beschäftigt wird. Sie zählen beim Personalabbau mit ' +
+    '(Orientierungswert § 111 BetrVG); Externe zählen nicht.',
+  continuedEmploymentTitle: CONTINUED_EMPLOYMENT_TITLE,
   governanceEmpty:
     'Im Zuständigkeitsbereich des Betriebsrats wurden keine Auffälligkeiten gegenüber der bankinternen Kompetenzordnung erkannt.',
   governanceIntro:
@@ -315,6 +334,20 @@ function toHint({ finding, node, text }: DocumentEntry, oldById: NodeIndex): Hin
   }
 }
 
+/** Person im Mitarbeiter-Pool als Prüfhinweis; sie gehört an keine Stelle des SOLL. Eigenpersonal ist eine Verbleibsanfrage. */
+function poolToHint(finding: PoolFinding, oldById: NodeIndex, newById: NodeIndex): Hint {
+  const text = describeFinding(finding, oldById, newById)
+  return {
+    label: poolFindingLabel(finding),
+    location: finding.oldLocation,
+    measure: text.measure,
+    before: text.before,
+    after: text.after,
+    assessment: text.assessment,
+    ...(isStaffReduction(finding, oldById) ? { inquiry: true } : {}),
+  }
+}
+
 /** Zähler der Verbleibsanfragen im Verhältnis zum Orientierungswert für Personalabbau (§ 111 BetrVG). */
 function staffReductionText(inquiries: number): string {
   if (inquiries === 0) return 'keine'
@@ -323,6 +356,13 @@ function staffReductionText(inquiries: number): string {
       ? 'Orientierungswert erreicht: Betriebsänderung prüfen (§§ 111 ff. BetrVG)'
       : 'Orientierungswert nicht erreicht'
   return `${count(inquiries, 'Verbleibsanfrage', 'Verbleibsanfragen')} von ${STAFF_REDUCTION_THRESHOLD} – ${status}`
+}
+
+/** Mitarbeiter-Pool in der Management Summary, mit Verweis auf Abschnitt 5 und ggf. dem Hinweis zur Weiterbeschäftigung. */
+function poolText(persons: number, continued: ContinuedEmployment | null): string {
+  const text = `${count(persons, 'Person', 'Personen')} ohne Planstelle, Verbleib ungeklärt – siehe Abschnitt 5`
+  if (!continued) return text
+  return `${text}; Weiterbeschäftigung prüfen: ${count(continued.vacancies, 'unbesetzte Vakanz', 'unbesetzte Vakanzen')} im SOLL`
 }
 
 /** Zähler der Befunde zur Kompetenzordnung mit Verweis auf den Abschnitt der Beschlussvorlage. */
@@ -341,6 +381,7 @@ function summarize(
     hints: number
     outside: number
     inquiries: number
+    pool: { persons: number; continued: ContinuedEmployment | null }
     governance: { total: number; warnings: number }
     obs: number
   },
@@ -379,6 +420,10 @@ function summarize(
       value: amount(amounts.spans),
     },
     { label: 'Weitere Prüfhinweise (Wegfall, geänderte Stellen, Fremdpersonal)', value: amount(amounts.hints) },
+    // Nur mit Personen im Pool: Wer den Pool nicht nutzt, sieht keine zusätzliche Zeile.
+    ...(amounts.pool.persons > 0
+      ? [{ label: POOL_TITLE, value: poolText(amounts.pool.persons, amounts.pool.continued) }]
+      : []),
     {
       label: 'Personalabbau: Verbleibsanfragen (Orientierungswert § 111 BetrVG)',
       value: staffReductionText(amounts.inquiries),
@@ -435,6 +480,9 @@ function treeHints(findings: readonly DiffFinding[]): string[] {
       case 'FUEHRUNGSSPANNE':
         hints.push(`FÜHRUNGSSPANNE ${finding.directReports}`)
         break
+      case 'VERBLEIB_POOL':
+        // Personen im Pool gehören an keine Stelle des Organigramms.
+        break
     }
   }
   return hints
@@ -482,7 +530,12 @@ export function buildMeetingDocument(
   const newDepartments = effectiveDepartments(newTree)
 
   const entries: DocumentEntry[] = []
+  const poolFindings: PoolFinding[] = []
   for (const finding of diff.findings) {
+    if (finding.kind === 'VERBLEIB_POOL') {
+      poolFindings.push(finding)
+      continue
+    }
     const node = newById.get(finding.nodeId) ?? oldById.get(finding.nodeId)
     if (node) entries.push({ finding, node, text: describeFinding(finding, oldById, newById) })
   }
@@ -495,7 +548,12 @@ export function buildMeetingDocument(
       entry.finding.kind === 'STELLENAENDERUNG' ||
       entry.finding.kind === 'FREMDPERSONAL_92',
   )
-  const outside = entries.filter((entry) => !entry.finding.brRelevant)
+  const outside = [
+    ...entries.filter((entry) => !entry.finding.brRelevant).map((entry) => toHint(entry, oldById)),
+    ...poolFindings.filter((finding) => !finding.brRelevant).map((finding) => poolToHint(finding, oldById, newById)),
+  ]
+  const pool = poolFindings.filter((finding) => finding.brRelevant).map((finding) => poolToHint(finding, oldById, newById))
+  const continuedEmployment = checkContinuedEmployment(diff.findings, newTree)
   const governance = checkGovernance(oldTree, newTree).filter((finding) => finding.brRelevant)
   const obsConflicts = analyzeObsConflicts(newTree)
 
@@ -533,6 +591,7 @@ export function buildMeetingDocument(
       hints: hints.length,
       outside: outside.length,
       inquiries: countStaffReduction(diff.findings, oldTree),
+      pool: { persons: pool.length, continued: continuedEmployment },
       governance: { total: governance.length, warnings: countSeverities(governance).warnings },
       obs: obsConflicts.length,
     }),
@@ -559,7 +618,9 @@ export function buildMeetingDocument(
     })),
     spans,
     hints: hints.map((entry) => toHint(entry, oldById)),
-    outside: outside.map((entry) => toHint(entry, oldById)),
+    outside,
+    pool,
+    continuedEmployment,
     governance,
     obsConflicts,
     tree: renderTree(newTree, diff, oldById),

@@ -45,8 +45,9 @@ Quelltext und Beispieldaten sind dann für alle einsehbar.
    verwirft die Planung und setzt das SOLL wieder auf das IST.
 3. **SOLL nachbauen:** Kacheln im SOLL-Baum per Drag & Drop umhängen, Grade über das Auswahlfeld ändern,
    Stellen ergänzen, bearbeiten oder entfernen und vakante Stellen mit einer vorhandenen Person
-   [besetzen](#vakante-stelle-mit-einer-vorhandenen-person-besetzen). Jede Änderung wird sofort markiert.
-   „Rückgängig“ gilt für IST und SOLL.
+   [besetzen](#vakante-stelle-mit-einer-vorhandenen-person-besetzen). Wird eine besetzte Stelle entfernt, lässt sich die
+   Person im [Mitarbeiter-Pool](#stelle-und-person-trennen-mitarbeiter-pool) parken. Jede Änderung wird sofort markiert.
+   „Rückgängig“ gilt für IST, SOLL und Pool.
 4. **Sichern:** „Markdown (.md)“ lädt die Beschlussvorlage samt Datenstand herunter (Download-Ordner des
    Browsers). Für die revisionssichere Ablage die Datei in ein eigenes, nicht öffentliches Git-Repository
    legen und committen – nicht in dieses.
@@ -54,7 +55,9 @@ Quelltext und Beispieldaten sind dann für alle einsehbar.
    siehe [Exportformate](#exportformate).
 6. **Wieder öffnen:** „Vorlage öffnen (.md)“ stellt IST, SOLL und Sitzungsdaten aus der Markdown-Datei wieder her.
 7. **Folgesitzung:** „SOLL als neues IST übernehmen“ macht den beschlossenen Stand zur Ausgangslage. Die Befunde
-   beginnen von vorn, und Fälle aus der vorigen Sitzung tauchen nicht erneut auf.
+   beginnen von vorn, und Fälle aus der vorigen Sitzung tauchen nicht erneut auf. Eine Ausnahme ist der
+   Mitarbeiter-Pool: Wer ohne Planstelle ist, bleibt ein ungeklärter Fall und im Pool, bis er eine Stelle erhält oder als
+   ausgeschieden entfernt wird.
 
 ### Reorganisation in zwei Sitzungen: Ausschreibung (§ 93), dann Besetzung (§ 99)
 
@@ -81,6 +84,50 @@ Grade, Abteilung, Standort und Führungskraft der Stelle bleiben, denn das ist d
 nach dem Besetzen nennt, was erkannt wurde, z. B. „P012 mit Emil Probe [b10003] besetzt (§ 99 Versetzung,
 Höhergruppierung G9 → G11 erkannt). P005 wird zur Nachbesetzung vakant (Ausschreibung § 93 prüfen).“ Ein Drop auf eine
 besetzte Kachel unterstellt weiterhin direkt.
+
+### Stelle und Person trennen: Mitarbeiter-Pool
+
+Stelle und Person sind getrennt: Die ID kennzeichnet die Planstelle, die Person kommt über Namen und Personalnummer
+hinzu. Wer im SOLL keine Stelle mehr hat, liegt im **Mitarbeiter-Pool (ohne Stelle / Verbleib ungeklärt)** unter dem
+SOLL-Baum. Der Bereich erscheint, sobald Personen im Pool liegen oder eine besetzte Kachel gezogen wird.
+
+**Besetzte Stelle entfernen:** Der Papierkorb an einer besetzten SOLL-Kachel fragt nach (vakante Kacheln werden wie
+bisher direkt entfernt):
+
+- *Nur Person von Stelle lösen (Stelle wird vakant):* Die Kachel bleibt als Vakanz im Baum (Ausschreibung § 93), die
+  Person wandert in den Pool. Dasselbe geschieht, wenn eine besetzte Kachel direkt auf den Pool gezogen wird.
+- *Stelle streichen, Person in den Pool verschieben:* Die Kachel wird gelöscht, ihre Unterstellten rücken auf, die
+  Person wandert in den Pool.
+- *Stelle und Person komplett entfernen (z. B. Austritt/Rente):* wie bisheriges Löschen, ohne Pool.
+
+**Person im Pool:** Jede Person erscheint als Kachel mit Name, `[Personalnummer]` und bisheriger Stelle (ID,
+Bezeichnung, Grade, Standort, Abteilung als Momentaufnahme aus dem IST, sonst aus dem SOLL). Sie lässt sich
+- per **Drag & Drop** auf eine vakante SOLL-Stelle ziehen (die Vakanzen zeigen sich dabei grün gestrichelt),
+- per **„Stelle zuweisen“** einer Vakanz zuweisen (Liste mit Suche; die bisherige Stelle steht vorn) – auch per Tastatur
+  oder Touch,
+- per **„Als ausgeschieden entfernen“** aus dem Pool nehmen; das ist dann ein gewöhnlicher Wegfall.
+
+Beim Besetzen wechseln Name, Personalnummer und Status auf die Vakanz; Titel, Grade, Abteilung, Standort und
+Führungskraft der Stelle bleiben. Trägt jemand den Namen einer Person aus dem Pool von Hand in eine Vakanz ein, verlässt
+sie den Pool automatisch. Die Meldung nach dem Besetzen nennt, was erkannt wurde, z. B. „P012 mit Emil Probe [b10003] aus
+dem Pool besetzt (§ 99 Versetzung, Höhergruppierung G9 → G11 erkannt). Im Mitarbeiter-Pool liegt noch 1 Person.“
+
+**Auswertung:** Jede Person im Pool ist eine offene Verbleibsanfrage (`VERBLEIB_POOL`, „Person ohne Planstelle /
+Verbleib ungeklärt“) und zählt beim [Schwellenwert nach § 111 BetrVG](#personalabbau-verbleibsanfragen-und-schwellenwert)
+mit, aber nur einmal: Der Wegfall ihrer bisherigen Stelle ist dann keine zweite Verbleibsanfrage. Liegen zugleich
+Personen im Pool und unbesetzte Stellen im SOLL, erscheint ein gelber Prüfhinweis: „Weiterbeschäftigung prüfen
+(§ 102 Abs. 3 Nr. 3 BetrVG / § 1 KSchG): X Mitarbeitende ohne Planstelle im Pool gegenüber Y unbesetzten Vakanzen im
+SOLL.“ Gezählt werden Eigenpersonal im Zuständigkeitsbereich (X) und alle internen Vakanzen, auch außerhalb des
+Zuständigkeitsbereichs (Y); Externe zählen auf keiner Seite.
+
+**Vorlage und Datei:** Abschnitt 5 der Vorlage führt den Pool in einem eigenen Unterabschnitt auf: gelber Hinweiskasten,
+je Person Angaben zur bisherigen Stelle und ein Ankreuzfeld „Verbleibsanfrage gestellt“; Personen außerhalb des
+Zuständigkeitsbereichs stehen nur zur Information. Die Markdown-Datei speichert den Pool im Frontmatter als `soll_pool`
+(siehe [Aufbau der Markdown-Datei](#aufbau-der-markdown-datei)).
+
+Der Pool gehört zur Planung: „IST nach SOLL übertragen“ leert ihn, „SOLL als neues IST übernehmen“ behält ihn.
+Wird eine Person aus einem übernommenen Pool in der Folgesitzung auf eine Stelle gesetzt, kennt der Vergleich sie im IST
+nicht und meldet einen Zugang (§ 99): Einstellung oder Versetzung aus einem nicht erfassten Bereich.
 
 ## Exportformate
 
@@ -170,6 +217,8 @@ nicht dazu.
 | Wegfall, geänderte Stelle       | Stelle oder Besetzung entfällt; Stellenbezeichnung oder Status neu | Abschnitt 5 |
 | Fremdpersonal (§ 92, § 80 Abs. 2 BetrVG) | Extern besetzte Stelle kommt neu hinzu, ersetzt Eigenpersonal oder andere Externe, oder eine interne Person wird extern geführt; vakante und bleibende Externe nicht | Abschnitt 5 |
 | Verbleibsanfrage (§ 111 BetrVG) | Wegfall von Stelle oder Besetzung mit Eigenpersonal, das nicht auf einer anderen Stelle weitergeführt wird | Abschnitt 5, mit Ankreuzfeld |
+| Mitarbeiter-Pool (Verbleib ungeklärt) | Eigenpersonal ohne Planstelle im Pool des SOLL: offene Verbleibsanfrage, zählt beim Schwellenwert mit, siehe [Mitarbeiter-Pool](#stelle-und-person-trennen-mitarbeiter-pool) | Abschnitt 5, mit Ankreuzfeld |
+| Weiterbeschäftigung prüfen (§ 102 Abs. 3 Nr. 3 BetrVG / § 1 KSchG) | Personen im Pool und unbesetzte interne Stellen im SOLL zugleich | Abschnitt 5, gelber Kasten |
 | Bank-Governance (Warnung/Hinweis) | Abgleich mit der bankinternen Kompetenzordnung, siehe unten     | Abschnitt 6 |
 | Regelungsabrede-Konflikt (OBS Saarbrücken) | Stelle in Saarbrücken im SOLL-Organigramm oder Berichtslinie zwischen OBS und Bank, siehe unten | Abschnitt 1, roter Warnkasten |
 
@@ -181,7 +230,8 @@ im Sinne des § 95 Abs. 3 BetrVG vorliegt, muss der Betriebsrat rechtlich würdi
 ### Personalabbau: Verbleibsanfragen und Schwellenwert
 
 Jeder Wegfall mit Eigenpersonal ohne neue Stelle gilt als Verbleibsanfrage: Der Arbeitgeber soll mitteilen, wo die
-Person künftig beschäftigt wird (Versetzung, § 99 BetrVG; Kündigung, § 102 BetrVG). Die Vorlage bietet dafür ein
+Person künftig beschäftigt wird (Versetzung, § 99 BetrVG; Kündigung, § 102 BetrVG). Ebenso zählt jede Person im
+[Mitarbeiter-Pool](#stelle-und-person-trennen-mitarbeiter-pool), und zwar nur einmal. Die Vorlage bietet dafür ein
 Ankreuzfeld „Verbleibsanfrage gestellt“. Die Verbleibsanfragen im Zuständigkeitsbereich werden gezählt und mit
 `STAFF_REDUCTION_THRESHOLD` verglichen (Live-Erkennung und Management Summary). Beim Erreichen weist die App auf eine
 mögliche Betriebsänderung hin (§§ 111 ff. BetrVG). Der Standardwert 30 ist ein **Orientierungswert**: Die
@@ -260,12 +310,15 @@ Druckvorschau, PDF, Word, Markdown und E-Mail. Die Alarme blockieren nichts. Ext
 - **YAML-Frontmatter:** Sitzungsdaten, Kennzahlen, die Liste der Prüfpunkte (`stellen_diff`) sowie der
   vollständige IST- und SOLL-Stand mit einer Zeile je Stelle. Dadurch bleibt der Verlauf in Git gut lesbar.
   Die Personalnummer steht als optionales Feld `personalnummer` in der Zeile der Stelle und fehlt, wenn keine
-  gepflegt ist; ebenso die Strukturrolle als optionales Feld `strukturrolle` (z. B. `gruppenleitung`). Ältere Dateien
-  ohne diese Felder lassen sich unverändert öffnen.
+  gepflegt ist; ebenso die Strukturrolle als optionales Feld `strukturrolle` (z. B. `gruppenleitung`). Der
+  [Mitarbeiter-Pool](#stelle-und-person-trennen-mitarbeiter-pool) steht im optionalen Abschnitt `soll_pool` mit einer
+  Zeile je Person (`stelle` = bisherige Stelle, `name`, `personalnummer`, `titel`, `grade`, `standort`, `abteilung`,
+  `intern`); ohne Personen im Pool fehlt der Abschnitt. Ältere Dateien ohne diese Felder lassen sich unverändert öffnen,
+  Dateien ohne `soll_pool` mit leerem Pool.
 - **Beschlussvorlage:** Management Summary (bei einem Konflikt mit der Konzern-Regelungsabrede mit rotem Warnkasten),
   Tabelle der zustimmungspflichtigen Maßnahmen mit Feldern für die Beschlussfassung, Prüfung der internen
-  Ausschreibung, Führungsspannen, weitere Hinweise (mit Verbleibsanfragen), die Prüfung der Bank-Governance (Abschnitt 6),
-  der SOLL-Baum
+  Ausschreibung, Führungsspannen, weitere Hinweise (mit Verbleibsanfragen und dem Mitarbeiter-Pool), die Prüfung der
+  Bank-Governance (Abschnitt 6), der SOLL-Baum
   als Textgrafik und ein Abschnitt für Sitzungsnotizen.
 
 ## Anpassen
@@ -279,12 +332,13 @@ Druckvorschau, PDF, Word, Markdown und E-Mail. Die Alarme blockieren nichts. Ext
 | Orientierungswert für Personalabbau        | `STAFF_REDUCTION_THRESHOLD` in [betrvg.ts](./src/utils/betrvg.ts)       |
 | Erkennungsregeln                           | `analyzeDiff` in [betrvg.ts](./src/utils/betrvg.ts)                     |
 | Zuordnung von Personen zwischen IST und SOLL | `matchPersons` in [betrvg.ts](./src/utils/betrvg.ts)                  |
+| Mitarbeiter-Pool: Entfernen, Zuweisen, Hinweis zur Weiterbeschäftigung | [pool.ts](./src/utils/pool.ts), `checkContinuedEmployment` in [betrvg.ts](./src/utils/betrvg.ts) |
 | Kennzeichnungen für vakante Stellen        | `VACANCY_MARKER` in [betrvg.ts](./src/utils/betrvg.ts)                  |
 | Spaltenüberschriften der Schnelleingabe    | `HEADER_ALIASES` in [quickInput.ts](./src/utils/quickInput.ts)          |
 | Bank-Governance: Regeln, Schwellen, Fundstellen, Erkennungsmuster | [governanceCheck.ts](./src/utils/governanceCheck.ts) |
 | Strukturrollen: Bezeichnungen, Erkennung aus dem Titel, Führungsebenen | [structureRole.ts](./src/utils/structureRole.ts) |
 | Regelungsabrede (OBS): Prüfung, Fundstellen und Texte | [governance.ts](./src/utils/governance.ts)             |
-| Zustandswechsel von IST und SOLL (Rückgängig, Abgleich von IST-Korrekturen) | [board.ts](./src/utils/board.ts) |
+| Zustandswechsel von IST, SOLL und Pool (Rückgängig, Abgleich von IST-Korrekturen) | [board.ts](./src/utils/board.ts) |
 | Formulierungen der Prüfhinweise            | [findingText.ts](./src/utils/findingText.ts)                            |
 | Inhalt und Texte der Beschlussvorlage      | [meetingDocument.ts](./src/utils/meetingDocument.ts), gilt für alle Formate |
 | Gestaltung der Word-Datei                  | [wordExport.ts](./src/utils/wordExport.ts)                              |
@@ -305,8 +359,8 @@ Exportierte Vorlagen und HR-Exporte enthalten Personaldaten, in jedem Format:
   schließt deshalb `BR-Vorlage_*` (Markdown, Word, Outlook-Entwurf, PDF) und `*.csv` aus. Umbenannte Dateien
   erfasst diese Regel nicht.
 - **Personalnummern:** Sie sind personenbezogene Kennungen. Die Markdown-Datei enthält sie im Datenstand
-  (Frontmatter); die App zeigt sie an den Kacheln und in Tooltips an. Auf Wunsch lassen sich Namen weglassen und
-  nur Personalnummern verwenden.
+  (Frontmatter, auch im Mitarbeiter-Pool `soll_pool`); die App zeigt sie an den Kacheln und in Tooltips an. Auf Wunsch
+  lassen sich Namen weglassen und nur Personalnummern verwenden.
 - **Ablage:** nur dort speichern, wo Personaldaten liegen dürfen. Liegt der Zielordner in einem Cloud-Sync
   (z. B. OneDrive), werden die Dateien dorthin übertragen.
 - **E-Mail:** Outlook-Entwurf und kopierte Mail enthalten die vollständige Vorlage mit Namen. Nur an

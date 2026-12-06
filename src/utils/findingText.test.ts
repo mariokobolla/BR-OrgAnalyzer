@@ -1,7 +1,18 @@
 import { describe, expect, it } from 'vitest'
-import type { EmployeeNode, FindingKind, OrgTree } from '../types.ts'
+import type { EmployeeNode, FindingKind, OrgTree, PoolPerson } from '../types.ts'
 import { analyzeDiff } from './betrvg.ts'
-import { describeFinding, describeOccupation, nodeLabelWithNumber, personLabel } from './findingText.ts'
+import {
+  describeFinding,
+  describeOccupation,
+  describePoolAssignment,
+  describeRelease,
+  formerPositionLabel,
+  nodeLabelWithNumber,
+  personLabel,
+  poolFindingLabel,
+  poolPersonLabel,
+} from './findingText.ts'
+import { assignPoolPerson, releasePerson } from './pool.ts'
 import { parseQuickInput } from './quickInput.ts'
 import { flattenTree, indexTree } from './tree.ts'
 import { addNode, fillVacancy, removeNode, updateNode } from './treeEdit.ts'
@@ -211,5 +222,104 @@ P001; Anna; Bereichsleitung; FRA; 14; PWM
     expect(external.badge).toBe('Entfällt im SOLL')
     expect(external.assessment).toContain('§ 80 Abs. 2 BetrVG')
     expect(external.assessment).not.toContain('Verbleibsanfrage')
+  })
+})
+
+describe('Mitarbeiter-Pool: Befundtexte und Rückmeldungen', () => {
+  const state = releasePerson({ soll: IST, sollPool: [] }, 'P005', 'VACATE', IST)
+  const findings = analyzeDiff(IST, state.soll, state.sollPool).findings
+  const textOf = (kind: FindingKind) =>
+    describeFinding(findings.find((finding) => finding.kind === kind)!, indexTree(IST), indexTree(state.soll))
+
+  it('beschreibt die Person im Pool als offene Verbleibsanfrage mit § 102 Abs. 3 Nr. 3 BetrVG und § 111 BetrVG', () => {
+    const pooled = textOf('VERBLEIB_POOL')
+
+    expect(pooled).toMatchObject({
+      measure: 'Mitarbeiter-Pool',
+      badge: 'Im Pool – Verbleib ungeklärt',
+      reason: 'Person ohne Planstelle / Verbleib ungeklärt',
+      before: 'bisher P005 Sachbearbeiter, Grade 9, FRA',
+      after: 'ohne Planstelle, Verbleib ungeklärt',
+    })
+    expect(pooled.assessment).toContain('§ 102 Abs. 3 Nr. 3 BetrVG')
+    expect(pooled.assessment).toContain('§ 1 Abs. 2 KSchG')
+    expect(pooled.assessment).toContain('§§ 111 ff. BetrVG')
+
+    const external = describeFinding(
+      analyzeDiff(IST, IST, [{ ...state.sollPool[0], isInternal: false }]).findings[0],
+      indexTree(IST),
+      indexTree(IST),
+    )
+    expect(external.assessment).toContain('Externe Person ohne Planstelle')
+    expect(external.assessment).not.toContain('§ 111')
+  })
+
+  it('verweist beim Wegfall der bisherigen Besetzung auf den Pool, statt eine zweite Verbleibsanfrage zu stellen', () => {
+    const departure = textOf('WEGFALL')
+    expect(departure.badge).toBe('Bisherige Besetzung im Pool: Emil Probe')
+    expect(departure.reason).toBe('Bisherige Besetzung im SOLL nicht mehr auf der Stelle, sondern im Mitarbeiter-Pool')
+    expect(departure.assessment).toContain('Mitarbeiter-Pool')
+    expect(departure.assessment).not.toContain('Verbleibsanfrage:')
+
+    expect(textOf('NEUE_STELLE_93').reason).toBe('Bisherige Besetzung (Emil Probe) wechselt in den Mitarbeiter-Pool')
+
+    const dissolved = releasePerson({ soll: IST, sollPool: [] }, 'P005', 'DISSOLVE', IST)
+    const removed = analyzeDiff(IST, dissolved.soll, dissolved.sollPool).findings.find(
+      (finding) => finding.kind === 'WEGFALL',
+    )!
+    expect(describeFinding(removed, indexTree(IST), indexTree(dissolved.soll))).toMatchObject({
+      measure: 'Stelle entfällt',
+      badge: 'Entfällt im SOLL – Person im Pool',
+      after: 'nicht mehr vorhanden',
+    })
+  })
+
+  it('beschriftet Personen im Pool mit Personalnummer und bisheriger Stelle', () => {
+    const [person] = state.sollPool
+    expect(poolPersonLabel(person)).toBe('Emil Probe [b10003]')
+    expect(poolPersonLabel({ name: '', personnelNumber: 'x123456' })).toBe('x123456')
+    expect(poolPersonLabel({ name: 'Bernd' })).toBe('Bernd')
+    expect(formerPositionLabel(person)).toBe('P005 Sachbearbeiter, Grade 9, FRA')
+    expect(formerPositionLabel({ oldNodeId: '', oldTitle: '', oldGrade: null, oldLocation: '' })).toBe(
+      'ohne Bezeichnung, ohne Eingruppierung, ohne Standort',
+    )
+
+    const labelled = analyzeDiff(IST, state.soll, state.sollPool).findings.find(
+      (finding) => finding.kind === 'VERBLEIB_POOL',
+    )!
+    expect(labelled.kind === 'VERBLEIB_POOL' && poolFindingLabel(labelled)).toBe('Emil Probe [b10003]')
+    const unnamed: PoolPerson = { ...person, name: '', personnelNumber: 'x123456' }
+    const [anonymous] = analyzeDiff(IST, IST, [unnamed]).findings
+    expect(anonymous.kind === 'VERBLEIB_POOL' && poolFindingLabel(anonymous)).toBe('x123456')
+  })
+
+  it('meldet nach dem Besetzen aus dem Pool Maßnahme und verbleibende Personen im Pool', () => {
+    const assigned = assignPoolPerson(state, 0, 'P012')
+    const target = node(assigned.soll, 'P012')
+    const describe = (remaining: number) =>
+      describePoolAssignment({
+        target,
+        findings: analyzeDiff(IST, assigned.soll, assigned.sollPool).findings,
+        remaining,
+      })
+
+    expect(describe(0)).toBe(
+      'P012 mit Emil Probe [b10003] aus dem Pool besetzt (§ 99 Versetzung, Höhergruppierung G9 → G11 erkannt). ' +
+        'Der Mitarbeiter-Pool ist jetzt leer.',
+    )
+    expect(describe(1)).toContain('Im Mitarbeiter-Pool liegt noch 1 Person.')
+    expect(describe(3)).toContain('Im Mitarbeiter-Pool liegen noch 3 Personen.')
+  })
+
+  it('meldet nach dem Entfernen einer besetzten Stelle, was mit Stelle und Person geschieht', () => {
+    expect(describeRelease('VACATE', 'P005', 'Emil Probe [b10003]')).toBe(
+      'P005 ist jetzt vakant (Ausschreibung § 93 prüfen). Emil Probe [b10003] liegt im Mitarbeiter-Pool (ohne Stelle, Verbleib ungeklärt).',
+    )
+    expect(describeRelease('DISSOLVE', 'P005', 'Emil Probe [b10003]')).toBe(
+      'P005 entfällt. Emil Probe [b10003] liegt im Mitarbeiter-Pool (ohne Stelle, Verbleib ungeklärt).',
+    )
+    expect(describeRelease('REMOVE', 'P005', 'Emil Probe [b10003]')).toBe(
+      'P005 und Emil Probe [b10003] sind entfernt (kein Pool). Im Vergleich gilt das als Wegfall.',
+    )
   })
 })

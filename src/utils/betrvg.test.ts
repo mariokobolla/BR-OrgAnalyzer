@@ -1,18 +1,23 @@
 import { describe, expect, it } from 'vitest'
-import type { DiffFinding, OrgTree } from '../types.ts'
+import type { DiffFinding, OrgTree, PoolPerson } from '../types.ts'
 import {
   BR_LOCATIONS,
   analyzeDiff,
+  checkContinuedEmployment,
   countStaffReduction,
   displayName,
+  findPersonPosition,
+  groupFindingsByNode,
   isBrLocation,
   isKnownLocation,
   isObsLocation,
+  isSamePerson,
   isVacant,
   isVacantName,
   normalizeLocation,
   normalizePersonnelNumber,
 } from './betrvg.ts'
+import { releasePerson, type PlanState, type ReleaseMode } from './pool.ts'
 import { parseQuickInput } from './quickInput.ts'
 import { addNode, fillVacancy, moveNode, removeNode, updateNode, type NodeAttributes } from './treeEdit.ts'
 
@@ -498,5 +503,219 @@ P001; Anna; Bereichsleitung; FRA; 14; PWM
     expect(count(ist, fillVacancy(ist, 'P002', 'P003', { backfill: false }))).toBe(0)
     expect(count(ist, removeNode(removeNode(ist, 'P005'), 'P004'))).toBe(0)
     expect(count(ist, removeNode(ist, 'P006'))).toBe(0)
+  })
+})
+
+describe('isSamePerson und findPersonPosition', () => {
+  it('erkennt dieselbe Person an der Personalnummer, sonst am Namen; verschiedene Personalnummern schließen sie aus', () => {
+    expect(isSamePerson({ name: 'A', personnelNumber: 'b1' }, { name: 'B', personnelNumber: ' B1' })).toBe(true)
+    expect(isSamePerson({ name: 'Carla', personnelNumber: 'b1' }, { name: 'Carla', personnelNumber: 'b2' })).toBe(false)
+    expect(isSamePerson({ name: 'Carla' }, { name: ' carla ', personnelNumber: 'b2' })).toBe(true)
+    expect(isSamePerson({ name: 'Carla' }, { name: 'Bernd' })).toBe(false)
+    expect(isSamePerson({ name: '' }, { name: '' })).toBe(false)
+  })
+
+  it('findet die Stelle einer Person; bei mehreren Kandidaten entscheidet die bevorzugte Stelle', () => {
+    expect(findPersonPosition(IST, { name: 'carla' })?.id).toBe('P003')
+    expect(findPersonPosition(IST, { name: 'Niemand' })).toBeUndefined()
+
+    const twins = tree(`
+P001; Anna; Leitung; FRA; 14; PWM
+  P002; Maria Müller; Referentin; FRA; 9
+  P003; Maria Müller; Analystin; FRA; 9
+  P004; N.N.; Analyst; FRA; 9
+`)
+    expect(findPersonPosition(twins, { name: 'Maria Müller' })).toBeUndefined()
+    expect(findPersonPosition(twins, { name: 'Maria Müller' }, 'P003')?.id).toBe('P003')
+    expect(findPersonPosition(twins, { name: 'N.N.' })).toBeUndefined()
+  })
+})
+
+describe('analyzeDiff: Mitarbeiter-Pool (Verbleib ungeklärt)', () => {
+  const start: PlanState = { soll: IST, sollPool: [] }
+  const release = (id: string, mode: ReleaseMode, from: PlanState = start) => releasePerson(from, id, mode, IST)
+  const diffOf = ({ soll, sollPool }: PlanState) => analyzeDiff(IST, soll, sollPool)
+  const inquiries = (state: PlanState) => countStaffReduction(diffOf(state).findings, IST)
+
+  const FIONA: PoolPerson = {
+    oldNodeId: 'P020',
+    name: 'Fiona Alt',
+    oldTitle: 'Referentin',
+    oldGrade: 10,
+    oldLocation: 'FRA',
+    oldDepartment: 'PWM',
+    isInternal: true,
+  }
+
+  it('meldet eine Person ohne Stelle als offene Verbleibsanfrage und führt die bisherige Besetzung nicht zusätzlich', () => {
+    const state = release('P003', 'VACATE')
+    const result = diffOf(state)
+
+    expect(result.pool).toBe(state.sollPool)
+    expect(result.findings.filter((finding) => finding.nodeId === 'P003')).toMatchObject([
+      { kind: 'WEGFALL', positionRemoved: false, personName: 'Carla', personInPool: true },
+      { kind: 'NEUE_STELLE_93', origin: 'FREI_GEWORDEN', previousPersonName: 'Carla', personInPool: true },
+      {
+        kind: 'VERBLEIB_POOL',
+        brRelevant: true,
+        poolIndex: 0,
+        personName: 'Carla',
+        personnelNumber: '',
+        oldTitle: 'Sachbearbeiterin',
+        oldGrade: 9,
+        oldLocation: 'FRA',
+        oldDepartment: 'Ordering',
+        isInternal: true,
+      },
+    ])
+    expect(inquiries(state)).toBe(1)
+  })
+
+  it('führt bei gestrichener Stelle den Wegfall der Stelle und die Person im Pool, zählt sie aber nur einmal', () => {
+    const state = release('P003', 'DISSOLVE')
+
+    expect(diffOf(state).findings.filter((finding) => finding.nodeId === 'P003')).toMatchObject([
+      { kind: 'WEGFALL', positionRemoved: true, personName: 'Carla', personInPool: true },
+      { kind: 'VERBLEIB_POOL', personName: 'Carla' },
+    ])
+    expect(inquiries(state)).toBe(1)
+  })
+
+  it('zählt wie zuvor: Der Pool macht die Verbleibsanfrage nur ausdrücklich, auch nach dem Entfernen als ausgeschieden', () => {
+    const state = release('P003', 'DISSOLVE')
+    // Ohne Pool-Eintrag (ausgeschieden) greift die abgeleitete Verbleibsanfrage des Wegfalls.
+    const dismissed = analyzeDiff(IST, state.soll)
+    expect(dismissed.findings.map((finding) => finding.kind)).toEqual(['WEGFALL'])
+    expect(countStaffReduction(dismissed.findings, IST)).toBe(1)
+    expect(dismissed.findings[0]).not.toHaveProperty('personInPool')
+
+    // Zwei Personen im Pool: zwei Verbleibsanfragen, keine Doppelzählung über den Wegfall ihrer Stellen.
+    expect(inquiries(release('P004', 'VACATE', state))).toBe(2)
+  })
+
+  it('führt Personen im Pool auch ohne Stelle im IST, etwa nach der Übernahme des SOLL als neues IST', () => {
+    const result = analyzeDiff(IST, structuredClone(IST), [FIONA])
+
+    expect(result.findings).toMatchObject([{ kind: 'VERBLEIB_POOL', nodeId: 'P020', personName: 'Fiona Alt' }])
+    expect(countStaffReduction(result.findings, IST)).toBe(1)
+  })
+
+  it('zählt Externe und Personen außerhalb der BR-Zuständigkeit nicht als Verbleibsanfrage', () => {
+    const external: PoolPerson = { ...FIONA, name: 'Karl Extern', isInternal: false }
+    const paris: PoolPerson = { ...FIONA, name: 'Greta Neu', oldLocation: 'PAR' }
+    const { findings } = analyzeDiff(IST, structuredClone(IST), [external, paris])
+
+    expect(findings).toMatchObject([
+      { kind: 'VERBLEIB_POOL', isInternal: false, brRelevant: true },
+      { kind: 'VERBLEIB_POOL', isInternal: true, brRelevant: false },
+    ])
+    expect(countStaffReduction(findings, IST)).toBe(0)
+  })
+
+  it('ordnet die Person im Pool über Personalnummer oder Namen der Person im IST zu', () => {
+    const numbered = tree(`
+P001; Anna; Leitung; FRA; 14; PWM; ; ; b1
+  P002; Carla Schulz; Referentin; FRA; 9; ; ; ; b10003
+`)
+    const vacated = updateNode(numbered, 'P002', { name: '', personnelNumber: undefined })
+    // Name anders geschrieben, aber dieselbe Personalnummer in anderer Schreibweise
+    const byNumber: PoolPerson = { ...FIONA, oldNodeId: 'P002', name: 'C. Schulz', personnelNumber: 'B10003' }
+    expect(analyzeDiff(numbered, vacated, [byNumber]).findings.find((finding) => finding.kind === 'WEGFALL')).toMatchObject({
+      personInPool: true,
+    })
+
+    const byName: PoolPerson = { ...FIONA, oldNodeId: 'P002', name: ' carla  schulz ' }
+    expect(analyzeDiff(numbered, vacated, [byName]).findings.find((finding) => finding.kind === 'WEGFALL')).toMatchObject({
+      personInPool: true,
+    })
+
+    // Eine andere Person liegt im Pool: Der Wegfall bleibt eine gewöhnliche Verbleibsanfrage.
+    const other: PoolPerson = { ...FIONA, oldNodeId: 'P002', name: 'Carla Schulz', personnelNumber: 'x999' }
+    const result = analyzeDiff(numbered, vacated, [other])
+    expect(result.findings.find((finding) => finding.kind === 'WEGFALL')).not.toHaveProperty('personInPool')
+    expect(countStaffReduction(result.findings, numbered)).toBe(2)
+  })
+
+  it('löst gleichnamige Personen ohne Personalnummer über die bisherige Stelle auf', () => {
+    const twins = tree(`
+P001; Anna; Leitung; FRA; 14; PWM
+  P002; Maria Müller; Referentin; FRA; 9
+  P003; Maria Müller; Analystin; FRA; 9
+`)
+    const person: PoolPerson = {
+      oldNodeId: 'P003',
+      name: 'Maria Müller',
+      oldTitle: 'Analystin',
+      oldGrade: 9,
+      oldLocation: 'FRA',
+      oldDepartment: '',
+      isInternal: true,
+    }
+    const { findings } = analyzeDiff(twins, updateNode(twins, 'P003', { name: '' }), [person])
+
+    expect(findings.filter((finding) => finding.kind === 'WEGFALL')).toMatchObject([
+      { nodeId: 'P003', personInPool: true },
+    ])
+  })
+
+  it('führt Pool-Befunde an keiner Stelle des Organigramms', () => {
+    const grouped = groupFindingsByNode(diffOf(release('P003', 'VACATE')).findings)
+
+    expect(grouped.get('P003')?.map((finding) => finding.kind)).toEqual(['WEGFALL', 'NEUE_STELLE_93'])
+    expect([...grouped.values()].flat().some((finding) => finding.kind === 'VERBLEIB_POOL')).toBe(false)
+  })
+
+  it('wertet einen Pool-Eintrag ohne Namen und Personalnummer nicht als Person', () => {
+    const empty: PoolPerson = { ...FIONA, name: '' }
+    expect(analyzeDiff(IST, structuredClone(IST), [empty]).findings).toEqual([])
+  })
+})
+
+describe('checkContinuedEmployment (§ 102 Abs. 3 Nr. 3 BetrVG, § 1 KSchG)', () => {
+  const release = (id: string, mode: ReleaseMode, soll: OrgTree = IST): PlanState =>
+    releasePerson({ soll, sollPool: [] }, id, mode, IST)
+  const check = ({ soll, sollPool }: PlanState) => checkContinuedEmployment(analyzeDiff(IST, soll, sollPool).findings, soll)
+  const TITLE = 'Weiterbeschäftigung prüfen (§ 102 Abs. 3 Nr. 3 BetrVG / § 1 KSchG)'
+
+  it('meldet nichts ohne Personen im Pool oder ohne unbesetzte Stellen', () => {
+    const withVacancy = addNode(IST, 'P002', 'P010', VACANT)
+    expect(check({ soll: withVacancy, sollPool: [] })).toBeNull()
+    // Die Stelle entfällt: Es gibt keine Vakanz, auf die die Person wechseln könnte.
+    expect(check(release('P003', 'DISSOLVE'))).toBeNull()
+  })
+
+  it('nennt die Zahl der Mitarbeitenden im Pool und der unbesetzten Vakanzen im SOLL', () => {
+    const state = release('P004', 'VACATE', addNode(addNode(IST, 'P002', 'P010', VACANT), 'P002', 'P011', VACANT))
+    const hint = check(state)
+
+    expect(hint).toEqual({
+      poolPersons: 1,
+      vacancies: 3,
+      title: TITLE,
+      detail: '1 Mitarbeitende ohne Planstelle im Pool gegenüber 3 unbesetzten Vakanzen im SOLL.',
+      text: `${TITLE}: 1 Mitarbeitende ohne Planstelle im Pool gegenüber 3 unbesetzten Vakanzen im SOLL.`,
+    })
+  })
+
+  it('verwendet bei einer einzigen Vakanz die Einzahl und zählt mehrere Personen im Pool', () => {
+    const state = release('P004', 'VACATE', release('P003', 'DISSOLVE').soll)
+    const both: PlanState = { soll: state.soll, sollPool: [...release('P003', 'DISSOLVE').sollPool, ...state.sollPool] }
+
+    expect(check(both)?.detail).toBe('2 Mitarbeitende ohne Planstelle im Pool gegenüber 1 unbesetzten Vakanz im SOLL.')
+  })
+
+  it('zählt Externe und Personen außerhalb der BR-Zuständigkeit nicht, wohl aber Vakanzen außerhalb', () => {
+    const outsideVacancy = addNode(IST, 'P002', 'P010', { ...VACANT, location: 'PAR' })
+    const internal = release('P003', 'DISSOLVE', outsideVacancy)
+    expect(check(internal)?.vacancies).toBe(1)
+
+    const person = internal.sollPool[0]
+    expect(check({ ...internal, sollPool: [{ ...person, isInternal: false }] })).toBeNull()
+    expect(check({ ...internal, sollPool: [{ ...person, oldLocation: 'PAR' }] })).toBeNull()
+  })
+
+  it('zählt externe Vakanzen nicht mit', () => {
+    const external = addNode(IST, 'P002', 'P010', { ...VACANT, isInternal: false })
+    expect(check(release('P003', 'DISSOLVE', external))).toBeNull()
   })
 })

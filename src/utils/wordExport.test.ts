@@ -1,15 +1,16 @@
 import { strFromU8, unzipSync } from 'fflate'
 import { beforeAll, describe, expect, it } from 'vitest'
-import type { OrgTree } from '../types.ts'
+import type { OrgTree, PoolPerson } from '../types.ts'
 import { analyzeDiff } from './betrvg.ts'
 import { DOCUMENT_TEXT, SECTION_TITLES } from './meetingDocument.ts'
+import { releasePerson } from './pool.ts'
 import { IST, META, buildSoll } from './testScenario.ts'
 import { addNode, removeNode } from './treeEdit.ts'
 import { createWordBlob } from './wordExport.ts'
 
 /** Packt die Word-Datei aus; `text` liefert den sichtbaren Text eines Dokumentteils, ein Absatz je Zeile. */
-async function readWord(soll: OrgTree) {
-  const blob = await createWordBlob(IST, soll, analyzeDiff(IST, soll), META, '2026-12-05')
+async function readWord(soll: OrgTree, pool: readonly PoolPerson[] = []) {
+  const blob = await createWordBlob(IST, soll, analyzeDiff(IST, soll, pool), META, '2026-12-05')
   const files = unzipSync(new Uint8Array(await blob.arrayBuffer()))
   const xml = (part: string) => strFromU8(files[`word/${part}.xml`])
   const text = (part: string) =>
@@ -27,12 +28,21 @@ describe('createWordBlob', () => {
   let unchanged: Awaited<ReturnType<typeof readWord>>
   let removal: Awaited<ReturnType<typeof readWord>>
   let obsConflict: Awaited<ReturnType<typeof readWord>>
+  let pooled: Awaited<ReturnType<typeof readWord>>
 
   // Das erste Laden der Word-Bibliothek kann auf langsamen Rechnern mehrere Sekunden dauern.
   beforeAll(async () => {
     reorg = await readWord(buildSoll())
     unchanged = await readWord(IST)
     removal = await readWord(removeNode(IST, 'P003'))
+    // Carla verlässt ihre Stelle P003 (bleibt vakant) und liegt im Pool; Hugo in Paris liegt außerhalb der BR-Zuständigkeit.
+    const state = releasePerson(
+      releasePerson({ soll: IST, sollPool: [] }, 'P003', 'VACATE', IST),
+      'P006',
+      'DISSOLVE',
+      IST,
+    )
+    pooled = await readWord(state.soll, state.sollPool)
     obsConflict = await readWord(
       addNode(IST, 'P002', 'P007', {
         name: 'Gregor Exempel',
@@ -73,6 +83,38 @@ describe('createWordBlob', () => {
     expect(body).toContain(DOCUMENT_TEXT.inquiryCheck)
     expect(body).toContain('Verbleibsanfrage: ')
     expect(body).toContain('Personalabbau: Verbleibsanfragen (Orientierungswert § 111 BetrVG)')
+  })
+
+  it('führt den Mitarbeiter-Pool in Abschnitt 5 mit gelbem Hinweis zur Weiterbeschäftigung und einem Kästchen je Verbleibsanfrage', () => {
+    const body = pooled.text('document')
+
+    // Die Überschrift steht auch in der Management Summary; maßgeblich ist die in Abschnitt 5.
+    const hints = body.indexOf(SECTION_TITLES.hints)
+    const heading = body.indexOf(DOCUMENT_TEXT.poolTitle, hints)
+    expect(heading).toBeGreaterThan(hints)
+    expect(heading).toBeLessThan(body.indexOf(SECTION_TITLES.governance))
+    expect(body).toContain(DOCUMENT_TEXT.poolIntro)
+    expect(body).toContain(
+      'Weiterbeschäftigung prüfen (§ 102 Abs. 3 Nr. 3 BetrVG / § 1 KSchG): ' +
+        '1 Mitarbeitende ohne Planstelle im Pool gegenüber 1 unbesetzten Vakanz im SOLL.',
+    )
+    expect(body).toContain(
+      'Carla – Mitarbeiter-Pool (bisher P003 Sachbearbeiterin, Grade 9, FRA → ohne Planstelle, Verbleib ungeklärt). ',
+    )
+    // Die Person in Paris steht nur zur Information unter den Änderungen außerhalb der BR-Zuständigkeit.
+    expect(body).toContain('Hugo, PAR – Mitarbeiter-Pool (bisher P006 Analyst, Grade 8, PAR → ohne Planstelle, Verbleib ungeklärt)')
+    expect(body).toContain(
+      'Mitarbeiter-Pool (ohne Stelle / Verbleib ungeklärt): 1 Person ohne Planstelle, Verbleib ungeklärt – ' +
+        'siehe Abschnitt 5; Weiterbeschäftigung prüfen: 1 unbesetzte Vakanz im SOLL',
+    )
+    // Die vakante Stelle P003 hat drei Kästchen, Carlas Verbleibsanfrage eines; Hugo (Paris) keines.
+    expect(pooled.xml('document').match(/<w14:checkbox>/g)).toHaveLength(4)
+    expect(pooled.xml('document')).toContain('w:fill="FFFBEB"')
+    expect(pooled.xml('document')).not.toContain('w:fill="FEF2F2"')
+    for (const document of [reorg, unchanged, removal]) {
+      expect(document.text('document')).not.toContain(DOCUMENT_TEXT.poolTitle)
+      expect(document.xml('document')).not.toContain('w:fill="FFFBEB"')
+    }
   })
 
   it('führt die Bank-Governance als Abschnitt 6 mit Gewicht und Fundstelle, ohne Kontrollkästchen', () => {

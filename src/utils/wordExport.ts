@@ -51,6 +51,7 @@ const BOX_FILL = 'F2F2F2'
 const RED = 'B91C1C'
 const RED_FILL = 'FEF2F2'
 const AMBER = 'B45309'
+const AMBER_FILL = 'FFFBEB'
 const LABEL_FILL = 'F7F7F7'
 const FONT = 'Calibri'
 const MONO = 'Consolas'
@@ -431,8 +432,8 @@ function spanSection(document: MeetingDocument): Block[] {
 
 function hintSection(document: MeetingDocument): Block[] {
   const blocks: Block[] = [heading(SECTION_TITLES.hints, 1)]
-  if (document.hints.length === 0) blocks.push(para(DOCUMENT_TEXT.hintsEmpty))
-  for (const hint of document.hints) {
+  if (document.hints.length === 0 && document.pool.length === 0) blocks.push(para(DOCUMENT_TEXT.hintsEmpty))
+  const bullet = (hint: MeetingDocument['hints'][number]) => {
     blocks.push(
       para(
         [
@@ -443,6 +444,21 @@ function hintSection(document: MeetingDocument): Block[] {
       ),
     )
     if (hint.inquiry) blocks.push(checkLine(DOCUMENT_TEXT.inquiryCheck, { indent: { left: 720 } }))
+  }
+  document.hints.forEach(bullet)
+
+  if (document.pool.length > 0) {
+    blocks.push(heading(DOCUMENT_TEXT.poolTitle, 2))
+    if (document.continuedEmployment) {
+      const { title, detail } = document.continuedEmployment
+      blocks.push(
+        // Gelber Kasten wie in der Vorschau; zwischen zwei Tabellen braucht Word einen Absatz, sonst verschmelzen sie.
+        box([para([run(`${title}: `, { bold: true, color: AMBER }), run(detail)])], AMBER_FILL, AMBER),
+        para([run('', { size: 2 })], { spacing: { after: 120 } }),
+      )
+    }
+    blocks.push(para([run(DOCUMENT_TEXT.poolIntro, { italics: true, color: MUTED })], { spacing: { after: 100 } }))
+    document.pool.forEach(bullet)
   }
 
   if (document.outside.length > 0) {

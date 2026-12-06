@@ -5,6 +5,7 @@ import type {
   ExternalStaffFinding,
   FindingKind,
   OrgTree,
+  PoolPerson,
   RegradeFinding,
   TransferReason,
 } from '../types.ts'
@@ -162,10 +163,56 @@ function groupBy(nodes: readonly EmployeeNode[], key: (node: EmployeeNode) => st
 }
 
 /** Zwei Personalnummern widersprechen sich nur, wenn beide gepflegt sind und sich unterscheiden. */
-function numbersCompatible(a: EmployeeNode, b: EmployeeNode): boolean {
+function numbersCompatible(a: Pick<EmployeeNode, 'personnelNumber'>, b: Pick<EmployeeNode, 'personnelNumber'>): boolean {
   const left = normalizePersonnelNumber(a.personnelNumber)
   const right = normalizePersonnelNumber(b.personnelNumber)
   return left === '' || right === '' || left === right
+}
+
+/** Angaben, an denen sich eine Person erkennen lässt. */
+type PersonKey = Pick<EmployeeNode, 'name' | 'personnelNumber'>
+
+/**
+ * Dieselbe Person: gleiche Personalnummer, sonst – wenn eine fehlt – gleicher normalisierter Name. Zwei verschiedene
+ * Personalnummern schließen sie aus, auch bei gleichem Namen.
+ */
+export function isSamePerson(a: PersonKey, b: PersonKey): boolean {
+  const left = normalizePersonnelNumber(a.personnelNumber)
+  const right = normalizePersonnelNumber(b.personnelNumber)
+  if (left !== '' && right !== '') return left === right
+  const name = nameKey(a.name)
+  return name !== '' && name === nameKey(b.name)
+}
+
+/**
+ * Stelle im Baum, auf der dieselbe Person geführt wird (siehe `isSamePerson`); `undefined`, wenn niemand oder – bei
+ * gleichnamigen Personen ohne Personalnummer – mehrere in Frage kommen. `preferredId` entscheidet dann, wenn sie dabei ist.
+ */
+export function findPersonPosition(tree: OrgTree, person: PersonKey, preferredId?: string): EmployeeNode | undefined {
+  const matches = flattenTree(tree).filter((node) => !isVacant(node) && isSamePerson(node, person))
+  if (matches.length <= 1) return matches[0]
+  return matches.find((node) => node.id === preferredId)
+}
+
+/**
+ * Eine Person des Mitarbeiter-Pools als Stelle ohne Position (ID „pool:<Nr.>“): So lässt sie sich wie eine Person im
+ * SOLL den Personen im IST zuordnen.
+ */
+export function poolPersonNode(person: PoolPerson, index: number): EmployeeNode {
+  const location = normalizeLocation(person.oldLocation)
+  return {
+    id: `pool:${index}`,
+    name: person.name,
+    ...(person.personnelNumber ? { personnelNumber: person.personnelNumber } : {}),
+    title: person.oldTitle,
+    grade: person.oldGrade,
+    location,
+    department: person.oldDepartment,
+    isInternal: person.isInternal,
+    isBrRelevant: isBrLocation(location),
+    managerId: null,
+    children: [],
+  }
 }
 
 /**
@@ -174,10 +221,15 @@ function numbersCompatible(a: EmployeeNode, b: EmployeeNode): boolean {
  * 1. Personalnummer, sofern sie im IST und im SOLL genau einmal vorkommt;
  * 2. normalisierter Name, sofern er unter den übrigen Personen in beiden Ständen genau einmal vorkommt und sich
  *    die Personalnummern nicht widersprechen (gleicher Name mit anderer Personalnummer ist eine andere Person);
- * 3. Stellen-ID: dieselbe Stelle mit demselben Namen, wenn der Name nicht eindeutig ist.
+ * 3. Stellen-ID: dieselbe Stelle mit demselben Namen, wenn der Name nicht eindeutig ist. `positionOf` nennt die
+ *    Stelle im IST, auf die sich eine Person im SOLL bezieht; Standard ist ihre eigene ID.
  * Personen ohne Zuordnung sind Zugänge bzw. – im IST – Abgänge.
  */
-function matchPersons(oldNodes: readonly EmployeeNode[], newNodes: readonly EmployeeNode[]): Map<string, EmployeeNode> {
+function matchPersons(
+  oldNodes: readonly EmployeeNode[],
+  newNodes: readonly EmployeeNode[],
+  positionOf: (node: EmployeeNode) => string = (node) => node.id,
+): Map<string, EmployeeNode> {
   const pairs = new Map<string, EmployeeNode>()
   const takenOld = new Set<string>()
   const pair = (node: EmployeeNode, old: EmployeeNode) => {
@@ -205,7 +257,7 @@ function matchPersons(oldNodes: readonly EmployeeNode[], newNodes: readonly Empl
 
   const oldById = new Map(oldNodes.map((node) => [node.id, node]))
   for (const node of freeNew) {
-    const old = oldById.get(node.id)
+    const old = oldById.get(positionOf(node))
     if (pairs.has(node.id) || !old || takenOld.has(old.id) || isVacant(old)) continue
     if (name(node) !== '' && name(node) === name(old) && numbersCompatible(node, old)) pair(node, old)
   }
@@ -246,11 +298,14 @@ function externalStaffOrigin(
  * - Zugänge (§ 99 BetrVG), Wegfall von Stellen/Besetzungen und geänderte Stellenbezeichnungen
  * - Fremdpersonal (§ 92, § 80 Abs. 2 BetrVG): extern besetzte Stellen, die neu hinzukommen, Eigenpersonal ersetzen
  *   oder deren Person bisher intern geführt wurde
+ * - Mitarbeiter-Pool (`pool`): Eine Person ohne Planstelle ist eine offene Verbleibsanfrage (`VERBLEIB_POOL`). Ihre
+ *   bisherige Stelle im IST gilt dann nicht zusätzlich als Wegfall ohne Weiterverwendung (`personInPool`), damit die
+ *   Person nur einmal zählt.
  *
  * Die Ergebnisse sind Prüfhinweise. Ob im Einzelfall tatsächlich eine Versetzung
  * i. S. d. § 95 Abs. 3 BetrVG vorliegt, muss der Betriebsrat rechtlich würdigen.
  */
-export function analyzeDiff(oldTree: OrgTree, newTree: OrgTree): DiffResult {
+export function analyzeDiff(oldTree: OrgTree, newTree: OrgTree, pool: readonly PoolPerson[] = []): DiffResult {
   const oldNodes = flattenTree(oldTree)
   const newNodes = flattenTree(newTree)
   const oldById = new Map(oldNodes.map((node) => [node.id, node]))
@@ -263,6 +318,15 @@ export function analyzeDiff(oldTree: OrgTree, newTree: OrgTree): DiffResult {
   const previousPosition = matchPersons(oldNodes, newNodes)
   const nextPosition = new Map<string, EmployeeNode>()
   for (const [newId, old] of previousPosition) nextPosition.set(old.id, newById.get(newId)!)
+
+  // Personen im Mitarbeiter-Pool werden wie Personen im SOLL den Personen im IST zugeordnet; ihre bisherige Stelle
+  // (oldNodeId) entscheidet bei mehrdeutigen Namen.
+  const poolNodes = pool.map(poolPersonNode)
+  const poolPositions = new Map(poolNodes.map((node, index) => [node.id, pool[index].oldNodeId]))
+  const pooledOld = new Set(
+    [...matchPersons(oldNodes, poolNodes, (node) => poolPositions.get(node.id) ?? '').values()].map((old) => old.id),
+  )
+  const pooled = (old: EmployeeNode | undefined) => old !== undefined && pooledOld.has(old.id)
 
   /** Unterschiede zwischen einer Stelle im IST und einer im SOLL – auch beim Stellenwechsel einer Person. */
   const compare = (old: EmployeeNode, node: EmployeeNode) => {
@@ -300,8 +364,15 @@ export function analyzeDiff(oldTree: OrgTree, newTree: OrgTree): DiffResult {
         findings.push({ ...base, kind: 'NEUE_STELLE_93', origin: 'NEU', previousPersonName: '' })
       } else if (previousOccupant) {
         const previousPersonName = displayName(previousOccupant)
+        const inPool = !occupantMovesOn && pooled(previousOccupant)
         if (!occupantMovesOn) {
-          findings.push({ ...base, kind: 'WEGFALL', positionRemoved: false, personName: previousPersonName })
+          findings.push({
+            ...base,
+            kind: 'WEGFALL',
+            positionRemoved: false,
+            personName: previousPersonName,
+            ...(inPool ? { personInPool: true } : {}),
+          })
         }
         findings.push({
           ...base,
@@ -309,6 +380,7 @@ export function analyzeDiff(oldTree: OrgTree, newTree: OrgTree): DiffResult {
           origin: 'FREI_GEWORDEN',
           previousPersonName,
           ...(occupantMovesOn ? { movedToNodeId: occupantMovesOn.id } : {}),
+          ...(inPool ? { personInPool: true } : {}),
         })
       } else {
         const change = compare(position, node)
@@ -347,7 +419,13 @@ export function analyzeDiff(oldTree: OrgTree, newTree: OrgTree): DiffResult {
     } else {
       // Andere oder neue Person auf der Stelle: Die Besetzung selbst ist die zu prüfende Maßnahme.
       if (previousOccupant && !occupantMovesOn) {
-        findings.push({ ...base, kind: 'WEGFALL', positionRemoved: false, personName: displayName(previousOccupant) })
+        findings.push({
+          ...base,
+          kind: 'WEGFALL',
+          positionRemoved: false,
+          personName: displayName(previousOccupant),
+          ...(pooled(previousOccupant) ? { personInPool: true } : {}),
+        })
       }
       if (person) {
         // Die Person stand im IST auf einer anderen Stelle: Stellenwechsel statt Wegfall und Zugang.
@@ -413,12 +491,31 @@ export function analyzeDiff(oldTree: OrgTree, newTree: OrgTree): DiffResult {
       kind: 'WEGFALL',
       positionRemoved: true,
       personName: displayName(old),
-      ...(movesOn ? { movedToNodeId: movesOn.id } : {}),
+      ...(movesOn ? { movedToNodeId: movesOn.id } : pooled(old) ? { personInPool: true } : {}),
     })
   }
 
+  poolNodes.forEach((node, index) => {
+    // Ohne Namen und Personalnummer lässt sich niemand erkennen (z. B. in einer von Hand bearbeiteten Datei).
+    if (isVacant(node)) return
+    findings.push({
+      nodeId: pool[index].oldNodeId,
+      brRelevant: node.isBrRelevant,
+      kind: 'VERBLEIB_POOL',
+      poolIndex: index,
+      personName: displayName(node),
+      personnelNumber: (node.personnelNumber ?? '').trim(),
+      oldTitle: node.title.trim(),
+      oldGrade: node.grade,
+      oldLocation: node.location,
+      oldDepartment: node.department.trim(),
+      isInternal: node.isInternal,
+    })
+  })
+
   return {
     findings,
+    pool,
     summary: {
       positionsOld: oldNodes.length,
       positionsNew: newNodes.length,
@@ -428,9 +525,11 @@ export function analyzeDiff(oldTree: OrgTree, newTree: OrgTree): DiffResult {
   }
 }
 
+/** Befunde je Stelle. Personen im Mitarbeiter-Pool gehören an keine Stelle und fehlen hier. */
 export function groupFindingsByNode(findings: readonly DiffFinding[]): Map<string, DiffFinding[]> {
   const result = new Map<string, DiffFinding[]>()
   for (const finding of findings) {
+    if (finding.kind === 'VERBLEIB_POOL') continue
     const list = result.get(finding.nodeId)
     if (list) list.push(finding)
     else result.set(finding.nodeId, [finding])
@@ -440,13 +539,16 @@ export function groupFindingsByNode(findings: readonly DiffFinding[]): Map<strin
 
 /**
  * Verbleibsanfrage: Eigenpersonal, dessen Stelle oder Besetzung im SOLL entfällt, ohne dass es auf einer anderen
- * Stelle weitergeführt wird. Bekannte Externe zählen nicht, weil sie nicht in einem Arbeitsverhältnis zum
- * Arbeitgeber stehen.
+ * Stelle weitergeführt wird, oder das im Mitarbeiter-Pool ohne Planstelle geführt wird. Bekannte Externe zählen
+ * nicht, weil sie nicht in einem Arbeitsverhältnis zum Arbeitgeber stehen. Wer im Pool liegt, zählt nur dort: Der
+ * Wegfall seiner bisherigen Stelle ist dann keine eigene Verbleibsanfrage (`personInPool`).
  * @param oldById Stellen des IST-Zustands; bei „Besetzung entfällt“ steht dort die bisherige Besetzung der Stelle
  */
 export function isStaffReduction(finding: DiffFinding, oldById: ReadonlyMap<string, EmployeeNode>): boolean {
+  if (finding.kind === 'VERBLEIB_POOL') return finding.isInternal
   return (
     finding.kind === 'WEGFALL' &&
+    !finding.personInPool &&
     finding.personName !== '' &&
     finding.movedToNodeId === undefined &&
     oldById.get(finding.nodeId)?.isInternal !== false
@@ -455,9 +557,54 @@ export function isStaffReduction(finding: DiffFinding, oldById: ReadonlyMap<stri
 
 /**
  * Zähler der Verbleibsanfragen im Zuständigkeitsbereich des Betriebsrats, zu vergleichen mit dem Orientierungswert
- * `STAFF_REDUCTION_THRESHOLD` für Personalabbau als Betriebsänderung (§ 111 BetrVG).
+ * `STAFF_REDUCTION_THRESHOLD` für Personalabbau als Betriebsänderung (§ 111 BetrVG). Personen im Mitarbeiter-Pool
+ * zählen mit.
  */
 export function countStaffReduction(findings: readonly DiffFinding[], oldTree: OrgTree): number {
   const oldById = new Map(flattenTree(oldTree).map((node) => [node.id, node]))
   return findings.filter((finding) => finding.brRelevant && isStaffReduction(finding, oldById)).length
+}
+
+/** Überschrift des Prüfhinweises zur Weiterbeschäftigung (Mitarbeiter-Pool und Vakanzen zugleich). */
+export const CONTINUED_EMPLOYMENT_TITLE = 'Weiterbeschäftigung prüfen (§ 102 Abs. 3 Nr. 3 BetrVG / § 1 KSchG)'
+
+export interface ContinuedEmployment {
+  /** Eigenpersonal im Zuständigkeitsbereich, das ohne Planstelle im Mitarbeiter-Pool liegt */
+  poolPersons: number
+  /** Unbesetzte interne Stellen im SOLL, auch außerhalb des Zuständigkeitsbereichs */
+  vacancies: number
+  /** Überschrift des Hinweises, siehe CONTINUED_EMPLOYMENT_TITLE */
+  title: string
+  /** Aussage des Hinweises: die beiden Zahlen */
+  detail: string
+  /** Vollständiger Hinweis: Überschrift, Doppelpunkt und Aussage */
+  text: string
+}
+
+/**
+ * Prüfhinweis zur Weiterbeschäftigung: Liegen Personen ohne Planstelle im Mitarbeiter-Pool, während im SOLL interne
+ * Stellen unbesetzt sind, spricht das dafür, die Weiterbeschäftigung auf einer freien Stelle zu prüfen (Widerspruch
+ * gegen eine Kündigung, § 102 Abs. 3 Nr. 3 BetrVG; Kündigung als letztes Mittel, § 1 Abs. 2 KSchG). Eine freie Stelle
+ * kommt auch außerhalb des Zuständigkeitsbereichs in Betracht, deshalb zählen alle internen Vakanzen. Externe zählen
+ * auf keiner Seite. `null`, wenn eine der beiden Seiten leer ist.
+ * @param findings Befunde des Vergleichs, der mit dem Pool durchgeführt wurde
+ * @param newTree SOLL-Zustand
+ */
+export function checkContinuedEmployment(findings: readonly DiffFinding[], newTree: OrgTree): ContinuedEmployment | null {
+  const poolPersons = findings.filter(
+    (finding) => finding.kind === 'VERBLEIB_POOL' && finding.brRelevant && finding.isInternal,
+  ).length
+  const vacancies = flattenTree(newTree).filter((node) => isVacant(node) && node.isInternal).length
+  if (poolPersons === 0 || vacancies === 0) return null
+
+  const detail =
+    `${poolPersons} Mitarbeitende ohne Planstelle im Pool gegenüber ` +
+    `${vacancies} ${vacancies === 1 ? 'unbesetzten Vakanz' : 'unbesetzten Vakanzen'} im SOLL.`
+  return {
+    poolPersons,
+    vacancies,
+    title: CONTINUED_EMPLOYMENT_TITLE,
+    detail,
+    text: `${CONTINUED_EMPLOYMENT_TITLE}: ${detail}`,
+  }
 }

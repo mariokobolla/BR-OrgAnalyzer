@@ -1,13 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import type { OrgTree } from '../types.ts'
-import { analyzeDiff } from './betrvg.ts'
+import { analyzeDiff, checkContinuedEmployment, countStaffReduction, isVacant } from './betrvg.ts'
 import {
   adoptSollAsIst,
+  assignFromPool,
   copyIstToSoll,
   createBoard,
+  dismissFromPool,
   editIst,
   editSoll,
   mergeBaseline,
+  releaseSollPerson,
   sameTree,
   undoBoard,
   type Board,
@@ -227,5 +230,140 @@ describe('Zwei-Sitzungen-Ablauf', () => {
     // Dieselbe Besetzung über die Operation, die auch die Oberfläche (Drag & Drop, Dialog) verwendet
     const viaOperation = editSoll(baseline, (soll) => fillVacancy(soll, 'P005', 'P012', { backfill: true }))
     expect(findings(viaOperation)).toEqual(findings(internal))
+  })
+})
+
+describe('Mitarbeiter-Pool: Lebenszyklus einer Person ohne Stelle', () => {
+  const poolFindings = (board: Board) => analyzeDiff(board.ist, board.soll, board.sollPool).findings
+  const inquiries = (board: Board) => countStaffReduction(poolFindings(board), board.ist)
+  const hint = (board: Board) => checkContinuedEmployment(poolFindings(board), board.soll)?.text
+  const names = (board: Board) => board.sollPool.map((person) => person.name)
+  const TITLE = 'Weiterbeschäftigung prüfen (§ 102 Abs. 3 Nr. 3 BetrVG / § 1 KSchG)'
+
+  /** SOLL mit zwei neuen, unbesetzten Stellen P006 und P007 */
+  const withVacancies = () =>
+    editSoll(createBoard(IST), (soll) => addNode(addNode(soll, 'P002', 'P006', NEW_POSITION), 'P002', 'P007', NEW_POSITION))
+
+  it('räumt eine Stelle, setzt die Person auf eine andere Vakanz und lässt den Rest im Pool', () => {
+    // 1. Carla verlässt ihre Stelle (bleibt vakant), David seine (wird gestrichen): beide liegen im Pool.
+    let board = releaseSollPerson(withVacancies(), 'P003', 'VACATE')
+    board = releaseSollPerson(board, 'P004', 'DISSOLVE')
+    expect(names(board)).toEqual(['Carla', 'David'])
+    expect(isVacant(node(board.soll, 'P003'))).toBe(true)
+    expect(node(board.soll, 'P004')).toBeUndefined()
+    expect(inquiries(board)).toBe(2)
+    expect(hint(board)).toBe(
+      `${TITLE}: 2 Mitarbeitende ohne Planstelle im Pool gegenüber 3 unbesetzten Vakanzen im SOLL.`,
+    )
+
+    // 2. Carla besetzt die andere Vakanz P006: Stellenwechsel mit Höhergruppierung, nur David bleibt im Pool.
+    const assigned = assignFromPool(board, 0, 'P006')
+    expect(node(assigned.soll, 'P006')).toMatchObject({ name: 'Carla', title: 'Senior Analyst PWM', grade: 11 })
+    expect(names(assigned)).toEqual(['David'])
+    const afterwards = poolFindings(assigned)
+    expect(afterwards.filter((finding) => finding.nodeId === 'P006')).toMatchObject([
+      { kind: 'VERSETZUNG_99', reasons: ['STELLEN_WECHSEL'], fromNodeId: 'P003' },
+      { kind: 'HOEHERGRUPPIERUNG', oldGrade: 9, newGrade: 11 },
+    ])
+    // Carlas bisherige Stelle ist frei geworden, ihre Besetzung wechselt auf P006 (kein Pool, kein Wegfall).
+    expect(afterwards.filter((finding) => finding.nodeId === 'P003')).toMatchObject([
+      { kind: 'NEUE_STELLE_93', origin: 'FREI_GEWORDEN', movedToNodeId: 'P006' },
+    ])
+    expect(inquiries(assigned)).toBe(1)
+    expect(hint(assigned)).toBe(`${TITLE}: 1 Mitarbeitende ohne Planstelle im Pool gegenüber 2 unbesetzten Vakanzen im SOLL.`)
+
+    // 3. Der Rest bleibt im Pool: David hat seine Stelle verloren, sein Verbleib ist ungeklärt.
+    expect(afterwards.filter((finding) => finding.nodeId === 'P004')).toMatchObject([
+      { kind: 'WEGFALL', positionRemoved: true, personName: 'David', personInPool: true },
+      { kind: 'VERBLEIB_POOL', personName: 'David', oldTitle: 'Sachbearbeiter', oldGrade: 9 },
+    ])
+
+    // 4. Als ausgeschieden entfernt, wird daraus ein gewöhnlicher Wegfall; der Hinweis zur Weiterbeschäftigung entfällt.
+    const dismissed = dismissFromPool(assigned, 0)
+    expect(dismissed.sollPool).toEqual([])
+    expect(poolFindings(dismissed).some((finding) => finding.kind === 'VERBLEIB_POOL')).toBe(false)
+    expect(poolFindings(dismissed).filter((finding) => finding.nodeId === 'P004')).toMatchObject([
+      { kind: 'WEGFALL', positionRemoved: true, personName: 'David' },
+    ])
+    expect(poolFindings(dismissed).find((finding) => finding.nodeId === 'P004')).not.toHaveProperty('personInPool')
+    expect(inquiries(dismissed)).toBe(1)
+    expect(hint(dismissed)).toBeUndefined()
+  })
+
+  it('macht jeden Schritt rückgängig, auch den Pool', () => {
+    const vacancies = withVacancies()
+    const released = releaseSollPerson(vacancies, 'P003', 'VACATE')
+    const assigned = assignFromPool(released, 0, 'P006')
+    const both = releaseSollPerson(assigned, 'P004', 'DISSOLVE')
+    const dismissed = dismissFromPool(both, 0)
+    expect(names(dismissed)).toEqual([])
+
+    // Als ausgeschieden entfernt → David liegt wieder im Pool
+    const back1 = undoBoard(dismissed)
+    expect(names(back1)).toEqual(['David'])
+    // David verlässt seine Stelle → die Stelle ist wieder da, der Pool leer (Carla hat P006)
+    const back2 = undoBoard(back1)
+    expect(names(back2)).toEqual([])
+    expect(back2.soll).toBe(assigned.soll)
+    // Carla besetzt P006 → Carla liegt wieder im Pool, P006 ist wieder vakant
+    const back3 = undoBoard(back2)
+    expect(back3.sollPool).toBe(released.sollPool)
+    expect(isVacant(node(back3.soll, 'P006'))).toBe(true)
+    // Carla verlässt ihre Stelle → alles wie zu Beginn
+    const back4 = undoBoard(back3)
+    expect(back4.soll).toBe(vacancies.soll)
+    expect(back4.sollPool).toBe(vacancies.sollPool)
+    expect(isVacant(node(back4.soll, 'P003'))).toBe(false)
+  })
+
+  it('führt „Stelle und Person komplett entfernen“ wie das bisherige Löschen, ohne Pool', () => {
+    const removed = releaseSollPerson(createBoard(IST), 'P003', 'REMOVE')
+
+    expect(node(removed.soll, 'P003')).toBeUndefined()
+    expect(removed.sollPool).toEqual([])
+    expect(findings(removed)).toEqual(['P003:WEGFALL'])
+    expect(inquiries(removed)).toBe(1)
+    expect(removed.soll).toEqual(removeNode(IST, 'P003'))
+  })
+
+  it('lässt das Board unverändert, wenn eine Aktion nicht möglich ist', () => {
+    const board = withVacancies()
+    expect(releaseSollPerson(board, 'P006', 'VACATE')).toBe(board)
+    expect(releaseSollPerson(board, 'P999', 'REMOVE')).toBe(board)
+    expect(assignFromPool(board, 0, 'P006')).toBe(board)
+    expect(dismissFromPool(board, 0)).toBe(board)
+  })
+
+  it('verwirft den Pool mit „IST nach SOLL übertragen“ und behält ihn bei „SOLL als neues IST übernehmen“', () => {
+    const planned = releaseSollPerson(createBoard(IST), 'P003', 'VACATE')
+
+    const copied = copyIstToSoll(planned)
+    expect(copied.soll).toBe(IST)
+    expect(copied.sollPool).toEqual([])
+    expect(undoBoard(copied).sollPool).toBe(planned.sollPool)
+
+    // Die Person bleibt ein offener Fall, auch wenn der geplante Stand zur Ausgangslage wird.
+    const adopted = adoptSollAsIst(planned)
+    expect(adopted.sollPool).toBe(planned.sollPool)
+    expect(poolFindings(adopted).map((finding) => finding.kind)).toEqual(['VERBLEIB_POOL'])
+    // Bei gleichen Bäumen verwirft „IST nach SOLL übertragen“ den übernommenen Pool dennoch.
+    expect(copyIstToSoll(adopted).sollPool).toEqual([])
+  })
+
+  it('nimmt eine Person aus dem Pool, wenn ihr Name von Hand in die Vakanz eingetragen wird', () => {
+    const pooled = releaseSollPerson(createBoard(IST), 'P003', 'VACATE')
+
+    expect(editSoll(pooled, (soll) => updateNode(soll, 'P003', { name: 'Carla' })).sollPool).toEqual([])
+    // Andere Änderungen lassen den Pool unberührt.
+    expect(editSoll(pooled, (soll) => updateNode(soll, 'P004', { grade: 10 })).sollPool).toBe(pooled.sollPool)
+  })
+
+  it('behält den Pool, wenn das IST korrigiert und im SOLL nachgeführt wird', () => {
+    const pooled = releaseSollPerson(createBoard(IST), 'P003', 'VACATE')
+    const result = editIst(pooled, (ist) => updateNode(ist, 'P005', { grade: 11 }))
+
+    expect(result.sync).toBe('merged')
+    expect(result.board.sollPool).toBe(pooled.sollPool)
+    expect(node(result.board.soll, 'P005').grade).toBe(11)
   })
 })

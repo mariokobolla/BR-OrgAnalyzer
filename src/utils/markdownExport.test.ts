@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import type { MeetingMeta, OrgTree } from '../types.ts'
+import type { MeetingMeta, OrgTree, PoolPerson } from '../types.ts'
 import { analyzeDiff } from './betrvg.ts'
 import { exportToMeetingMarkdown, importFromMeetingMarkdown } from './markdownExport.ts'
 import { meetingFileName } from './meetingDocument.ts'
+import { releasePerson } from './pool.ts'
 import { parseQuickInput } from './quickInput.ts'
 import { IST, META, buildSoll } from './testScenario.ts'
 import { flattenTree } from './tree.ts'
@@ -10,6 +11,10 @@ import { addNode, removeNode, updateNode } from './treeEdit.ts'
 
 function exportMarkdown(ist: OrgTree, soll: OrgTree, meta: MeetingMeta = META): string {
   return exportToMeetingMarkdown(ist, soll, analyzeDiff(ist, soll), { meta, createdAt: '2026-12-05' })
+}
+
+function exportWithPool(soll: OrgTree, pool: readonly PoolPerson[]): string {
+  return exportToMeetingMarkdown(IST, soll, analyzeDiff(IST, soll, pool), { meta: META, createdAt: '2026-12-05' })
 }
 
 describe('exportToMeetingMarkdown', () => {
@@ -271,6 +276,149 @@ describe('exportToMeetingMarkdown', () => {
     expect(markdown).toContain('- **Regelungsabrede-Konflikt (OBS Saarbrücken):** keine')
     expect(markdown).not.toContain('Rechtlicher Sonderprüfhinweis')
     expect(markdown).not.toContain('🚨')
+  })
+})
+
+describe('Mitarbeiter-Pool in Datei und Beschlussvorlage', () => {
+  /** SOLL mit zusätzlicher Vakanz P007; Carla (P003, Frankfurt) und Hugo (P006, Paris) liegen im Pool. */
+  function pooled() {
+    const soll = addNode(IST, 'P002', 'P007', {
+      name: '',
+      title: 'Sachbearbeiter/in Reporting',
+      grade: 9,
+      location: 'FRA',
+      department: '',
+      isInternal: true,
+    })
+    return releasePerson(releasePerson({ soll, sollPool: [] }, 'P003', 'VACATE', IST), 'P006', 'DISSOLVE', IST)
+  }
+
+  const KARL: PoolPerson = {
+    oldNodeId: 'P020',
+    name: 'Karl Extern',
+    oldTitle: 'Berater',
+    oldGrade: null,
+    oldLocation: 'FRA',
+    oldDepartment: '',
+    isInternal: false,
+  }
+
+  it('speichert den Pool als soll_pool im Frontmatter und stellt ihn beim Öffnen wieder her', () => {
+    const state = pooled()
+    const markdown = exportWithPool(state.soll, state.sollPool)
+
+    expect(markdown).toContain(
+      'soll_pool:\n  - { stelle: P003, name: Carla, titel: Sachbearbeiterin, grade: 9, standort: FRA, abteilung: Ordering, intern: true }\n',
+    )
+    const imported = importFromMeetingMarkdown(markdown)
+    expect(imported.sollPool).toEqual(state.sollPool)
+    expect(imported.soll).toEqual(state.soll)
+    expect(imported.ist).toEqual(IST)
+  })
+
+  it('übernimmt Personalnummer, Status extern und fehlende Angaben, auch mit führenden Nullen', () => {
+    const people: PoolPerson[] = [{ ...KARL, personnelNumber: '0001234' }, { ...KARL, name: '', personnelNumber: 'x123456' }]
+    const markdown = exportWithPool(IST, people)
+
+    expect(markdown).toContain('personalnummer: "0001234"')
+    expect(importFromMeetingMarkdown(markdown).sollPool).toEqual(people)
+  })
+
+  it('schreibt ohne Pool kein soll_pool; ältere Dateien öffnen unverändert mit leerem Pool', () => {
+    const markdown = exportMarkdown(IST, buildSoll())
+
+    expect(markdown).not.toContain('soll_pool')
+    expect(markdown).not.toContain('Mitarbeiter-Pool')
+    expect(importFromMeetingMarkdown(markdown).sollPool).toEqual([])
+    expect(importFromMeetingMarkdown('---\nist: []\nsoll: []\nsoll_pool:\n---\n').sollPool).toEqual([])
+  })
+
+  it('liest einen Pool-Eintrag nachsichtig und weist fehlerhafte mit Eintrag ab', () => {
+    const file = (pool: string) => `---\nist: []\nsoll: []\nsoll_pool:${pool}\n---\n`
+
+    expect(importFromMeetingMarkdown(file('\n  - { name: Anna, standort: Frankfurt }')).sollPool).toEqual([
+      {
+        oldNodeId: '',
+        name: 'Anna',
+        oldTitle: '',
+        oldGrade: null,
+        oldLocation: 'FRA',
+        oldDepartment: '',
+        isInternal: true,
+      },
+    ])
+    expect(() => importFromMeetingMarkdown(file(' 5'))).toThrow('„soll_pool“ keine Liste')
+    expect(() => importFromMeetingMarkdown(file('\n  - Anna'))).toThrow('Abschnitt „soll_pool“, Eintrag 1: kein gültiger Datensatz.')
+    expect(() => importFromMeetingMarkdown(file('\n  - { name: Anna }\n  - { stelle: P001 }'))).toThrow(
+      'Abschnitt „soll_pool“, Eintrag 2: Name oder Personalnummer fehlt.',
+    )
+    expect(() => importFromMeetingMarkdown(file('\n  - { name: Anna }\n  - { name: Bernd, grade: hoch }'))).toThrow(
+      'Abschnitt „soll_pool“, Eintrag 2: „grade“ muss eine Zahl oder leer sein.',
+    )
+    expect(() => importFromMeetingMarkdown(file('\n  - { name: vakant }'))).toThrow('Eintrag 1: Name oder Personalnummer fehlt.')
+  })
+
+  it('listet den Pool in Abschnitt 5 mit Verbleibsanfrage und weist auf die Weiterbeschäftigung hin', () => {
+    const state = pooled()
+    const markdown = exportWithPool(state.soll, state.sollPool)
+
+    const heading = markdown.indexOf('### Mitarbeiter-Pool (ohne Stelle / Verbleib ungeklärt)')
+    expect(heading).toBeGreaterThan(markdown.indexOf('## 5. Weitere Prüfhinweise'))
+    expect(heading).toBeLessThan(markdown.indexOf('## 6. Prüfung interne Bank-Governance'))
+    // Prominenter Prüfhinweis als Zitatblock: Frankfurt hat Carla im Pool, im SOLL sind P003 und P007 unbesetzt.
+    expect(markdown).toContain(
+      '> **Weiterbeschäftigung prüfen (§ 102 Abs. 3 Nr. 3 BetrVG / § 1 KSchG):** ' +
+        '1 Mitarbeitende ohne Planstelle im Pool gegenüber 2 unbesetzten Vakanzen im SOLL.',
+    )
+    expect(markdown).toMatch(
+      /- \*\*Carla\*\* – Mitarbeiter-Pool \(bisher P003 Sachbearbeiterin, Grade 9, FRA → ohne Planstelle, Verbleib ungeklärt\)\. Person ohne Planstelle[^\n]*\n {2}- \[ \] Verbleibsanfrage gestellt\n/,
+    )
+    // Die Person in Paris steht nur zur Information, ohne Ankreuzfeld.
+    expect(markdown).toContain('- Hugo, PAR – Mitarbeiter-Pool (bisher P006 Analyst, Grade 8, PAR → ohne Planstelle, Verbleib ungeklärt)')
+    expect(markdown.match(/Verbleibsanfrage gestellt/g)).toHaveLength(1)
+  })
+
+  it('weist den Pool in der Management Summary aus und zählt ihn beim Personalabbau nur einmal', () => {
+    const state = pooled()
+    const markdown = exportWithPool(state.soll, state.sollPool)
+
+    expect(markdown).toContain(
+      '- **Mitarbeiter-Pool (ohne Stelle / Verbleib ungeklärt):** 1 Person ohne Planstelle, Verbleib ungeklärt – ' +
+        'siehe Abschnitt 5; Weiterbeschäftigung prüfen: 2 unbesetzte Vakanzen im SOLL',
+    )
+    expect(markdown).toContain(
+      '- **Personalabbau: Verbleibsanfragen (Orientierungswert § 111 BetrVG):** 1 Verbleibsanfrage von 30 – Orientierungswert nicht erreicht',
+    )
+    // Die gelöste Besetzung steht weiter in Abschnitt 5, nennt aber den Pool statt einer zweiten Verbleibsanfrage.
+    expect(markdown).toContain('- **P003 Sachbearbeiterin (vakant)** – Besetzung entfällt (besetzt mit Carla → nicht mehr auf dieser Stelle). Die bisherige Besetzung ist ohne Planstelle im Mitarbeiter-Pool geführt.')
+  })
+
+  it('führt Externe im Pool ohne Verbleibsanfrage und ohne Hinweis zur Weiterbeschäftigung', () => {
+    const vacancy = addNode(IST, 'P002', 'P007', {
+      name: '',
+      title: 'Sachbearbeiter/in',
+      grade: 9,
+      location: 'FRA',
+      department: '',
+      isInternal: true,
+    })
+    const markdown = exportWithPool(vacancy, [KARL])
+
+    expect(markdown).toContain('- **Karl Extern** – Mitarbeiter-Pool (bisher P020 Berater, ohne Eingruppierung, FRA → ohne Planstelle, Verbleib ungeklärt). Externe Person ohne Planstelle')
+    expect(markdown).not.toContain('Verbleibsanfrage gestellt')
+    expect(markdown).not.toContain('Weiterbeschäftigung prüfen')
+    expect(markdown).toContain('- **Personalabbau: Verbleibsanfragen (Orientierungswert § 111 BetrVG):** keine')
+  })
+
+  it('lässt Abschnitt 5 ohne Personen im Zuständigkeitsbereich unverändert, speichert den Pool aber in der Datei', () => {
+    const paris: PoolPerson = { ...KARL, isInternal: true, oldLocation: 'PAR' }
+    const markdown = exportWithPool(IST, [paris])
+
+    expect(markdown).not.toContain('### Mitarbeiter-Pool')
+    expect(markdown).not.toContain('- **Mitarbeiter-Pool (ohne Stelle / Verbleib ungeklärt):**')
+    expect(markdown).toContain('Keine weiteren Prüfhinweise im Zuständigkeitsbereich des Betriebsrats.')
+    expect(markdown).toContain('### Änderungen außerhalb der BR-Zuständigkeit (nur zur Information)')
+    expect(importFromMeetingMarkdown(markdown).sollPool).toEqual([paris])
   })
 })
 

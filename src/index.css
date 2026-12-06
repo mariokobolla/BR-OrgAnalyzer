@@ -164,6 +164,13 @@
   background: #fef2f2;
 }
 
+/* Prüfhinweis zur Weiterbeschäftigung: gelb, denn er ist kein Konflikt mit der Regelungsabrede */
+.br-document blockquote.notice-amber {
+  border-color: #fcd34d;
+  border-left-color: #b45309;
+  background: #fffbeb;
+}
+
 /* Schreiblinien für Notizen in der Sitzung */
 .br-document .notes {
   margin: 0 0 20pt;

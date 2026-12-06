@@ -1,5 +1,6 @@
-import type { DiffFinding, EmployeeNode } from '../types.ts'
+import type { DiffFinding, EmployeeNode, PoolFinding, PoolPerson } from '../types.ts'
 import { LOCATION_LABELS, MAX_DIRECT_REPORTS, displayName, isStaffReduction, isVacant } from './betrvg.ts'
+import type { ReleaseMode } from './pool.ts'
 
 export type NodeIndex = ReadonlyMap<string, EmployeeNode>
 
@@ -41,6 +42,31 @@ export function nodeLabelWithNumber(node: EmployeeNode): string {
   if (isVacant(node)) return nodeLabel(node)
   const title = node.title.trim()
   return title ? `${node.id} ${personLabel(node)} (${title})` : `${node.id} ${personLabel(node)}`
+}
+
+/** Person im Mitarbeiter-Pool mit Personalnummer, z. B. „Emil Probe [b10003]“; ohne Namen nur die Personalnummer. */
+export function poolPersonLabel(person: Pick<PoolPerson, 'name' | 'personnelNumber'>): string {
+  const name = person.name.trim()
+  const number = (person.personnelNumber ?? '').trim()
+  if (name === '') return number
+  return number ? `${name} [${number}]` : name
+}
+
+/** Wie `poolPersonLabel`, für den Befund: Dort steht ohne Namen schon die Personalnummer als Name. */
+export function poolFindingLabel(finding: PoolFinding): string {
+  const number = finding.personnelNumber
+  return number && number !== finding.personName ? `${finding.personName} [${number}]` : finding.personName
+}
+
+/** Bisherige Stelle einer Person im Pool, z. B. „P005 Sachbearbeiter, Grade 9, FRA“. */
+export function formerPositionLabel(person: {
+  oldNodeId: string
+  oldTitle: string
+  oldGrade: number | null
+  oldLocation: string
+}): string {
+  const position = [person.oldNodeId, person.oldTitle.trim() || 'ohne Bezeichnung'].filter(Boolean).join(' ')
+  return `${position}, ${formatGrade(person.oldGrade)}, ${person.oldLocation || 'ohne Standort'}`
 }
 
 export function managerLabel(managerId: string | null, index: NodeIndex): string {
@@ -109,6 +135,22 @@ const INQUIRY_ASSESSMENT =
   'Verbleibsanfrage: Beim Arbeitgeber erfragen, wo die Person künftig beschäftigt wird – Versetzung auf eine freie Stelle ' +
   '(Zustimmung nach § 99 BetrVG), Kündigung (Anhörung nach § 102 BetrVG) oder sonstige Beendigung. Die Person zählt beim ' +
   'Personalabbau mit; wird der Schwellenwert erreicht, eine Betriebsänderung prüfen (§§ 111 ff. BetrVG).'
+
+const POOL_ASSESSMENT =
+  'Person ohne Planstelle, Verbleib ungeklärt: Beim Arbeitgeber erfragen, wo die Person künftig beschäftigt wird – ' +
+  'Versetzung auf eine freie Stelle (Zustimmung nach § 99 BetrVG), Kündigung (Anhörung nach § 102 BetrVG; der ' +
+  'Betriebsrat kann widersprechen, wenn eine Weiterbeschäftigung auf einem anderen Arbeitsplatz möglich ist, ' +
+  '§ 102 Abs. 3 Nr. 3 BetrVG, § 1 Abs. 2 KSchG) oder sonstige Beendigung. Die Person zählt beim Personalabbau mit; ' +
+  'wird der Schwellenwert erreicht, eine Betriebsänderung prüfen (§§ 111 ff. BetrVG).'
+
+const POOL_EXTERNAL_ASSESSMENT =
+  'Externe Person ohne Planstelle: Ihr Einsatz endet bzw. ist ungeklärt. Auswirkungen auf die Personalplanung prüfen ' +
+  '(§ 92 BetrVG) und sich über den Fremdpersonaleinsatz unterrichten lassen (§ 80 Abs. 2 BetrVG). Externe zählen ' +
+  'nicht beim Personalabbau.'
+
+const POOL_DEPARTURE_ASSESSMENT =
+  'Die bisherige Besetzung ist ohne Planstelle im Mitarbeiter-Pool geführt. Die Verbleibsanfrage und die Zählung beim ' +
+  'Personalabbau stehen beim Eintrag der Person im Pool.'
 
 /**
  * @param oldById Stellen des IST-Zustands
@@ -206,7 +248,9 @@ export function describeFinding(finding: DiffFinding, oldById: NodeIndex, newByI
           badge: 'Wird vakant – Ausschreibung § 93 prüfen',
           reason: finding.movedToNodeId
             ? `Bisherige Besetzung (${finding.previousPersonName}) wechselt auf ${finding.movedToNodeId}`
-            : `Bisherige Besetzung (${finding.previousPersonName}) entfällt`,
+            : finding.personInPool
+              ? `Bisherige Besetzung (${finding.previousPersonName}) wechselt in den Mitarbeiter-Pool`
+              : `Bisherige Besetzung (${finding.previousPersonName}) entfällt`,
           before: `besetzt mit ${finding.previousPersonName}`,
           after: 'vakant',
           assessment: VACANCY_ASSESSMENT,
@@ -301,6 +345,19 @@ export function describeFinding(finding: DiffFinding, oldById: NodeIndex, newByI
             '(Versetzung siehe dort). Auswirkungen auf die Personalplanung prüfen (§ 92 BetrVG).',
         }
       }
+      if (finding.personInPool) {
+        const removed = finding.positionRemoved
+        return {
+          measure: removed ? 'Stelle entfällt' : 'Besetzung entfällt',
+          badge: removed ? 'Entfällt im SOLL – Person im Pool' : `Bisherige Besetzung im Pool: ${finding.personName}`,
+          reason: removed
+            ? 'Stelle im SOLL nicht mehr vorhanden; bisherige Besetzung liegt im Mitarbeiter-Pool'
+            : 'Bisherige Besetzung im SOLL nicht mehr auf der Stelle, sondern im Mitarbeiter-Pool',
+          before: `besetzt mit ${finding.personName}`,
+          after: removed ? 'nicht mehr vorhanden' : 'nicht mehr auf dieser Stelle',
+          assessment: POOL_DEPARTURE_ASSESSMENT,
+        }
+      }
       const inquiry = isStaffReduction(finding, oldById)
       const badge = finding.positionRemoved ? 'Entfällt im SOLL' : `Bisherige Besetzung entfällt: ${finding.personName}`
       return {
@@ -351,6 +408,21 @@ export function describeFinding(finding: DiffFinding, oldById: NodeIndex, newByI
         ),
       }
     }
+
+    case 'VERBLEIB_POOL':
+      return {
+        measure: 'Mitarbeiter-Pool',
+        badge: 'Im Pool – Verbleib ungeklärt',
+        reason: 'Person ohne Planstelle / Verbleib ungeklärt',
+        before: `bisher ${formerPositionLabel({
+          oldNodeId: finding.nodeId,
+          oldTitle: finding.oldTitle,
+          oldGrade: finding.oldGrade,
+          oldLocation: finding.oldLocation,
+        })}`,
+        after: 'ohne Planstelle, Verbleib ungeklärt',
+        assessment: finding.isInternal ? POOL_ASSESSMENT : POOL_EXTERNAL_ASSESSMENT,
+      }
   }
 }
 
@@ -371,14 +443,11 @@ const REGRADE_MEASURES = {
   EINGRUPPIERUNG: 'Ein-/Umgruppierung',
 } as const
 
-/**
- * Rückmeldung nach dem Besetzen einer Vakanz, z. B. „P012 mit Emil Probe [b10003] besetzt (§ 99 Versetzung,
- * Höhergruppierung G9 → G11 erkannt). P005 wird zur Nachbesetzung vakant (Ausschreibung § 93 prüfen).“
- */
-export function describeOccupation({ target, previousId, backfill, findings }: OccupationSummary): string {
+/** Maßnahmen, die ein Besetzen an der Zielstelle auslöst, z. B. „§ 99 Versetzung, Höhergruppierung G9 → G11 erkannt“. */
+function describeMeasures(findings: readonly DiffFinding[], nodeId: string): string {
   const measures: string[] = []
   for (const finding of findings) {
-    if (finding.nodeId !== target.id) continue
+    if (finding.nodeId !== nodeId) continue
     switch (finding.kind) {
       case 'VERSETZUNG_99':
         measures.push('Versetzung')
@@ -395,10 +464,49 @@ export function describeOccupation({ target, previousId, backfill, findings }: O
         break
     }
   }
-  const assessment =
-    measures.length > 0 ? `§ 99 ${measures.join(', ')} erkannt` : 'keine zustimmungspflichtige Maßnahme erkannt'
+  return measures.length > 0 ? `§ 99 ${measures.join(', ')} erkannt` : 'keine zustimmungspflichtige Maßnahme erkannt'
+}
+
+/**
+ * Rückmeldung nach dem Besetzen einer Vakanz, z. B. „P012 mit Emil Probe [b10003] besetzt (§ 99 Versetzung,
+ * Höhergruppierung G9 → G11 erkannt). P005 wird zur Nachbesetzung vakant (Ausschreibung § 93 prüfen).“
+ */
+export function describeOccupation({ target, previousId, backfill, findings }: OccupationSummary): string {
   const previous = backfill
     ? `${previousId} wird zur Nachbesetzung vakant (Ausschreibung § 93 prüfen).`
     : `${previousId} entfällt.`
-  return `${target.id} mit ${personLabel(target)} besetzt (${assessment}). ${previous}`
+  return `${target.id} mit ${personLabel(target)} besetzt (${describeMeasures(findings, target.id)}). ${previous}`
+}
+
+export interface PoolAssignmentSummary {
+  /** Die bisher vakante Stelle im neuen SOLL; sie ist jetzt besetzt */
+  target: EmployeeNode
+  /** Prüfpunkte des neuen SOLL gegenüber dem IST */
+  findings: readonly DiffFinding[]
+  /** Personen, die danach noch im Mitarbeiter-Pool liegen */
+  remaining: number
+}
+
+/**
+ * Rückmeldung nach dem Besetzen einer Vakanz mit einer Person aus dem Pool, z. B. „P012 mit Emil Probe [b10003] aus dem
+ * Pool besetzt (§ 99 Versetzung, Höhergruppierung G9 → G11 erkannt). Im Mitarbeiter-Pool liegt noch 1 Person.“
+ */
+export function describePoolAssignment({ target, findings, remaining }: PoolAssignmentSummary): string {
+  const rest =
+    remaining === 0
+      ? 'Der Mitarbeiter-Pool ist jetzt leer.'
+      : `Im Mitarbeiter-Pool ${remaining === 1 ? 'liegt noch 1 Person' : `liegen noch ${remaining} Personen`}.`
+  return `${target.id} mit ${personLabel(target)} aus dem Pool besetzt (${describeMeasures(findings, target.id)}). ${rest}`
+}
+
+/** Rückmeldung nach dem Entfernen einer besetzten Stelle im SOLL, siehe `ReleaseMode`. */
+export function describeRelease(mode: ReleaseMode, positionId: string, person: string): string {
+  switch (mode) {
+    case 'VACATE':
+      return `${positionId} ist jetzt vakant (Ausschreibung § 93 prüfen). ${person} liegt im Mitarbeiter-Pool (ohne Stelle, Verbleib ungeklärt).`
+    case 'DISSOLVE':
+      return `${positionId} entfällt. ${person} liegt im Mitarbeiter-Pool (ohne Stelle, Verbleib ungeklärt).`
+    case 'REMOVE':
+      return `${positionId} und ${person} sind entfernt (kein Pool). Im Vergleich gilt das als Wegfall.`
+  }
 }

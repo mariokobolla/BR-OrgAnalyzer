@@ -6,7 +6,7 @@ import type { FindingText } from '../utils/findingText.ts'
 import { SEVERITY_LABELS } from '../utils/governanceCheck.ts'
 import { flattenTree } from '../utils/tree.ts'
 import { FINDING_STYLES, OUTSIDE_BADGE, tileStyle } from './findingStyles.ts'
-import { BUTTON_SMALL, ICON_BUTTON } from './ui.ts'
+import { BUTTON_SMALL, ICON_BUTTON, TAG } from './ui.ts'
 
 /** Besetzen vakanter Stellen; nur im SOLL-Baum belegt. */
 export interface VacancyFilling {
@@ -18,6 +18,18 @@ export interface VacancyFilling {
   onFill: (targetId: string) => void
 }
 
+/** Zusammenspiel mit dem Mitarbeiter-Pool unter dem SOLL-Baum; nur dort belegt. */
+export interface PoolDropSupport {
+  /** Index der Person im Pool, die gerade gezogen wird; sonst null */
+  draggedPerson: number | null
+  /** Die gezogene Person darf die Stelle besetzen: nur vakante Stellen */
+  canAssign: (targetId: string) => boolean
+  /** Person aus dem Pool wurde auf eine Vakanz abgelegt */
+  onDropPerson: (poolIndex: number, targetId: string) => void
+  /** Eine Kachel wird gezogen (ID) bzw. nicht mehr (null): Der Pool zeigt sich dann als Ablageziel */
+  onDragNode: (nodeId: string | null) => void
+}
+
 export interface TreeEditing {
   gradeOptions: readonly number[]
   canMove: (nodeId: string, managerId: string | null) => boolean
@@ -27,6 +39,7 @@ export interface TreeEditing {
   onAdd: (managerId: string) => void
   onRemove: (nodeId: string) => void
   fill?: VacancyFilling
+  pool?: PoolDropSupport
 }
 
 interface OrgTreeViewProps {
@@ -46,7 +59,8 @@ interface OrgTreeViewProps {
 const NO_FINDINGS: readonly DiffFinding[] = []
 const NO_GOVERNANCE: readonly GovernanceFinding[] = []
 
-const TAG = 'inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[11px] font-semibold ring-1 ring-inset'
+/** Was beim Ablegen geschieht: umhängen, eine Vakanz besetzen (mit Rückfrage) oder eine Person aus dem Pool einsetzen. */
+type DropMode = 'move' | 'fill' | 'pool'
 
 /** Dezentes Buch-Symbol: Befunde zur Kompetenzordnung an dieser Stelle. Der Tooltip nennt Befund und Fundstelle. */
 function GovernanceMark({ findings }: { findings: readonly GovernanceFinding[] }) {
@@ -66,9 +80,10 @@ function GovernanceMark({ findings }: { findings: readonly GovernanceFinding[] }
 export function OrgTreeView({ tree, departments, findingsByNode, describe, governanceByNode, editing, hint }: OrgTreeViewProps) {
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set())
   const [dragId, setDragId] = useState<string | null>(null)
-  /** `fill`: Beim Ablegen wird eine Vakanz besetzt (statt unterstellt) – es folgt eine Rückfrage. */
-  const [dropTarget, setDropTarget] = useState<{ managerId: string | null; fill: boolean } | null>(null)
+  const [dropTarget, setDropTarget] = useState<{ managerId: string | null; mode: DropMode } | null>(null)
   const fill = editing?.fill
+  const pool = editing?.pool
+  const draggedPerson = pool?.draggedPerson ?? null
 
   const setExpanded = (id: string, expanded: boolean) =>
     setCollapsed((current) => {
@@ -81,6 +96,7 @@ export function OrgTreeView({ tree, departments, findingsByNode, describe, gover
   const endDrag = () => {
     setDragId(null)
     setDropTarget(null)
+    pool?.onDragNode(null)
   }
 
   /** Ablagefläche für eine Stelle (managerId) bzw. die oberste Ebene (null). */
@@ -88,16 +104,26 @@ export function OrgTreeView({ tree, departments, findingsByNode, describe, gover
     if (!editing) return undefined
     /** Eine besetzte Kachel auf einer Vakanz wird nicht stillschweigend unterstellt, sondern besetzt oder erfragt. */
     const fillsVacancy = (sourceId: string) => managerId !== null && fill?.canFill(sourceId, managerId) === true
+    /** Eine Person aus dem Pool lässt sich nur auf einer Vakanz ablegen, nie als Führungskraft oder an der Spitze. */
+    const assignsFromPool = managerId !== null && draggedPerson !== null && pool?.canAssign(managerId) === true
+    const show = (mode: DropMode) => {
+      if (dropTarget?.managerId !== managerId || dropTarget.mode !== mode) setDropTarget({ managerId, mode })
+    }
     return {
       onDragOver: (event: DragEvent<HTMLElement>) => {
+        if (draggedPerson !== null) {
+          if (!assignsFromPool) return
+          event.preventDefault()
+          event.dataTransfer.dropEffect = 'move'
+          show('pool')
+          return
+        }
         if (dragId === null) return
         const filling = fillsVacancy(dragId)
         if (!filling && !editing.canMove(dragId, managerId)) return
         event.preventDefault()
         event.dataTransfer.dropEffect = 'move'
-        if (dropTarget?.managerId !== managerId || dropTarget.fill !== filling) {
-          setDropTarget({ managerId, fill: filling })
-        }
+        show(filling ? 'fill' : 'move')
       },
       onDragLeave: (event: DragEvent<HTMLElement>) => {
         if (event.currentTarget.contains(event.relatedTarget as Node | null)) return
@@ -105,7 +131,9 @@ export function OrgTreeView({ tree, departments, findingsByNode, describe, gover
       },
       onDrop: (event: DragEvent<HTMLElement>) => {
         event.preventDefault()
-        if (dragId !== null && managerId !== null && fillsVacancy(dragId)) {
+        if (draggedPerson !== null) {
+          if (assignsFromPool && managerId !== null) pool?.onDropPerson(draggedPerson, managerId)
+        } else if (dragId !== null && managerId !== null && fillsVacancy(dragId)) {
           fill?.onDropOnVacancy(dragId, managerId)
         } else if (dragId !== null && editing.canMove(dragId, managerId)) {
           editing.onMove(dragId, managerId)
@@ -141,6 +169,7 @@ export function OrgTreeView({ tree, departments, findingsByNode, describe, gover
               event.dataTransfer.setData('text/plain', node.id)
               event.dataTransfer.effectAllowed = 'move'
               setDragId(node.id)
+              pool?.onDragNode(node.id)
             })
           }
           onDragEnd={editing && endDrag}
@@ -150,10 +179,12 @@ export function OrgTreeView({ tree, departments, findingsByNode, describe, gover
             tileStyle(findings, node.isBrRelevant),
             editing ? 'cursor-grab active:cursor-grabbing' : '',
             dragId === node.id ? 'opacity-50' : '',
+            // Beim Ziehen einer Person aus dem Pool zeigen die Vakanzen, wo sie sich ablegen lässt.
+            draggedPerson !== null && vacant ? 'outline-2 outline-dashed outline-emerald-600' : '',
             dropTarget?.managerId === node.id
-              ? dropTarget.fill
-                ? 'ring-2 ring-emerald-600 ring-offset-1'
-                : 'ring-2 ring-blue-600 ring-offset-1'
+              ? dropTarget.mode === 'move'
+                ? 'ring-2 ring-blue-600 ring-offset-1'
+                : 'ring-2 ring-emerald-600 ring-offset-1'
               : '',
           ].join(' ')}
         >
@@ -236,8 +267,11 @@ export function OrgTreeView({ tree, departments, findingsByNode, describe, gover
               )}
             </p>
 
-            {dropTarget?.managerId === node.id && dropTarget.fill && (
+            {dropTarget?.managerId === node.id && dropTarget.mode === 'fill' && (
               <p className="mt-1 text-xs font-semibold text-emerald-800">Loslassen: Stelle besetzen oder unterstellen</p>
+            )}
+            {dropTarget?.managerId === node.id && dropTarget.mode === 'pool' && (
+              <p className="mt-1 text-xs font-semibold text-emerald-800">Loslassen: Person aus dem Pool auf diese Stelle setzen</p>
             )}
 
             {findings.length > 0 && (

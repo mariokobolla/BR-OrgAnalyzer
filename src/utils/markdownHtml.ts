@@ -1,5 +1,5 @@
 import { Marked, type RendererObject } from 'marked'
-import { NOTE_LINES, SECTION_TITLES } from './meetingDocument.ts'
+import { DOCUMENT_TEXT, NOTE_LINES, SECTION_TITLES } from './meetingDocument.ts'
 
 /**
  * email: alle Formatierungen als Inline-Styles, weil Outlook Stylesheets weitgehend ignoriert.
@@ -41,6 +41,9 @@ const EMAIL_SPACER = '<p style="margin:0;font-size:8pt;line-height:8pt;">&nbsp;<
 const EMAIL_NOTICE_TABLE = 'width:100%;border-collapse:collapse;margin:0;'
 const EMAIL_NOTICE_CELL =
   'border:1px solid #fca5a5;border-left:4px solid #b91c1c;background-color:#fef2f2;padding:6pt 10pt;'
+/** Prüfhinweis zur Weiterbeschäftigung: gelb statt rot, denn er ist kein Konflikt mit der Regelungsabrede. */
+const EMAIL_NOTICE_CELL_AMBER =
+  'border:1px solid #fcd34d;border-left:4px solid #b45309;background-color:#fffbeb;padding:6pt 10pt;'
 
 const EMAIL_BADGE = 'display:inline-block;padding:1pt 5pt;font-weight:bold;white-space:nowrap;'
 
@@ -115,6 +118,12 @@ function createRenderer(mode: HtmlMode): RendererObject {
       const symbol = checked ? '&#9746;' : '&#9744;'
       return mode === 'email' ? `<span style="${EMAIL_BOX}">${symbol}</span> ` : `<span class="box">${symbol}</span> `
     },
+    // Zitatblöcke sind Warnkästen und rot; nur der Prüfhinweis zur Weiterbeschäftigung ist gelb.
+    blockquote({ tokens }) {
+      const body = this.parser.parse(tokens)
+      const amber = body.startsWith(`<p><strong>${escapeHtml(DOCUMENT_TEXT.continuedEmploymentTitle)}`)
+      return `<blockquote${amber ? ' class="notice-amber"' : ''}>\n${body}</blockquote>\n`
+    },
     tablecell(token) {
       const tag = token.header ? 'th' : 'td'
       const align = token.align ? ` align="${token.align}"` : ''
@@ -137,6 +146,10 @@ function applyEmailStyles(html: string): string {
         `<${tag} style="${EMAIL_STYLES[tag]}${align ? `text-align:${align};` : ''}">`,
     )
     .replace(/<(h1|h2|h3|p|ul|ol|li|table|hr|code)>/g, (_match, tag: string) => `<${tag} style="${EMAIL_STYLES[tag]}">`)
+    .replace(
+      /<blockquote class="notice-amber">/g,
+      `<table style="${EMAIL_NOTICE_TABLE}"><tr><td style="${EMAIL_NOTICE_CELL_AMBER}">`,
+    )
     .replace(/<blockquote>/g, `<table style="${EMAIL_NOTICE_TABLE}"><tr><td style="${EMAIL_NOTICE_CELL}">`)
     .replace(/<\/blockquote>/g, '</td></tr></table>')
     .replace(/<\/(?:table|pre)>/g, `$&\n${EMAIL_SPACER}`)

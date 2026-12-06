@@ -7,6 +7,7 @@ import {
   TriangleAlert,
   UserMinus,
   UserPlus,
+  UserRoundSearch,
   Users,
   Zap,
   type LucideIcon,
@@ -72,6 +73,11 @@ export const FINDING_STYLES: Record<FindingKind, FindingStyle> = {
     badge: 'bg-sky-100 text-sky-900 ring-sky-500/60',
     tile: 'border-sky-400 bg-sky-50',
     icon: Briefcase,
+  },
+  VERBLEIB_POOL: {
+    badge: 'bg-amber-100 text-amber-900 ring-amber-500/60',
+    tile: 'border-amber-400 bg-amber-50',
+    icon: UserRoundSearch,
   },
 }
 

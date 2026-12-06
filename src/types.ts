@@ -51,6 +51,26 @@ export interface EmployeeNode {
 /** Organisation als Liste der Stellen der obersten Ebene. */
 export type OrgTree = EmployeeNode[]
 
+/**
+ * Person im Mitarbeiter-Pool des SOLL: Sie hat dort keine Planstelle mehr, ihr Verbleib ist ungeklärt. Die Angaben zur
+ * bisherigen Stelle sind eine Momentaufnahme: Der Pool bleibt aussagekräftig, auch wenn die Stelle im SOLL entfallen ist
+ * oder neu besetzt wird.
+ */
+export interface PoolPerson {
+  /** Bisherige Stelle der Person (im IST, sonst im SOLL); leer, wenn unbekannt */
+  oldNodeId: string
+  /** Name; leer, wenn nur die Personalnummer bekannt ist */
+  name: string
+  /** Eindeutige Kennung der Person, siehe EmployeeNode.personnelNumber */
+  personnelNumber?: string
+  oldTitle: string
+  oldGrade: number | null
+  oldLocation: LocationCode
+  /** Wirksame Abteilung der bisherigen Stelle */
+  oldDepartment: string
+  isInternal: boolean
+}
+
 export type TransferReason = 'MANAGER_WECHSEL' | 'ABTEILUNGS_WECHSEL' | 'STANDORT_WECHSEL' | 'STELLEN_WECHSEL'
 
 interface FindingBase {
@@ -90,6 +110,8 @@ export interface VacancyFinding extends FindingBase {
   previousPersonName: string
   /** Stelle im SOLL, auf die die bisherige Besetzung wechselt (nur bei FREI_GEWORDEN) */
   movedToNodeId?: string
+  /** Die bisherige Besetzung liegt im Mitarbeiter-Pool (nur bei FREI_GEWORDEN), siehe PoolFinding */
+  personInPool?: boolean
 }
 
 /** Mehr direkte Mitarbeitende als MAX_DIRECT_REPORTS */
@@ -117,6 +139,30 @@ export interface DepartureFinding extends FindingBase {
   personName: string
   /** Stelle im SOLL, auf der die bisherige Besetzung künftig geführt wird (Stelle entfällt, Person wechselt) */
   movedToNodeId?: string
+  /**
+   * Die bisherige Besetzung liegt im Mitarbeiter-Pool: Die Verbleibsanfrage steht dort (PoolFinding) und wird nicht
+   * zusätzlich gezählt.
+   */
+  personInPool?: boolean
+}
+
+/**
+ * Person im Mitarbeiter-Pool: ohne Planstelle, Verbleib ungeklärt – eine offene Verbleibsanfrage (§ 102 Abs. 3 Nr. 3,
+ * §§ 111 ff. BetrVG). `nodeId` ist die bisherige Stelle der Person (leer, wenn unbekannt); der Befund gehört an keine
+ * Kachel, sondern in den Pool.
+ */
+export interface PoolFinding extends FindingBase {
+  kind: 'VERBLEIB_POOL'
+  /** Position der Person in der Liste des Mitarbeiter-Pools */
+  poolIndex: number
+  personName: string
+  /** Leer, wenn keine Personalnummer gepflegt ist */
+  personnelNumber: string
+  oldTitle: string
+  oldGrade: number | null
+  oldLocation: string
+  oldDepartment: string
+  isInternal: boolean
 }
 
 /** Externe Besetzung kommt hinzu oder ersetzt Eigenpersonal – Unterrichtung (§ 80 Abs. 2 BetrVG), Personalplanung (§ 92 BetrVG) */
@@ -151,12 +197,15 @@ export type DiffFinding =
   | DepartureFinding
   | ExternalStaffFinding
   | PositionChangeFinding
+  | PoolFinding
 
 export type FindingKind = DiffFinding['kind']
 
 export interface DiffResult {
-  /** In SOLL-Baumreihenfolge, entfallene Stellen am Ende */
+  /** In SOLL-Baumreihenfolge, entfallene Stellen und Personen im Mitarbeiter-Pool am Ende */
   findings: DiffFinding[]
+  /** Mitarbeiter-Pool, gegen den verglichen wurde; für den Datenstand der Markdown-Datei */
+  pool: readonly PoolPerson[]
   summary: {
     positionsOld: number
     positionsNew: number

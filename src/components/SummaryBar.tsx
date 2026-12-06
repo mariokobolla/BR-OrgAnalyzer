@@ -1,6 +1,10 @@
-import { BookOpen, Siren, UserMinus } from 'lucide-react'
+import { BookOpen, Siren, TriangleAlert, UserMinus } from 'lucide-react'
 import type { DiffResult, FindingKind, GovernanceFinding } from '../types.ts'
-import { MAX_DIRECT_REPORTS, STAFF_REDUCTION_THRESHOLD } from '../utils/betrvg.ts'
+import {
+  MAX_DIRECT_REPORTS,
+  STAFF_REDUCTION_THRESHOLD,
+  type ContinuedEmployment,
+} from '../utils/betrvg.ts'
 import { OBS_CONFLICT_LABEL } from '../utils/governance.ts'
 import { countSeverities } from '../utils/governanceCheck.ts'
 import { FINDING_STYLES } from './findingStyles.ts'
@@ -23,13 +27,16 @@ const ITEMS: readonly SummaryItem[] = [
   { kind: 'ZUGANG_99', label: '§ 99 Zugänge', always: false },
   { kind: 'FREMDPERSONAL_92', label: 'Fremdpersonal (§ 92)', always: false },
   { kind: 'WEGFALL', label: 'Wegfall', always: false },
+  { kind: 'VERBLEIB_POOL', label: 'Mitarbeiter-Pool (Verbleib ungeklärt)', always: false },
   { kind: 'STELLENAENDERUNG', label: 'Geänderte Stellen', always: false },
 ]
 
 interface SummaryBarProps {
   diff: DiffResult
-  /** Verbleibsanfragen: Eigenpersonal im BR-Bereich, dessen Stelle oder Besetzung ohne Weiterverwendung entfällt */
+  /** Verbleibsanfragen: Eigenpersonal im BR-Bereich, dessen Stelle oder Besetzung ohne Weiterverwendung entfällt, und Personen im Mitarbeiter-Pool */
   staffReduction: number
+  /** Prüfhinweis zur Weiterbeschäftigung: Personen im Pool und unbesetzte Stellen im SOLL zugleich */
+  continuedEmployment: ContinuedEmployment | null
   /** Konflikte mit der Konzern-Regelungsabrede (Bank SE / Service-Gesellschaft OBS, Saarbrücken) */
   obsConflicts: number
   /** Befunde zur bankinternen Kompetenzordnung im Zuständigkeitsbereich des Betriebsrats (nicht blockierend) */
@@ -37,7 +44,7 @@ interface SummaryBarProps {
 }
 
 /** Live-Erkennung: Zähler der Prüfpunkte im Zuständigkeitsbereich des Betriebsrats. */
-export function SummaryBar({ diff, staffReduction, obsConflicts, governance }: SummaryBarProps) {
+export function SummaryBar({ diff, staffReduction, continuedEmployment, obsConflicts, governance }: SummaryBarProps) {
   const relevant = diff.findings.filter((finding) => finding.brRelevant)
   const outside = diff.findings.length - relevant.length
   const { summary } = diff
@@ -80,10 +87,21 @@ export function SummaryBar({ diff, staffReduction, obsConflicts, governance }: S
             </li>
           )
         })}
+        {continuedEmployment && (
+          <li
+            title={`${continuedEmployment.text} Details im Mitarbeiter-Pool unter dem SOLL-Baum.`}
+            className="inline-flex items-center gap-1.5 rounded-full bg-amber-200 px-2.5 py-1 text-xs font-bold text-amber-950 ring-2 ring-amber-600 ring-inset"
+          >
+            <TriangleAlert size={13} aria-hidden />
+            Weiterbeschäftigung prüfen: {continuedEmployment.poolPersons} im Pool · {continuedEmployment.vacancies}{' '}
+            {continuedEmployment.vacancies === 1 ? 'Vakanz' : 'Vakanzen'}
+          </li>
+        )}
         {staffReduction > 0 && (
           <li
             title={
-              'Verbleibsanfragen: Eigenpersonal, dessen Stelle oder Besetzung entfällt, ohne anderweitig weitergeführt zu werden. ' +
+              'Verbleibsanfragen: Eigenpersonal, dessen Stelle oder Besetzung entfällt, ohne anderweitig weitergeführt zu werden, ' +
+              'und Personen im Mitarbeiter-Pool (ohne Planstelle). ' +
               `Orientierungswert für Personalabbau als Betriebsänderung (§ 111 BetrVG): ${STAFF_REDUCTION_THRESHOLD}.`
             }
             className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold ring-1 ring-inset ${thresholdReached ? 'bg-red-600 text-white ring-red-700' : FINDING_STYLES.WEGFALL.badge}`}

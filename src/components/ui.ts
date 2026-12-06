@@ -20,3 +20,14 @@ export const INPUT =
 export const LABEL = 'mb-1 block text-xs font-semibold text-slate-600'
 
 export const CARD = 'rounded-xl border border-slate-200 bg-white shadow-sm'
+
+/** Kleines Kennzeichen an Kacheln, z. B. Standort oder INT/EXT; Farben kommen hinzu. */
+export const TAG = 'inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[11px] font-semibold ring-1 ring-inset'
+
+/** Erläuterung unter einer Auswahl in Dialogen. */
+export const HINT_TEXT = 'block text-xs font-normal text-slate-500'
+
+/** Auswahlkarte mit Optionsfeld in Dialogen; markiert die gewählte Option. */
+export const RADIO_OPTION =
+  'flex cursor-pointer items-start gap-2 rounded-md border border-slate-200 px-3 py-2 text-sm ' +
+  'has-[:checked]:border-blue-600 has-[:checked]:bg-blue-50 has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-50'

@@ -18,29 +18,52 @@ import { ExportButtons } from './components/ExportButtons.tsx'
 import { FillVacancyDialog, type FillCandidate, type FillChoice } from './components/FillVacancyDialog.tsx'
 import { GovernancePanel } from './components/GovernancePanel.tsx'
 import { OrgTreeView, type TreeEditing } from './components/OrgTreeView.tsx'
+import { PoolAssignDialog, type AssignCandidate } from './components/PoolAssignDialog.tsx'
+import { PoolPanel } from './components/PoolPanel.tsx'
 import { QuickInputPanel } from './components/QuickInputPanel.tsx'
+import { ReleasePersonDialog } from './components/ReleasePersonDialog.tsx'
 import { SummaryBar } from './components/SummaryBar.tsx'
 import { BUTTON_SECONDARY, BUTTON_SMALL, CARD, INPUT, LABEL } from './components/ui.ts'
 import { SAMPLE_QUICK_INPUT } from './sampleData.ts'
-import type { DiffFinding, MeetingMeta, OrgTree } from './types.ts'
-import { LOCATION_LABELS, analyzeDiff, countStaffReduction, isVacant } from './utils/betrvg.ts'
+import type { DiffFinding, MeetingMeta, OrgTree, PoolPerson } from './types.ts'
+import {
+  LOCATION_LABELS,
+  analyzeDiff,
+  checkContinuedEmployment,
+  countStaffReduction,
+  isVacant,
+} from './utils/betrvg.ts'
 import {
   adoptSollAsIst,
+  assignFromPool,
   copyIstToSoll,
   createBoard,
+  dismissFromPool,
   editIst,
   editSoll,
+  releaseSollPerson,
   sameTree,
   undoBoard,
   type Board,
 } from './utils/board.ts'
 import { downloadBlob } from './utils/download.ts'
-import { describeFinding, describeOccupation, nodeLabel, nodeLabelWithNumber } from './utils/findingText.ts'
+import {
+  describeFinding,
+  describeOccupation,
+  describePoolAssignment,
+  describeRelease,
+  formerPositionLabel,
+  nodeLabel,
+  nodeLabelWithNumber,
+  personLabel,
+  poolPersonLabel,
+} from './utils/findingText.ts'
 import { analyzeObsConflicts } from './utils/governance.ts'
 import { checkGovernance, groupGovernanceByNode } from './utils/governanceCheck.ts'
 import { exportToMeetingMarkdown, importFromMeetingMarkdown } from './utils/markdownExport.ts'
 import { EMPTY_META, meetingFileName } from './utils/meetingDocument.ts'
 import { copyFormattedEmailToClipboard, downloadOutlookDraft } from './utils/outlookExport.ts'
+import type { ReleaseMode } from './utils/pool.ts'
 import { parseQuickInput, summarizeWarnings, type QuickInputIssue } from './utils/quickInput.ts'
 import { effectiveDepartments, flattenTree, indexTree, isInSubtree } from './utils/tree.ts'
 import {
@@ -92,6 +115,13 @@ export default function App() {
   const [inputOpen, setInputOpen] = useState(true)
   const [editor, setEditor] = useState<Editor | null>(null)
   const [fillRequest, setFillRequest] = useState<FillRequest | null>(null)
+  /** ID der besetzten SOLL-Stelle, deren Entfernen gerade erfragt wird: Pool, streichen oder komplett entfernen */
+  const [releaseRequest, setReleaseRequest] = useState<string | null>(null)
+  /** Index der Person im Pool, der gerade eine Vakanz zugewiesen wird (Dialog) */
+  const [assignRequest, setAssignRequest] = useState<number | null>(null)
+  /** Gezogene Person aus dem Pool (Index) bzw. gezogene SOLL-Kachel (ID): Beide Seiten zeigen Ablageziele */
+  const [draggedPoolPerson, setDraggedPoolPerson] = useState<number | null>(null)
+  const [draggedSollNode, setDraggedSollNode] = useState<string | null>(null)
   const [notice, setNotice] = useState<Notice | null>(null)
   /** Markdown der Beschlussvorlage, solange die Druckvorschau geöffnet ist */
   const [preview, setPreview] = useState<string | null>(null)
@@ -115,14 +145,16 @@ export default function App() {
 
   const view = useMemo(() => {
     if (!board) return null
-    const diff = analyzeDiff(board.ist, board.soll)
+    const diff = analyzeDiff(board.ist, board.soll, board.sollPool)
     const istById = indexTree(board.ist)
     const sollById = indexTree(board.soll)
 
     // Entfallene Stellen gibt es nur noch im IST-Baum; alle übrigen Prüfpunkte gehören an die SOLL-Kachel.
+    // Personen im Mitarbeiter-Pool gehören an keine Kachel, sondern in den Pool.
     const istFindings = new Map<string, DiffFinding[]>()
     const sollFindings = new Map<string, DiffFinding[]>()
     for (const finding of diff.findings) {
+      if (finding.kind === 'VERBLEIB_POOL') continue
       const target = sollById.has(finding.nodeId) ? sollFindings : istFindings
       target.set(finding.nodeId, [...(target.get(finding.nodeId) ?? []), finding])
     }
@@ -139,8 +171,12 @@ export default function App() {
 
     return {
       diff,
-      /** Verbleibsanfragen im BR-Bereich für den Zähler gegenüber dem Orientierungswert (§ 111 BetrVG) */
+      /** Verbleibsanfragen im BR-Bereich (auch Personen im Pool) für den Zähler gegenüber dem Orientierungswert (§ 111 BetrVG) */
       staffReduction: countStaffReduction(diff.findings, board.ist),
+      /** Personen im Pool und unbesetzte Stellen im SOLL zugleich: Weiterbeschäftigung prüfen */
+      continuedEmployment: checkContinuedEmployment(diff.findings, board.soll),
+      /** Vakante Stellen im SOLL: Ziele für Personen aus dem Pool */
+      vacancies: [...sollById.values()].filter(isVacant),
       governance,
       governanceByNode: groupGovernanceByNode(governance),
       /** Konflikte mit der Konzern-Regelungsabrede: gelten unabhängig von der BR-Zuständigkeit der betroffenen Stelle */
@@ -151,8 +187,9 @@ export default function App() {
       sollFindings,
       istDepartments: effectiveDepartments(board.ist),
       sollDepartments: effectiveDepartments(board.soll),
-      /** SOLL entspricht dem IST: nichts geplant, nichts zu übertragen */
+      /** SOLL entspricht dem IST: nichts geplant, nichts zu übertragen. Der Pool zählt zur Planung. */
       baselineEqual: sameTree(board.ist, board.soll),
+      planEqual: sameTree(board.ist, board.soll) && board.sollPool.length === 0,
       gradeOptions: [...grades].sort((a, b) => a - b),
       locationOptions: [...locations],
       describe: (finding: DiffFinding) => describeFinding(finding, istById, sollById),
@@ -161,13 +198,17 @@ export default function App() {
 
   const confirmDiscard = () => !dirty || window.confirm('Nicht exportierte Änderungen gehen verloren. Fortfahren?')
 
-  const openBoard = (ist: OrgTree, soll: OrgTree, nextMeta: MeetingMeta) => {
-    const next = createBoard(ist, soll)
+  const openBoard = (ist: OrgTree, soll: OrgTree, nextMeta: MeetingMeta, sollPool: readonly PoolPerson[] = []) => {
+    const next = createBoard(ist, soll, sollPool)
     setBoard(next)
     setMeta(nextMeta)
     setSaved({ board: next, meta: nextMeta })
     setEditor(null)
     setFillRequest(null)
+    setReleaseRequest(null)
+    setAssignRequest(null)
+    setDraggedPoolPerson(null)
+    setDraggedSollNode(null)
     setInputOpen(false)
   }
 
@@ -200,7 +241,7 @@ export default function App() {
     if (!file || !confirmDiscard()) return
     try {
       const imported = importFromMeetingMarkdown(await file.text())
-      openBoard(imported.ist, imported.soll, imported.meta)
+      openBoard(imported.ist, imported.soll, imported.meta, imported.sollPool)
       setInputIssues([])
       setNotice({ kind: 'success', text: `„${file.name}“ geladen.` })
     } catch (error) {
@@ -233,9 +274,10 @@ export default function App() {
   const undo = () => setBoard((current) => (current ? undoBoard(current) : current))
 
   const transferIstToSoll = () => {
-    if (!board || sameTree(board.ist, board.soll)) return
+    if (!board || (sameTree(board.ist, board.soll) && board.sollPool.length === 0)) return
+    const pool = board.sollPool.length > 0 ? ' einschließlich des Mitarbeiter-Pools' : ''
     const question =
-      'Die geplanten Änderungen im SOLL werden verworfen: Das SOLL entspricht danach wieder dem IST. ' +
+      `Die geplanten Änderungen im SOLL${pool} werden verworfen: Das SOLL entspricht danach wieder dem IST. ` +
       '„Rückgängig“ stellt sie wieder her. Fortfahren?'
     if (!window.confirm(question)) return
     setBoard(copyIstToSoll(board))
@@ -245,9 +287,13 @@ export default function App() {
   const adoptSollAsBaseline = () => {
     if (!board || sameTree(board.ist, board.soll)) return
     const unsaved = dirty ? 'Der aktuelle Stand ist noch nicht als Markdown (.md) gesichert. ' : ''
+    const pool =
+      board.sollPool.length > 0
+        ? ' Der Mitarbeiter-Pool bleibt bestehen: Wer ohne Planstelle ist, bleibt ein ungeklärter Fall.'
+        : ''
     const question =
       `${unsaved}Der SOLL-Stand wird zur neuen Ausgangslage: Der bisherige IST-Stand wird ersetzt, und die Befunde ` +
-      'beginnen von vorn. „Rückgängig“ stellt den vorherigen Stand wieder her. Fortfahren?'
+      `beginnen von vorn.${pool} „Rückgängig“ stellt den vorherigen Stand wieder her. Fortfahren?`
     if (!window.confirm(question)) return
     setBoard(adoptSollAsIst(board))
     setNotice({
@@ -402,7 +448,7 @@ export default function App() {
         target,
         previousId: choice.sourceId,
         backfill: choice.backfill,
-        findings: analyzeDiff(board.ist, next).findings,
+        findings: analyzeDiff(board.ist, next, board.sollPool).findings,
       }),
     })
   }
@@ -435,6 +481,103 @@ export default function App() {
     )
   }
 
+  /**
+   * Entfernt die Besetzung einer SOLL-Stelle: Person in den Pool (Stelle bleibt vakant bzw. wird gestrichen) oder Stelle
+   * und Person komplett entfernen.
+   */
+  const confirmRelease = (nodeId: string, mode: ReleaseMode) => {
+    setReleaseRequest(null)
+    setDraggedSollNode(null)
+    if (!board || !view) return
+    const node = view.sollById.get(nodeId)
+    const next = releaseSollPerson(board, nodeId, mode)
+    if (!node || next === board) {
+      setNotice({ kind: 'error', text: 'Die Stelle konnte nicht entfernt werden: Sie ist nicht mehr besetzt.' })
+      return
+    }
+    setBoard(next)
+    setNotice({ kind: 'success', text: describeRelease(mode, node.id, personLabel(node)) })
+  }
+
+  /** Setzt die Person `index` aus dem Pool auf die Vakanz `targetId`. */
+  const assignFromPoolTo = (index: number, targetId: string) => {
+    setAssignRequest(null)
+    setDraggedPoolPerson(null)
+    if (!board) return
+    const next = assignFromPool(board, index, targetId)
+    const target = flattenTree(next.soll).find((node) => node.id === targetId)
+    if (next === board || !target) {
+      setNotice({
+        kind: 'error',
+        text: 'Die Stelle konnte nicht besetzt werden: Sie ist nicht mehr vakant, oder die Personalnummer ist im SOLL schon vergeben.',
+      })
+      return
+    }
+    setBoard(next)
+    setNotice({
+      kind: 'success',
+      text: describePoolAssignment({
+        target,
+        findings: analyzeDiff(board.ist, next.soll, next.sollPool).findings,
+        remaining: next.sollPool.length,
+      }),
+    })
+  }
+
+  /** Nimmt die Person `index` ohne Stelle aus dem Pool: Sie gilt als ausgeschieden (gewöhnlicher Wegfall). */
+  const dismissPoolPerson = (index: number) => {
+    if (!board) return
+    const person = board.sollPool[index]
+    const next = dismissFromPool(board, index)
+    if (!person || next === board) return
+    setBoard(next)
+    setNotice({
+      kind: 'success',
+      text: `${poolPersonLabel(person)} ist aus dem Pool entfernt und gilt als ausgeschieden (gewöhnlicher Wegfall). „Rückgängig“ stellt den Eintrag wieder her.`,
+    })
+  }
+
+  const renderReleaseDialog = () => {
+    if (!view || releaseRequest === null) return null
+    const node = view.sollById.get(releaseRequest)
+    if (!node || isVacant(node)) return null
+    return (
+      <ReleasePersonDialog
+        key={node.id}
+        positionLabel={nodeLabelWithNumber(node)}
+        reports={node.children.length}
+        external={!node.isInternal}
+        onConfirm={(mode) => confirmRelease(node.id, mode)}
+        onClose={() => setReleaseRequest(null)}
+      />
+    )
+  }
+
+  const renderAssignDialog = () => {
+    if (!board || !view || assignRequest === null) return null
+    const person = board.sollPool[assignRequest]
+    if (!person || view.vacancies.length === 0) return null
+
+    // Die bisherige Stelle der Person steht vorn und ist vorgewählt, sofern sie noch vakant ist.
+    const candidates: AssignCandidate[] = [...view.vacancies]
+      .sort((a, b) => Number(b.id === person.oldNodeId) - Number(a.id === person.oldNodeId))
+      .map((node) => ({
+        id: node.id,
+        label: `${nodeLabel(node)}${node.grade === null ? '' : ` · G${node.grade}`} · ${node.location}`,
+      }))
+    return (
+      <PoolAssignDialog
+        key={`${assignRequest}-${person.oldNodeId}`}
+        personLabel={poolPersonLabel(person)}
+        formerPosition={formerPositionLabel(person)}
+        candidates={candidates}
+        presetId={candidates.find((candidate) => candidate.id === person.oldNodeId)?.id}
+        onConfirm={(targetId) => assignFromPoolTo(assignRequest, targetId)}
+        onClose={() => setAssignRequest(null)}
+      />
+    )
+  }
+
   const treeEditing = (side: Side): TreeEditing | undefined => {
     if (!board || !view) return undefined
     const tree = side === 'ist' ? board.ist : board.soll
@@ -446,14 +589,31 @@ export default function App() {
       onGradeChange: (nodeId, grade) => changeTree(side, (current) => updateNode(current, nodeId, { grade })),
       onEdit: (nodeId) => setEditor({ side, mode: 'edit', nodeId }),
       onAdd: (managerId) => setEditor({ side, mode: 'create', managerId }),
-      onRemove: (nodeId) => changeTree(side, (current) => removeNode(current, nodeId)),
-      // Besetzen vakanter Stellen gehört zur Planung und gibt es nur im SOLL.
+      onRemove: (nodeId) => {
+        // Eine besetzte Stelle im SOLL wird nicht stillschweigend gelöscht: Die Person kann in den Pool wandern.
+        const node = side === 'soll' ? byId.get(nodeId) : undefined
+        if (node && !isVacant(node)) setReleaseRequest(nodeId)
+        else changeTree(side, (current) => removeNode(current, nodeId))
+      },
+      // Besetzen vakanter Stellen und der Mitarbeiter-Pool gehören zur Planung und gibt es nur im SOLL.
       fill:
         side === 'soll'
           ? {
               canFill: (sourceId, targetId) => canFillVacancy(byId.get(sourceId), byId.get(targetId)),
               onDropOnVacancy: (sourceId, targetId) => setFillRequest({ targetId, sourceId }),
               onFill: (targetId) => setFillRequest({ targetId }),
+            }
+          : undefined,
+      pool:
+        side === 'soll'
+          ? {
+              draggedPerson: draggedPoolPerson,
+              canAssign: (targetId) => {
+                const target = byId.get(targetId)
+                return target !== undefined && isVacant(target)
+              },
+              onDropPerson: assignFromPoolTo,
+              onDragNode: setDraggedSollNode,
             }
           : undefined,
     }
@@ -463,6 +623,10 @@ export default function App() {
     setMeta((current) => ({ ...current, [field]: event.target.value }))
 
   const noticeStyle = notice ? NOTICE_STYLES[notice.kind] : null
+
+  // Nur eine besetzte SOLL-Kachel lässt sich in den Pool legen: Sie wird vakant, ihre Person kommt in den Pool.
+  const draggedNode = view && draggedSollNode !== null ? view.sollById.get(draggedSollNode) : undefined
+  const releasableNodeId = draggedNode && !isVacant(draggedNode) ? draggedNode.id : null
 
   return (
     <div className="min-h-screen bg-slate-100 text-slate-900">
@@ -602,6 +766,7 @@ export default function App() {
             <SummaryBar
               diff={view.diff}
               staffReduction={view.staffReduction}
+              continuedEmployment={view.continuedEmployment}
               obsConflicts={view.obsConflicts.length}
               governance={view.governance}
             />
@@ -615,7 +780,7 @@ export default function App() {
                 type="button"
                 className={BUTTON_SECONDARY}
                 onClick={transferIstToSoll}
-                disabled={view.baselineEqual}
+                disabled={view.planEqual}
                 title="Verwirft die geplanten Änderungen: Das SOLL wird eine Kopie des IST"
               >
                 <ArrowRight size={16} aria-hidden />
@@ -703,6 +868,18 @@ export default function App() {
                     describe={view.describe}
                     governanceByNode={view.governanceByNode}
                     editing={treeEditing('soll')}
+                    hint="Kacheln per Drag & Drop umhängen; Personen ohne Stelle kommen in den Mitarbeiter-Pool."
+                  />
+                  <PoolPanel
+                    pool={board.sollPool}
+                    vacancies={view.vacancies.length}
+                    continuedEmployment={view.continuedEmployment}
+                    releasableNodeId={releasableNodeId}
+                    draggedPerson={draggedPoolPerson}
+                    onDragPerson={setDraggedPoolPerson}
+                    onDropNode={(nodeId) => confirmRelease(nodeId, 'VACATE')}
+                    onAssign={setAssignRequest}
+                    onDismiss={dismissPoolPerson}
                   />
                 </div>
               </section>
@@ -713,6 +890,8 @@ export default function App() {
 
       {renderEditor()}
       {renderFillDialog()}
+      {renderReleaseDialog()}
+      {renderAssignDialog()}
       {preview !== null && <DocumentViewerModal meta={meta} markdown={preview} onClose={() => setPreview(null)} />}
     </div>
   )

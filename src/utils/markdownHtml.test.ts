@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { analyzeDiff } from './betrvg.ts'
 import { exportToMeetingMarkdown } from './markdownExport.ts'
 import { buildEmailHtml, renderMarkdownHtml, stripFrontmatter } from './markdownHtml.ts'
+import { releasePerson } from './pool.ts'
 import { IST, META, buildSoll } from './testScenario.ts'
 import { addNode } from './treeEdit.ts'
 
@@ -110,6 +111,37 @@ describe('renderMarkdownHtml', () => {
     expect(email).toContain('🚨 Verstoß gegen Weisungsverbot / Matrixverbot')
 
     expect(renderMarkdownHtml(exportMarkdown(), 'document')).not.toContain('<blockquote>')
+  })
+
+  it('setzt den Prüfhinweis zur Weiterbeschäftigung gelb ab, den Warnkasten zur Regelungsabrede weiter rot', () => {
+    const pooled = releasePerson({ soll: IST, sollPool: [] }, 'P003', 'VACATE', IST)
+    const conflict = addNode(pooled.soll, 'P002', 'P009', {
+      name: 'Gregor Exempel',
+      title: 'Referent Regulatorik',
+      grade: 10,
+      location: 'SBR',
+      department: '',
+      isInternal: true,
+    })
+    const markdown = exportToMeetingMarkdown(IST, conflict, analyzeDiff(IST, conflict, pooled.sollPool), {
+      meta: META,
+      createdAt: '2026-12-05',
+    })
+
+    const document = renderMarkdownHtml(markdown, 'document')
+    expect(document).toMatch(
+      /<blockquote class="notice-amber">\s*<p><strong>Weiterbeschäftigung prüfen \(§ 102 Abs\. 3 Nr\. 3 BetrVG \/ § 1 KSchG\):<\/strong> 1 Mitarbeitende ohne Planstelle im Pool gegenüber 1 unbesetzten Vakanz im SOLL\./,
+    )
+    // Der Warnkasten zur Regelungsabrede bleibt ein gewöhnlicher, roter Zitatblock.
+    expect(document).toMatch(/<blockquote>\s*<p><strong>Rechtlicher Sonderprüfhinweis:/)
+    expect(count(document, '<blockquote')).toBe(2)
+
+    const email = renderMarkdownHtml(markdown, 'email')
+    expect(email).not.toContain('<blockquote')
+    expect(email).toMatch(
+      /<td style="[^"]*border-left:4px solid #b45309;[^"]*background-color:#fffbeb;[^"]*">\s*<p style="[^"]*"><strong>Weiterbeschäftigung prüfen/,
+    )
+    expect(email).toMatch(/<td style="[^"]*background-color:#fef2f2;[^"]*">\s*<p style="[^"]*"><strong>Rechtlicher Sonderprüfhinweis:/)
   })
 
   it('übernimmt HTML, Links und Bilder aus dem Markdown nur als Text', () => {

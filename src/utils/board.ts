@@ -1,14 +1,24 @@
-import type { OrgTree } from '../types.ts'
+import type { OrgTree, PoolPerson } from '../types.ts'
+import {
+  assignPoolPerson,
+  dismissPoolPerson,
+  reconcilePool,
+  releasePerson,
+  type PlanState,
+  type ReleaseMode,
+} from './pool.ts'
 import { buildTree, toRecords, type BuildIssue, type BuildResult, type NodeRecord } from './treeEdit.ts'
 
-/** Ein Stand von IST und SOLL, zu dem „Rückgängig“ zurückkehren kann. */
+/** Ein Stand von IST, SOLL und Mitarbeiter-Pool, zu dem „Rückgängig“ zurückkehren kann. */
 export interface Snapshot {
   ist: OrgTree
   soll: OrgTree
+  /** Personen ohne Planstelle im SOLL, Verbleib ungeklärt; siehe pool.ts */
+  sollPool: readonly PoolPerson[]
 }
 
 export interface Board extends Snapshot {
-  /** Frühere Stände von IST und SOLL für „Rückgängig“ */
+  /** Frühere Stände von IST, SOLL und Pool für „Rückgängig“ */
   past: Snapshot[]
 }
 
@@ -27,12 +37,12 @@ const MERGE_FIELDS = [
 /** Alle Angaben, in denen sich zwei Stände einer Stelle unterscheiden können. */
 const COMPARED_FIELDS = [...MERGE_FIELDS, 'managerId'] as const
 
-export function createBoard(ist: OrgTree, soll: OrgTree = ist): Board {
-  return { ist, soll, past: [] }
+export function createBoard(ist: OrgTree, soll: OrgTree = ist, sollPool: readonly PoolPerson[] = []): Board {
+  return { ist, soll, sollPool, past: [] }
 }
 
-function snapshot({ ist, soll }: Board): Snapshot {
-  return { ist, soll }
+function snapshot({ ist, soll, sollPool }: Board): Snapshot {
+  return { ist, soll, sollPool }
 }
 
 function sameRecord(a: NodeRecord, b: NodeRecord): boolean {
@@ -115,10 +125,14 @@ export function mergeBaseline(base: OrgTree, next: OrgTree, soll: OrgTree): Buil
   )
 }
 
-/** Ändert das SOLL und merkt den bisherigen Stand für „Rückgängig“; ohne Änderung bleibt das Board unverändert. */
+/**
+ * Ändert das SOLL und merkt den bisherigen Stand für „Rückgängig“; ohne Änderung bleibt das Board unverändert. Wer im
+ * SOLL eine Stelle erhält, z. B. durch Eintragen des Namens in eine Vakanz, liegt nicht mehr im Mitarbeiter-Pool.
+ */
 export function editSoll(board: Board, update: (soll: OrgTree) => OrgTree): Board {
   const soll = update(board.soll)
-  return soll === board.soll ? board : { ...board, soll, past: [...board.past, snapshot(board)] }
+  if (soll === board.soll) return board
+  return { ...board, soll, sollPool: reconcilePool(soll, board.sollPool), past: [...board.past, snapshot(board)] }
 }
 
 /**
@@ -142,27 +156,62 @@ export function editIst(board: Board, update: (ist: OrgTree) => OrgTree): IstEdi
   if (ist === board.ist) return { board, sync: 'unchanged', issues: [] }
 
   const past = [...board.past, snapshot(board)]
-  if (sameTree(board.ist, board.soll)) return { board: { ist, soll: ist, past }, sync: 'followed', issues: [] }
+  if (sameTree(board.ist, board.soll)) {
+    const sollPool = reconcilePool(ist, board.sollPool)
+    return { board: { ...board, ist, soll: ist, sollPool, past }, sync: 'followed', issues: [] }
+  }
 
   const merged = mergeBaseline(board.ist, ist, board.soll)
-  if (merged.issues.length > 0) return { board: { ist, soll: board.soll, past }, sync: 'conflict', issues: merged.issues }
-  return { board: { ist, soll: merged.tree, past }, sync: 'merged', issues: [] }
+  if (merged.issues.length > 0) return { board: { ...board, ist, past }, sync: 'conflict', issues: merged.issues }
+  const sollPool = reconcilePool(merged.tree, board.sollPool)
+  return { board: { ...board, ist, soll: merged.tree, sollPool, past }, sync: 'merged', issues: [] }
 }
 
-/** Macht die letzte Änderung an IST oder SOLL rückgängig. */
+/** Macht die letzte Änderung an IST, SOLL oder Mitarbeiter-Pool rückgängig. */
 export function undoBoard(board: Board): Board {
   const last = board.past[board.past.length - 1]
   return last ? { ...last, past: board.past.slice(0, -1) } : board
 }
 
-/** „IST nach SOLL übertragen“: verwirft die geplanten Änderungen, das SOLL entspricht wieder dem IST. */
+/**
+ * „IST nach SOLL übertragen“: verwirft die geplanten Änderungen, das SOLL entspricht wieder dem IST. Der Mitarbeiter-Pool
+ * gehört zur Planung und wird geleert.
+ */
 export function copyIstToSoll(board: Board): Board {
-  if (sameTree(board.ist, board.soll)) return board
-  return { ...board, soll: board.ist, past: [...board.past, snapshot(board)] }
+  if (sameTree(board.ist, board.soll) && board.sollPool.length === 0) return board
+  return { ...board, soll: board.ist, sollPool: [], past: [...board.past, snapshot(board)] }
 }
 
-/** „SOLL als neues IST übernehmen“: der geplante Stand wird zur Ausgangslage der nächsten Reorganisation. */
+/**
+ * „SOLL als neues IST übernehmen“: der geplante Stand wird zur Ausgangslage der nächsten Reorganisation. Der
+ * Mitarbeiter-Pool bleibt bestehen: Wer ohne Planstelle ist, bleibt ein ungeklärter Fall, bis er eine Stelle erhält oder
+ * als ausgeschieden entfernt wird.
+ */
 export function adoptSollAsIst(board: Board): Board {
   if (sameTree(board.ist, board.soll)) return board
   return { ...board, ist: board.soll, past: [...board.past, snapshot(board)] }
+}
+
+/** Übernimmt das Ergebnis einer Aktion am Mitarbeiter-Pool und merkt den bisherigen Stand; ohne Änderung bleibt das Board. */
+function applyPlan(board: Board, next: PlanState): Board {
+  if (next.soll === board.soll && next.sollPool === board.sollPool) return board
+  return { ...board, soll: next.soll, sollPool: next.sollPool, past: [...board.past, snapshot(board)] }
+}
+
+/**
+ * Entfernt die Besetzung einer Stelle im SOLL: die Person kommt in den Pool und die Stelle bleibt vakant (`VACATE`) oder
+ * entfällt (`DISSOLVE`), oder beides entfällt ohne Pool (`REMOVE`). Siehe `releasePerson`.
+ */
+export function releaseSollPerson(board: Board, nodeId: string, mode: ReleaseMode): Board {
+  return applyPlan(board, releasePerson(board, nodeId, mode, board.ist))
+}
+
+/** Besetzt die Vakanz `targetId` mit der Person `poolIndex` aus dem Pool. Siehe `assignPoolPerson`. */
+export function assignFromPool(board: Board, poolIndex: number, targetId: string): Board {
+  return applyPlan(board, assignPoolPerson(board, poolIndex, targetId))
+}
+
+/** Nimmt die Person `poolIndex` als ausgeschieden aus dem Pool. Siehe `dismissPoolPerson`. */
+export function dismissFromPool(board: Board, poolIndex: number): Board {
+  return applyPlan(board, dismissPoolPerson(board, poolIndex))
 }

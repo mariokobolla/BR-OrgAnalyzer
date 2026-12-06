@@ -1,6 +1,6 @@
 import { Document, isMap, isSeq, parse } from 'yaml'
-import type { DiffResult, EmployeeNode, MeetingMeta, OrgTree } from '../types.ts'
-import { displayName } from './betrvg.ts'
+import type { DiffResult, EmployeeNode, MeetingMeta, OrgTree, PoolPerson } from '../types.ts'
+import { displayName, isVacant, normalizeLocation } from './betrvg.ts'
 import { managerLabel, type NodeIndex } from './findingText.ts'
 import { SEVERITY_LABELS } from './governanceCheck.ts'
 import {
@@ -26,6 +26,8 @@ export interface ImportedBoard {
   meta: MeetingMeta
   ist: OrgTree
   soll: OrgTree
+  /** Mitarbeiter-Pool des SOLL; leer, wenn die Datei keinen `soll_pool` enthält */
+  sollPool: PoolPerson[]
 }
 
 /** Maskiert Zeichen, die Markdown als Formatierung, Tabellenspalte oder HTML deuten würde. */
@@ -58,10 +60,25 @@ function recordToYaml(record: NodeRecord) {
   }
 }
 
+function poolToYaml(person: PoolPerson) {
+  return {
+    // „stelle“ ist die bisherige Stelle der Person; alle Angaben sind eine Momentaufnahme.
+    stelle: person.oldNodeId,
+    name: person.name,
+    ...(person.personnelNumber ? { personalnummer: person.personnelNumber } : {}),
+    titel: person.oldTitle,
+    grade: person.oldGrade,
+    standort: person.oldLocation,
+    abteilung: person.oldDepartment,
+    intern: person.isInternal,
+  }
+}
+
 function renderFrontmatter(document: MeetingDocument): string {
   const { meta, oldById, newById } = document
   const manager = (node: EmployeeNode | undefined, index: NodeIndex) =>
     node && node.managerId !== null ? managerLabel(node.managerId, index) : null
+  const pool = document.diff.pool
 
   const frontmatter = new Document({
     titel: meta.title,
@@ -85,10 +102,12 @@ function renderFrontmatter(document: MeetingDocument): string {
     })),
     ist: toRecords(document.oldTree).map(recordToYaml),
     soll: toRecords(document.newTree).map(recordToYaml),
+    // Nur mit Personen im Pool: Dateien ohne Pool bleiben unverändert und mit älteren Ständen vergleichbar.
+    ...(pool.length > 0 ? { soll_pool: pool.map(poolToYaml) } : {}),
   })
 
-  // Eine Zeile je Stelle hält das Frontmatter kompakt und Git-Diffs lesbar.
-  for (const key of ['ist', 'soll']) {
+  // Eine Zeile je Stelle bzw. Person hält das Frontmatter kompakt und Git-Diffs lesbar.
+  for (const key of ['ist', 'soll', 'soll_pool']) {
     const list = frontmatter.get(key)
     if (isSeq(list)) {
       for (const item of list.items) if (isMap(item)) item.flow = true
@@ -206,12 +225,28 @@ function renderSpans(document: MeetingDocument): string[] {
 
 function renderHints(document: MeetingDocument): string[] {
   const lines = [`## ${SECTION_TITLES.hints}`, '']
-  if (document.hints.length === 0) lines.push(DOCUMENT_TEXT.hintsEmpty)
+  if (document.hints.length === 0 && document.pool.length === 0) lines.push(DOCUMENT_TEXT.hintsEmpty)
   for (const hint of document.hints) {
     lines.push(
       `- **${esc(hint.label)}** – ${hint.measure} (${esc(hint.before)} → ${esc(hint.after)}). ${hint.assessment}`,
     )
     if (hint.inquiry) lines.push(`  - [ ] ${DOCUMENT_TEXT.inquiryCheck}`)
+  }
+
+  if (document.pool.length > 0) {
+    lines.push('', `### ${DOCUMENT_TEXT.poolTitle}`, '')
+    // Prüfhinweis als Zitatblock; die HTML-Fassungen setzen ihn gelb ab (index.css, markdownHtml.ts).
+    if (document.continuedEmployment) {
+      const { title, detail } = document.continuedEmployment
+      lines.push(`> **${title}:** ${detail}`, '')
+    }
+    lines.push(DOCUMENT_TEXT.poolIntro, '')
+    for (const hint of document.pool) {
+      lines.push(
+        `- **${esc(hint.label)}** – ${hint.measure} (${esc(hint.before)} → ${esc(hint.after)}). ${hint.assessment}`,
+      )
+      if (hint.inquiry) lines.push(`  - [ ] ${DOCUMENT_TEXT.inquiryCheck}`)
+    }
   }
 
   if (document.outside.length > 0) {
@@ -329,6 +364,33 @@ function readTree(value: unknown, key: string): OrgTree {
   return tree
 }
 
+/** Liest den optionalen Mitarbeiter-Pool; ältere Dateien ohne `soll_pool` haben einen leeren Pool. */
+function readPool(value: unknown): PoolPerson[] {
+  if (value === undefined || value === null) return []
+  if (!Array.isArray(value)) throw new Error('Im Frontmatter ist „soll_pool“ keine Liste.')
+  return value.map((item, index): PoolPerson => {
+    const where = `Abschnitt „soll_pool“, Eintrag ${index + 1}`
+    if (!isRecord(item)) throw new Error(`${where}: kein gültiger Datensatz.`)
+    const grade = item.grade ?? null
+    if (grade !== null && typeof grade !== 'number') {
+      throw new Error(`${where}: „grade“ muss eine Zahl oder leer sein.`)
+    }
+    const name = readString(item.name).trim()
+    const personnelNumber = readString(item.personalnummer).trim()
+    if (isVacant({ name, personnelNumber })) throw new Error(`${where}: Name oder Personalnummer fehlt.`)
+    return {
+      oldNodeId: readString(item.stelle).trim(),
+      name,
+      ...(personnelNumber === '' ? {} : { personnelNumber }),
+      oldTitle: readString(item.titel),
+      oldGrade: grade,
+      oldLocation: normalizeLocation(readString(item.standort)),
+      oldDepartment: readString(item.abteilung),
+      isInternal: item.intern !== false,
+    }
+  })
+}
+
 /** Liest eine mit `exportToMeetingMarkdown` erzeugte Datei wieder ein. Wirft einen Error mit deutscher Meldung. */
 export function importFromMeetingMarkdown(markdown: string): ImportedBoard {
   const match = /^\uFEFF?---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(markdown)
@@ -353,5 +415,6 @@ export function importFromMeetingMarkdown(markdown: string): ImportedBoard {
     },
     ist: readTree(data.ist, 'ist'),
     soll: readTree(data.soll, 'soll'),
+    sollPool: readPool(data.soll_pool),
   }
 }
