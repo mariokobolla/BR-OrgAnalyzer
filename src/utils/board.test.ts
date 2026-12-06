@@ -101,6 +101,20 @@ describe('editIst', () => {
     expect(findings(result.board)).toEqual(['P003:VERSETZUNG_99'])
   })
 
+  it('überträgt eine korrigierte Strukturrolle ins SOLL und lässt dort geplante Rollen unberührt – ohne Scheinbefund', () => {
+    const planned = editSoll(createBoard(IST), (soll) =>
+      updateNode(soll, 'P002', { structureRole: 'abteilungsleitung' }),
+    )
+    const result = editIst(planned, (ist) =>
+      updateNode(updateNode(ist, 'P002', { structureRole: 'gruppenleitung' }), 'P003', { structureRole: 'fachstruktur' }),
+    )
+
+    expect(result.sync).toBe('merged')
+    expect(node(result.board.soll, 'P002').structureRole).toBe('abteilungsleitung')
+    expect(node(result.board.soll, 'P003').structureRole).toBe('fachstruktur')
+    expect(findings(result.board)).toEqual([])
+  })
+
   it('ergänzt eine neue IST-Stelle im SOLL, notfalls unter der nächsthöheren vorhandenen Führungskraft', () => {
     const planned = editSoll(createBoard(IST), (soll) => removeNode(soll, 'P002'))
     const result = editIst(planned, (ist) => addNode(ist, 'P002', 'P006', NEW_POSITION))
@@ -141,6 +155,7 @@ describe('mergeBaseline', () => {
   it('ergibt bei unverändertem SOLL genau den korrigierten IST-Stand', () => {
     const edits: ((ist: OrgTree) => OrgTree)[] = [
       (ist) => updateNode(ist, 'P003', { grade: 10, title: 'Referentin', personnelNumber: 'b3' }),
+      (ist) => updateNode(ist, 'P002', { structureRole: 'abteilungsleitung' }),
       (ist) => addNode(ist, 'P002', 'P006', { ...NEW_POSITION, name: 'Fiona', personnelNumber: 'b6' }),
       (ist) => removeNode(ist, 'P002'),
       (ist) => moveNode(ist, 'P003', 'P005'),
@@ -180,6 +195,7 @@ describe('sameTree', () => {
     expect(flattenTree(reordered).map((candidate) => candidate.id)).not.toEqual(flattenTree(IST).map((c) => c.id))
     expect(sameTree(IST, reordered)).toBe(true)
     expect(sameTree(IST, updateNode(IST, 'P003', { grade: 10 }))).toBe(false)
+    expect(sameTree(IST, updateNode(IST, 'P002', { structureRole: 'gruppenleitung' }))).toBe(false)
     expect(sameTree(IST, removeNode(IST, 'P005'))).toBe(false)
   })
 })

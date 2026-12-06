@@ -76,11 +76,11 @@ Im SOLL-Baum gibt es zwei Wege, die Person einer besetzten Stelle auf eine Vakan
 - **Ohne Maus:** An jeder vakanten Kachel die Schaltfläche „Mit vorhandener Person besetzen“ wählen, die Person über
   Suche und Liste auswählen (auch per Tastatur oder Touch) und dieselbe Frage zur bisherigen Stelle beantworten.
 
-Beim Besetzen wechseln Name, Personalnummer und Status intern/extern auf die vakante Stelle. Titel, Grade, Abteilung,
-Standort und Führungskraft der Stelle bleiben, denn das ist die ausgeschriebene Stelle. Die Meldung nach dem Besetzen
-nennt, was erkannt wurde, z. B. „P012 mit Emil Probe [b10003] besetzt (§ 99 Versetzung, Höhergruppierung G9 → G11
-erkannt). P005 wird zur Nachbesetzung vakant (Ausschreibung § 93 prüfen).“ Ein Drop auf eine besetzte Kachel
-unterstellt weiterhin direkt.
+Beim Besetzen wechseln Name, Personalnummer und Status intern/extern auf die vakante Stelle. Titel, Strukturrolle,
+Grade, Abteilung, Standort und Führungskraft der Stelle bleiben, denn das ist die ausgeschriebene Stelle. Die Meldung
+nach dem Besetzen nennt, was erkannt wurde, z. B. „P012 mit Emil Probe [b10003] besetzt (§ 99 Versetzung,
+Höhergruppierung G9 → G11 erkannt). P005 wird zur Nachbesetzung vakant (Ausschreibung § 93 prüfen).“ Ein Drop auf eine
+besetzte Kachel unterstellt weiterhin direkt.
 
 ## Exportformate
 
@@ -109,7 +109,7 @@ Eine Stelle je Zeile, Spalten getrennt durch Tabulator, Semikolon oder Komma. Ta
 haben Vorrang, weil Zellen Semikolon und Komma enthalten können:
 
 ```text
-ID; Name; Titel; Standort; Grade; Abteilung; INT/EXT; Manager-ID; Personalnummer
+ID; Name; Titel; Standort; Grade; Abteilung; INT/EXT; Manager-ID; Personalnummer; Strukturrolle
 ```
 
 ```text
@@ -128,6 +128,11 @@ P001; Dr. Anna Beispiel; Bereichsleitung PWM; FRA; 14; COO PWM; ; ; b10001
   wird mit den Kandidaten gemeldet.
 - **Vakante Stelle:** Name und Personalnummer leer oder Name `vakant` / `N.N.` (gilt auch im Bearbeiten-Dialog).
   Eine Personalnummer allein belegt die Stelle (z. B. bei anonymisierten Namen).
+- **Strukturrolle:** optional, Spalte `Strukturrolle` (auch `OHB-Strukturrolle` oder `Strukturebene`): `Bereichsleitung`,
+  `Abteilungsleitung`, `Gruppenleitung`, `Teamleitung` (auch `Sachgebietsleitung`), `Fachstruktur` oder `Vorstand`, als
+  Kennung (`teamleitung`) oder Klartext. Leer oder `automatisch` leitet die Rolle aus der Stellenbezeichnung ab. Eine
+  unbekannte Angabe lässt sich laden, löst aber einen Warnhinweis aus und gilt wie leer. Sie steuert die
+  [Bank-Governance-Prüfung](#bank-governance-prüfung-gegen-die-kompetenzordnung).
 - **Abteilung:** nur dort angeben, wo eine Einheit beginnt. Unterstellte Stellen erben sie.
 - **INT/EXT:** Standard ist intern; der Standort `EXT` gilt als extern. Externe, die der Betriebsrat sehen soll
   (Fremdpersonal), mit dem Einsatzstandort (z. B. `FRA`) und `EXT` in der Spalte INT/EXT erfassen: Der Standort `EXT`
@@ -202,20 +207,35 @@ herbeiführt oder verschlechtert; was schon im IST bestand, bleibt außen vor.
 | Leitungsspanne erhöht (Warnung)                 | Ziff. 5.2.3                     | Mehr als 10 in Zentral- oder Stabsbereichen                                               |
 | Geringe Leitungsspanne (Hinweis)                | Ziff. 5.2.3                     | Weniger als 5, außer in Spezialisten- und Stabseinheiten                                  |
 | Zu viele Führungsebenen (Warnung)               | Ziff. 5.2.1                     | Mehr als drei Führungsebenen unter dem Vorstand (Bereichs-, Abteilungs-, Gruppenleitung)  |
-| Berichtslinie gleicher Stufe (Warnung)          | Ziff. 5.2.4                     | Führungsstelle (keine Fachstruktur) berichtet an eine Führungsstelle mit gleichem Grade   |
-| Unterstellung unter Fachstruktur (Warnung)      | Ziff. 5.2.4 und 5.2.5           | Eine Stelle ist einer Team- oder Sachgebietsleitung bzw. einer Spezialisten- oder Expertenstelle unterstellt |
+| Team-/Sachgebietsleitung führt Stellen (Warnung) | Ziff. 5.2.1 und 5.2.5          | Eine Team- oder Sachgebietsleitung hat unterstellte interne Stellen (ein Befund je Führungskraft) |
+| Berichtslinie gleicher Führungsstufe (Warnung)  | Ziff. 5.2.4                     | Bereichs- an Bereichsleitung, Abteilungs- an Abteilungsleitung oder Gruppen- an Gruppenleitung |
+| Fachstruktur führt Stellen (Warnung)            | Ziff. 5.2.4                     | Eine Stelle der Fachstruktur (Spezialist, Experte) hat unterstellte interne Stellen (ein Befund je Stelle) |
+| Falsche Hierarchiereihenfolge (Warnung)         | Ziff. 5.2.1                     | Eine höhere Führungsebene ist einer niedrigeren unterstellt, z. B. Abteilungsleitung unter Gruppenleitung |
 | Grading-Committee (Hinweis)                     | Ziff. 5.1 Abs. 10, BV Grading   | Neue AT-Stelle oder geänderter Grade einer AT-Stelle (ab Grade 9 oder an der Bezeichnung) |
 | Planstellenmehrung (Hinweis)                    | Ziff. 5.1 Abs. 3                | Mehr interne Stellen im SOLL als im IST (netto)                                           |
 | MaRisk AT 8.2 (Hinweis)                         | Ziff. 5.1 Abs. 5                | Mehr als 5 betroffene Stellen (neu, entfallen oder mit anderer Führungskraft)             |
 
-Die Prüfungen arbeiten mit Näherungen, die sich in [governanceCheck.ts](./src/utils/governanceCheck.ts) anpassen
-lassen: Die oberste Ebene des Organigramms gilt als Bereichsleitung (Stellen mit „Team“, „Sachgebiet“ oder „Vorstand“
-in der Bezeichnung zählen nicht als Ebene), die Stufe ergibt sich aus dem Grade, Führungsstruktur aus unterstellten
-Stellen. Zentral- und Stabsbereiche (`STAFF_UNIT`), Spezialisten- und Stabseinheiten (`SPECIALIST_UNIT`) und die
-Fachstruktur (`FACH_STRUCTURE`) werden an Stellenbezeichnung und Abteilung erkannt, AT-Stellen am Grade
-(`AT_MIN_GRADE`) oder an der Bezeichnung. Zur Fachstruktur zählen Team- und Sachgebietsleitungen, die nur fachlich
-koordinieren und nicht disziplinarisch führen, sowie Spezialisten- und Expertenstellen; unter ihnen löst daher jede
-unterstellte Stelle eine Warnung aus. Der Vorstand ist von der Regel-Leitungsspanne ausgenommen.
+**Strukturrolle:** Führungsebenen und Berichtslinien richten sich nach der Strukturrolle der Stelle: Vorstand,
+Bereichsleitung (Ebene 1), Abteilungsleitung (Ebene 2), Gruppenleitung (Ebene 3), Team-/Sachgebietsleitung oder
+Fachstruktur. Sie steht im Bearbeiten-Dialog im Feld „OHB-Strukturrolle“ (Standard: „Automatisch aus Titel ableiten“),
+in der Schnelleingabe und CSV-Datei in der optionalen Spalte `Strukturrolle` und in der Markdown-Datei im optionalen
+Feld `strukturrolle`. Ohne Angabe erkennt [structureRole.ts](./src/utils/structureRole.ts) die Rolle an der
+Stellenbezeichnung („Bereichsleit…“, „Abteilungsleit…“, „Gruppenleit…“, „Teamleit…“, „Sachgebietsleit…“, auch „Leiter
+Abteilung Kredit“ oder „Team Lead“; Spezialisten und Experten als Fachstruktur). Eine ausdrücklich gesetzte Rolle geht
+der Bezeichnung vor und bleibt an der Stelle, auch wenn eine andere Person sie besetzt. Mit bekannter Rolle ist die
+Ebene an die Rolle gebunden: Eine Abteilungsleitung an der Spitze eines Ausschnitts liegt auf Ebene 2, nicht auf Ebene 1.
+
+Team-/Sachgebietsleitung, Fachstruktur und Vorstand führen nicht disziplinarisch: Für sie gilt die Regel-Leitungsspanne
+nicht, und sie bilden keine Führungsebene. Hat eine solche Stelle unterstellte interne Stellen, meldet die App das je
+Stelle als eigene Warnung („Team-/Sachgebietsleitung führt Stellen“ bzw. „Fachstruktur führt Stellen“); Externe zählen
+nicht mit.
+
+Ist die Rolle unbekannt (z. B. „Head of Ordering“), bleibt es bei Näherungen, die sich in
+[governanceCheck.ts](./src/utils/governanceCheck.ts) anpassen lassen: Die oberste Ebene des Organigramms gilt als
+Bereichsleitung (Stellen mit „Team“ oder „Sachgebiet“ in der Bezeichnung zählen nicht als Ebene), die Stufe ergibt sich
+aus dem Grade, Führungsstruktur aus unterstellten Stellen. Zentral- und Stabsbereiche (`STAFF_UNIT`), Spezialisten- und
+Stabseinheiten (`SPECIALIST_UNIT`) werden an Stellenbezeichnung und Abteilung erkannt, AT-Stellen am Grade
+(`AT_MIN_GRADE`) oder an der Bezeichnung.
 
 ### Regelungsabrede mit der OBS (Saarbrücken)
 
@@ -240,7 +260,8 @@ Druckvorschau, PDF, Word, Markdown und E-Mail. Die Alarme blockieren nichts. Ext
 - **YAML-Frontmatter:** Sitzungsdaten, Kennzahlen, die Liste der Prüfpunkte (`stellen_diff`) sowie der
   vollständige IST- und SOLL-Stand mit einer Zeile je Stelle. Dadurch bleibt der Verlauf in Git gut lesbar.
   Die Personalnummer steht als optionales Feld `personalnummer` in der Zeile der Stelle und fehlt, wenn keine
-  gepflegt ist; ältere Dateien ohne dieses Feld lassen sich unverändert öffnen.
+  gepflegt ist; ebenso die Strukturrolle als optionales Feld `strukturrolle` (z. B. `gruppenleitung`). Ältere Dateien
+  ohne diese Felder lassen sich unverändert öffnen.
 - **Beschlussvorlage:** Management Summary (bei einem Konflikt mit der Konzern-Regelungsabrede mit rotem Warnkasten),
   Tabelle der zustimmungspflichtigen Maßnahmen mit Feldern für die Beschlussfassung, Prüfung der internen
   Ausschreibung, Führungsspannen, weitere Hinweise (mit Verbleibsanfragen), die Prüfung der Bank-Governance (Abschnitt 6),
@@ -261,6 +282,7 @@ Druckvorschau, PDF, Word, Markdown und E-Mail. Die Alarme blockieren nichts. Ext
 | Kennzeichnungen für vakante Stellen        | `VACANCY_MARKER` in [betrvg.ts](./src/utils/betrvg.ts)                  |
 | Spaltenüberschriften der Schnelleingabe    | `HEADER_ALIASES` in [quickInput.ts](./src/utils/quickInput.ts)          |
 | Bank-Governance: Regeln, Schwellen, Fundstellen, Erkennungsmuster | [governanceCheck.ts](./src/utils/governanceCheck.ts) |
+| Strukturrollen: Bezeichnungen, Erkennung aus dem Titel, Führungsebenen | [structureRole.ts](./src/utils/structureRole.ts) |
 | Regelungsabrede (OBS): Prüfung, Fundstellen und Texte | [governance.ts](./src/utils/governance.ts)             |
 | Zustandswechsel von IST und SOLL (Rückgängig, Abgleich von IST-Korrekturen) | [board.ts](./src/utils/board.ts) |
 | Formulierungen der Prüfhinweise            | [findingText.ts](./src/utils/findingText.ts)                            |
@@ -293,7 +315,8 @@ Exportierte Vorlagen und HR-Exporte enthalten Personaldaten, in jedem Format:
 - **Andere Geräte:** Wer die gehostete App auf einem anderen Rechner nutzt, verarbeitet die Daten in dessen
   Browser und speichert Exporte in dessen Download-Ordner.
 - **Interne Regelwerke:** Die Bank-Governance-Prüfung gibt Regeln der bankinternen Kompetenzordnung in kurzen
-  Paraphrasen wieder (gesammelt in [governanceCheck.ts](./src/utils/governanceCheck.ts)). Als Fundstelle stehen nur
+  Paraphrasen wieder (gesammelt in [governanceCheck.ts](./src/utils/governanceCheck.ts), die Erläuterungen der
+  Strukturrollen in [structureRole.ts](./src/utils/structureRole.ts)). Als Fundstelle stehen nur
   Ziffer und Absatz; Klarname der Bank, Dokumentnummer, Version, Stand und Seitenzahlen des internen Dokuments gehören
   nicht in dieses Repository. Auch die Paraphrasen bleiben interne Inhalte: Vor einer Veröffentlichung klären, ob sie
   öffentlich sein dürfen, andernfalls die Datei entfernen oder allgemein halten.

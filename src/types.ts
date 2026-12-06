@@ -4,6 +4,18 @@
  */
 export type LocationCode = string
 
+/**
+ * Strukturrolle einer Stelle nach der bankinternen Kompetenzordnung (Ziff. 5.2.1 bis 5.2.5): Bereichs-, Abteilungs- und
+ * Gruppenleitung bilden die disziplinarischen Führungsebenen; Team-/Sachgebietsleitung und Fachstruktur führen nicht.
+ */
+export type StructureRole =
+  | 'vorstand'
+  | 'bereichsleitung'
+  | 'abteilungsleitung'
+  | 'gruppenleitung'
+  | 'teamleitung'
+  | 'fachstruktur'
+
 /** Eine Stelle im Organigramm (besetzt oder vakant). */
 export interface EmployeeNode {
   /** Eindeutige Kennung der Planstelle, z. B. 'P003' – unabhängig von der Person, die sie besetzt */
@@ -18,6 +30,11 @@ export interface EmployeeNode {
   personnelNumber?: string
   /** Stellenbezeichnung / Funktion */
   title: string
+  /**
+   * Strukturrolle der Planstelle; optional. Fehlt sie, leitet die Prüfung gegen die Kompetenzordnung die Rolle aus der
+   * Stellenbezeichnung ab (siehe structureRoleOf in utils/structureRole.ts) und nutzt sonst Näherungen.
+   */
+  structureRole?: StructureRole
   /** Eingruppierung; null = keine Angabe (z. B. AT) */
   grade: number | null
   location: LocationCode
@@ -160,8 +177,10 @@ export type GovernanceRuleId =
   | 'LEITUNGSSPANNE_ERHOEHT'
   | 'LEITUNGSSPANNE_GERING'
   | 'FUEHRUNGSEBENEN'
+  | 'BERICHTSLINIE_TEAMLEITUNG'
   | 'BERICHTSLINIE_GLEICHE_STUFE'
   | 'BERICHTSLINIE_FACHSTRUKTUR'
+  | 'BERICHTSLINIE_REIHENFOLGE'
   | 'GRADING_COMMITTEE'
   | 'PLANSTELLENMEHRUNG'
   | 'MARISK'

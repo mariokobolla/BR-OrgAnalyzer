@@ -93,7 +93,9 @@ export function QuickInputPanel({
             „Vorgesetzter“ oder „Reports To“) Stellen-ID, Personalnummer oder Namen der Führungskraft. Ein leerer Name
             oder „vakant“ kennzeichnet eine unbesetzte Stelle. Standorte dürfen als Klarname stehen („Frankfurt“ wird
             zu FRA). Mit Kopfzeile (Spalte „ID“, „Personalnummer“ oder „Name“ samt weiteren Spalten) ist die
-            Spaltenreihenfolge frei; fehlende IDs werden fortlaufend vergeben (P001, P002 …). Zeilen aus Excel lassen
+            Spaltenreihenfolge frei; fehlende IDs werden fortlaufend vergeben (P001, P002 …). Die optionale Spalte
+            „Strukturrolle“ (Bereichs-, Abteilungs-, Gruppen-, Team-/Sachgebietsleitung, Fachstruktur oder Vorstand)
+            steuert die Governance-Prüfung; ohne Angabe wird sie aus der Stellenbezeichnung abgeleitet. Zeilen aus Excel lassen
             sich samt Kopfzeile einfügen – mit Strg+V oder über den Button „Aus Zwischenablage einfügen“.
           </p>
 

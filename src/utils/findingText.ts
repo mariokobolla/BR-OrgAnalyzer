@@ -25,6 +25,11 @@ export function nodeLabel(node: EmployeeNode): string {
   return title ? `${node.id} ${displayName(node)} (${title})` : `${node.id} ${displayName(node)}`
 }
 
+/** „P007 Gregor Exempel“ bzw. „P009 (vakant)“: Stelle mit Person, aber ohne Bezeichnung, für die Meldungen der Prüfungen. */
+export function positionName(node: EmployeeNode): string {
+  return isVacant(node) ? `${node.id} (vakant)` : `${node.id} ${displayName(node)}`
+}
+
 /** Name der Person mit Personalnummer, z. B. „Emil Probe [b10003]“; ohne Namen nur die Personalnummer, bei Vakanz leer. */
 export function personLabel(node: EmployeeNode): string {
   const name = displayName(node)

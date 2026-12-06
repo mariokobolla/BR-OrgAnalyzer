@@ -62,6 +62,20 @@ P001; Anna; Bereichsleitung; FRA; 14; PWM
       18,
     )
     expect(checkGovernance(ist, structuredClone(ist))).toEqual([])
+
+    // Auch bestehende Verstöße gegen die Regeln zu Strukturrollen werden nicht gemeldet, solange nichts geändert wird.
+    const legacy = tree(`
+P001; Anna; Bereichsleitung; FRA; 14; PWM
+  P002; Bernd; Gruppenleitung; FRA; 12
+    P003; Carla; Gruppenleitung; FRA; 11
+    P004; David; Teamleitung; FRA; 10
+      P005; Emil; Sachbearbeiter; FRA; 8
+    P006; Fiona; Fachexpertin; FRA; 11
+      P007; Gina; Sachbearbeiterin; FRA; 8
+  P008; Hans; Abteilungsleitung; FRA; 12
+    P009; Ida; Bereichsleitung; FRA; 13
+`)
+    expect(checkGovernance(legacy, structuredClone(legacy))).toEqual([])
   })
 
   describe('Regel 1: Regel-Leitungsspanne (Ziff. 5.2.3)', () => {
@@ -150,6 +164,20 @@ P001; Anna; Bereichsleitung; FRA; 14; PWM
       const paris = tree('P001; Greta; Head of Client Services; PAR; 14; Client Services')
       expect(findingsOf(paris, withReports(paris, 16), 'LEITUNGSSPANNE_KRITISCH')).toMatchObject([{ brRelevant: false }])
     })
+
+    it('wendet die Regel-Leitungsspanne nicht auf Team-/Sachgebietsleitung und Fachstruktur an, die nicht führen', () => {
+      // Für sie meldet Regel 3 unterstellte Stellen; die Spanne wäre dieselbe Meldung ein zweites Mal.
+      for (const title of ['Teamleitung Kredit', 'Senior Experte Kreditrisiko']) {
+        const root = tree(`P001; Anna; ${title}; FRA; 14; PWM`)
+        expect(findingsOf(root, withReports(root, 3), 'LEITUNGSSPANNE_GERING'), title).toEqual([])
+        expect(findingsOf(withReports(root, 10), withReports(root, 18), 'LEITUNGSSPANNE_KRITISCH'), title).toEqual([])
+      }
+      // Eine ausdrücklich gesetzte Führungsrolle geht dem Titel vor: Dann gilt die Spanne.
+      const group = updateNode(tree('P001; Anna; Teamleitung Kredit; FRA; 14; PWM'), 'P001', {
+        structureRole: 'gruppenleitung',
+      })
+      expect(findingsOf(group, withReports(group, 3), 'LEITUNGSSPANNE_GERING')).toHaveLength(1)
+    })
   })
 
   describe('Regel 2: Maximale Führungsebenen (Ziff. 5.2.1)', () => {
@@ -199,115 +227,279 @@ P001; Anna; Vorstand COO; FRA; 15; COO
         findingsOf(deep, addNode(deep, 'P005', 'P006', POSITION), 'FUEHRUNGSEBENEN').map((finding) => finding.nodeIds),
       ).toEqual([['P005']])
     })
+
+    it('richtet die Ebene an der Strukturrolle aus statt an der Tiefe im Ausschnitt', () => {
+      // Der Ausschnitt beginnt bei einer Abteilungsleitung (Ebene 2): Eine Führungsstelle unter der Gruppenleitung ist Ebene 4.
+      const part = tree(`
+P001; Anna; Abteilungsleitung; FRA; 13; PWM
+  P002; Bernd; Gruppenleitung; FRA; 12
+    P003; Carla; Head of Ordering; FRA; 10
+`)
+      const deeper = addNode(part, 'P003', 'P004', POSITION)
+      expect(findingsOf(part, deeper, 'FUEHRUNGSEBENEN')).toMatchObject([
+        { nodeIds: ['P003'], text: expect.stringContaining('P003 Carla (Head of Ordering) liegt auf Ebene 4 unter Vorstand') },
+      ])
+
+      // Ohne bekannte Rollen zählt weiter die Tiefe ab der obersten Ebene: Dieselbe Linie ist dann erst Ebene 3.
+      const unknown = tree(`
+P001; Anna; Head of Business; FRA; 13; PWM
+  P002; Bernd; Head of Ordering; FRA; 12
+    P003; Carla; Head of Reporting; FRA; 10
+`)
+      expect(findingsOf(unknown, addNode(unknown, 'P003', 'P004', POSITION), 'FUEHRUNGSEBENEN')).toEqual([])
+    })
   })
 
-  describe('Regel 3: Unzulässige Berichtslinien (Ziff. 5.2.4 und 5.2.5)', () => {
-    const IST = tree(`
+  describe('Regel 3: Berichtslinien nach Strukturrolle (Ziff. 5.2.1, 5.2.4 und 5.2.5)', () => {
+    describe('Team-/Sachgebietsleitung führt Stellen (Ziff. 5.2.1 und 5.2.5)', () => {
+      const IST = tree(`
 P001; Anna; Bereichsleitung; FRA; 14; PWM
   P002; Bernd; Abteilungsleitung; FRA; 12
+    P003; Carla; Teamleitung Kredit; FRA; 10
+    P004; David; Sachbearbeiter; FRA; 8
+`)
+
+      it('warnt, wenn einer Teamleitung Stellen unterstellt werden, mit Wortlaut und Fundstelle', () => {
+        expect(findingsOf(IST, moveNode(IST, 'P004', 'P003'), 'BERICHTSLINIE_TEAMLEITUNG')).toEqual([
+          {
+            rule: 'BERICHTSLINIE_TEAMLEITUNG',
+            severity: 'warning',
+            nodeIds: ['P003'],
+            brRelevant: true,
+            text:
+              'Team-/Sachgebietsleitung (P003 Carla) führt Stellen im Organigramm. Laut Kompetenzordnung beschränkt ' +
+              'sich Teamleitung auf rein fachliche Koordination ohne disziplinarische Personalverantwortung ' +
+              '[Ziff. 5.2.1 & 5.2.5 Kompetenzordnung].',
+            source: 'Ziff. 5.2.1 & 5.2.5 Kompetenzordnung',
+          },
+        ])
+      })
+
+      it('erkennt Team- und Sachgebietsleitungen an der Bezeichnung; die Rolle im Datensatz geht dem Titel vor', () => {
+        for (const title of ['Teamleiterin Zahlungsverkehr', 'stellv. Teamleiter', 'Sachgebietsleitung Revision', 'Team Lead Payments']) {
+          const lead = updateNode(IST, 'P003', { title })
+          expect(findingsOf(lead, moveNode(lead, 'P004', 'P003'), 'BERICHTSLINIE_TEAMLEITUNG'), title).toHaveLength(1)
+        }
+        const referent = updateNode(IST, 'P003', { title: 'Referent', structureRole: 'teamleitung' })
+        expect(findingsOf(referent, moveNode(referent, 'P004', 'P003'), 'BERICHTSLINIE_TEAMLEITUNG')).toHaveLength(1)
+        const group = updateNode(IST, 'P003', { structureRole: 'gruppenleitung' })
+        expect(findingsOf(group, moveNode(group, 'P004', 'P003'), 'BERICHTSLINIE_TEAMLEITUNG')).toEqual([])
+      })
+
+      it('meldet nur, was die Reorganisation herbeiführt oder ausweitet, und zählt Externe nicht mit', () => {
+        const led = moveNode(IST, 'P004', 'P003')
+        expect(findingsOf(led, structuredClone(led), 'BERICHTSLINIE_TEAMLEITUNG')).toEqual([])
+        expect(findingsOf(led, addNode(led, 'P003', 'P005', POSITION), 'BERICHTSLINIE_TEAMLEITUNG')).toHaveLength(1)
+
+        const group = updateNode(led, 'P003', { title: 'Gruppenleitung Kredit' })
+        const renamed = updateNode(group, 'P003', { title: 'Teamleitung Kredit' })
+        expect(findingsOf(group, renamed, 'BERICHTSLINIE_TEAMLEITUNG')).toHaveLength(1)
+
+        // Ohne Unterstellte oder nur mit Externen gibt es keine disziplinarische Personalverantwortung.
+        expect(findingsOf(IST, updateNode(IST, 'P004', { name: 'Neu' }), 'BERICHTSLINIE_TEAMLEITUNG')).toEqual([])
+        const external = addNode(IST, 'P003', 'P005', { ...POSITION, isInternal: false })
+        expect(findingsOf(IST, external, 'BERICHTSLINIE_TEAMLEITUNG')).toEqual([])
+      })
+    })
+
+    describe('Berichtslinie gleicher Führungsstufe (Ziff. 5.2.4)', () => {
+      const IST = tree(`
+P001; Anna; Bereichsleitung; FRA; 14; PWM
+  P002; Bernd; Abteilungsleitung; FRA; 12
+    P003; Carla; Gruppenleitung; FRA; 11
+      P004; David; Sachbearbeiter; FRA; 8
+  P005; Emil; Abteilungsleitung; FRA; 12
+`)
+      const sameLevel = (ist: OrgTree, soll: OrgTree) =>
+        findingsOf(ist, soll, 'BERICHTSLINIE_GLEICHE_STUFE').map((finding) => finding.nodeIds)
+
+      it('warnt, wenn eine Gruppenleitung an eine Gruppenleitung berichtet, unabhängig vom Grade', () => {
+        const soll = addNode(IST, 'P003', 'P006', { ...POSITION, title: 'Gruppenleitung', grade: 9 })
+        expect(findingsOf(IST, soll, 'BERICHTSLINIE_GLEICHE_STUFE')).toEqual([
+          {
+            rule: 'BERICHTSLINIE_GLEICHE_STUFE',
+            severity: 'warning',
+            nodeIds: ['P006', 'P003'],
+            brRelevant: true,
+            text:
+              'Unzulässige Berichtslinie gleicher Führungsstufe (P006 Person -> P003 Carla) ' +
+              '[Ziff. 5.2.4 Kompetenzordnung].',
+            source: 'Ziff. 5.2.4 Kompetenzordnung',
+          },
+        ])
+      })
+
+      it('erkennt auch Abteilungsleitung an Abteilungsleitung und Bereichsleitung an Bereichsleitung', () => {
+        expect(sameLevel(IST, moveNode(IST, 'P005', 'P002'))).toEqual([['P005', 'P002']])
+        const bereich = addNode(IST, 'P001', 'P006', { ...POSITION, title: 'Bereichsleitung', grade: 13 })
+        expect(sameLevel(IST, bereich)).toEqual([['P006', 'P001']])
+      })
+
+      it('lässt verschiedene Führungsstufen auch bei gleichem Grade außen vor', () => {
+        // Bereichs- und Abteilungsleitung mit Grade 12: Die Stufe ergibt sich aus der Rolle, nicht aus dem Grade.
+        expect(sameLevel(IST, updateNode(IST, 'P001', { grade: 12 }))).toEqual([])
+        expect(sameLevel(IST, updateNode(IST, 'P003', { grade: 12 }))).toEqual([])
+      })
+
+      it('nutzt ohne bekannte Rollen die Näherung: Unterstellte und gleicher Grade', () => {
+        const heads = tree(`
+P001; Anna; Head of Business; FRA; 14; PWM
+  P002; Bernd; Head of Ordering; FRA; 12
     P003; Carla; Sachbearbeiterin; FRA; 9
   P004; David; Referent; FRA; 12
 `)
+        const equalGrade = updateNode(heads, 'P001', { grade: 12 })
+        // P004 hat denselben Grade wie die Führungskraft, aber keine Unterstellten.
+        expect(sameLevel(heads, equalGrade)).toEqual([['P002', 'P001']])
+        expect(sameLevel(heads, updateNode(heads, 'P001', { grade: 11 }))).toEqual([])
+        expect(sameLevel(heads, updateNode(equalGrade, 'P002', { grade: null }))).toEqual([])
+        expect(sameLevel(equalGrade, updateNode(equalGrade, 'P003', { grade: 10 }))).toEqual([])
 
-    it('warnt, wenn Führungsstruktur an Führungsstruktur gleicher Stufe berichtet', () => {
-      expect(findingsOf(IST, updateNode(IST, 'P001', { grade: 12 }), 'BERICHTSLINIE_GLEICHE_STUFE')).toEqual([
-        {
-          rule: 'BERICHTSLINIE_GLEICHE_STUFE',
-          severity: 'warning',
-          nodeIds: ['P002', 'P001'],
-          brRelevant: true,
-          text:
-            'Unzulässige Berichtslinie: P002 Bernd (Abteilungsleitung) berichtet an P001 Anna (Bereichsleitung) ' +
-            'gleicher Stufe (Führungsstruktur berichtet nicht an gleiche Stufe) [Ziff. 5.2.4 Kompetenzordnung].',
-          source: 'Ziff. 5.2.4 Kompetenzordnung',
-        },
-      ])
-      // Die Referentenstelle erhält Unterstellte und wird damit zur Führungsstruktur gleicher Stufe.
-      expect(
-        findingsOf(IST, moveNode(IST, 'P002', 'P004'), 'BERICHTSLINIE_GLEICHE_STUFE').map((finding) => finding.nodeIds),
-      ).toEqual([['P002', 'P004']])
+        // Ist nur eine Rolle bekannt, gilt dieselbe Näherung.
+        const mixed = updateNode(equalGrade, 'P002', { title: 'Abteilungsleitung' })
+        expect(sameLevel(updateNode(heads, 'P002', { title: 'Abteilungsleitung' }), mixed)).toEqual([['P002', 'P001']])
+      })
+
+      it('überlässt Team-/Sachgebietsleitung, Fachstruktur und Vorstand den übrigen Regeln', () => {
+        const heads = tree(`
+P001; Anna; Head of Business; FRA; 12; PWM
+  P002; Bernd; Head of Ordering; FRA; 12
+    P003; Carla; Sachbearbeiterin; FRA; 9
+`)
+        for (const title of ['Teamleitung', 'Senior Experte', 'Vorstand Ordering']) {
+          expect(sameLevel(heads, updateNode(heads, 'P002', { title })), title).toEqual([])
+        }
+        expect(
+          findingsOf(heads, updateNode(heads, 'P002', { title: 'Teamleitung' }), 'BERICHTSLINIE_TEAMLEITUNG').map(
+            (finding) => finding.nodeIds,
+          ),
+        ).toEqual([['P002']])
+      })
+
+      it('meldet eine Berichtslinie nicht erneut, die schon im IST gegen die Regel verstieß', () => {
+        const existing = addNode(IST, 'P003', 'P006', { ...POSITION, title: 'Gruppenleitung', grade: 9 })
+        expect(sameLevel(existing, structuredClone(existing))).toEqual([])
+        expect(sameLevel(existing, updateNode(existing, 'P006', { grade: 8 }))).toEqual([])
+      })
     })
 
-    it('lässt Stellen ohne Unterstellte, andere Stufen, unbekannte Grades und bestehende Berichtslinien außen vor', () => {
-      // P004 hat dieselbe Stufe wie die Führungskraft, ist aber Fachstruktur ohne Unterstellte.
-      const equalGrade = updateNode(IST, 'P001', { grade: 12 })
-      expect(findingsOf(IST, equalGrade, 'BERICHTSLINIE_GLEICHE_STUFE').map((finding) => finding.nodeIds)).toEqual([
-        ['P002', 'P001'],
-      ])
-      expect(findingsOf(IST, updateNode(IST, 'P001', { grade: 11 }), 'BERICHTSLINIE_GLEICHE_STUFE')).toEqual([])
-      expect(findingsOf(IST, updateNode(equalGrade, 'P002', { grade: null }), 'BERICHTSLINIE_GLEICHE_STUFE')).toEqual([])
-      expect(findingsOf(equalGrade, updateNode(equalGrade, 'P003', { grade: 10 }), 'BERICHTSLINIE_GLEICHE_STUFE')).toEqual([])
-    })
-
-    const EXPERTS = tree(`
+    describe('Fachstruktur führt Stellen (Ziff. 5.2.4)', () => {
+      const EXPERTS = tree(`
 P001; Anna; Bereichsleitung; FRA; 14; PWM
   P002; Bernd; Senior Experte Kreditrisiko; FRA; 12
   P003; Carla; Abteilungsleitung; FRA; 12
     P004; David; Sachbearbeiter; FRA; 8
 `)
 
-    it('warnt, wenn Führungs- oder Fachstruktur einer Fachstruktur unterstellt wird', () => {
-      expect(findingsOf(EXPERTS, moveNode(EXPERTS, 'P004', 'P002'), 'BERICHTSLINIE_FACHSTRUKTUR')).toEqual([
-        {
-          rule: 'BERICHTSLINIE_FACHSTRUKTUR',
-          severity: 'warning',
-          nodeIds: ['P004', 'P002'],
-          brRelevant: true,
-          text:
-            'P004 David (Sachbearbeiter) ist der Fachstruktur P002 Bernd (Senior Experte Kreditrisiko) unterstellt ' +
-            '(Fachstruktur hat keine Weisungsbefugnis über andere Stellen) [Ziff. 5.2.4 & 5.2.5 Kompetenzordnung].',
-          source: 'Ziff. 5.2.4 & 5.2.5 Kompetenzordnung',
-        },
-      ])
-      // Auch eine Führungsstelle mit eigenen Unterstellten darf nicht einer Fachstruktur unterstellt werden.
-      expect(
-        findingsOf(EXPERTS, moveNode(EXPERTS, 'P003', 'P002'), 'BERICHTSLINIE_FACHSTRUKTUR').map((finding) => finding.nodeIds),
-      ).toEqual([['P003', 'P002']])
-    })
-
-    it('behandelt Team- und Sachgebietsleitungen als Fachstruktur, denn sie koordinieren nur fachlich', () => {
-      for (const title of [
-        'Teamleitung Kredit',
-        'Teamleiterin Zahlungsverkehr',
-        'stellv. Teamleiter',
-        'Sachgebietsleitung Revision',
-        'Sachgebietsleiter',
-      ]) {
-        const lead = updateNode(EXPERTS, 'P002', { title })
-        expect(findingsOf(lead, moveNode(lead, 'P004', 'P002'), 'BERICHTSLINIE_FACHSTRUKTUR')).toMatchObject([
-          { nodeIds: ['P004', 'P002'], severity: 'warning', source: 'Ziff. 5.2.4 & 5.2.5 Kompetenzordnung' },
+      it('warnt, wenn einer Stelle der Fachstruktur Stellen unterstellt werden, mit Wortlaut und Fundstelle', () => {
+        expect(findingsOf(EXPERTS, moveNode(EXPERTS, 'P004', 'P002'), 'BERICHTSLINIE_FACHSTRUKTUR')).toEqual([
+          {
+            rule: 'BERICHTSLINIE_FACHSTRUKTUR',
+            severity: 'warning',
+            nodeIds: ['P002'],
+            brRelevant: true,
+            text:
+              'Stelle der Fachstruktur (P002 Bernd) darf keine Weisungs-/Berichtslinie nach unten führen ' +
+              '[Ziff. 5.2.4 Kompetenzordnung].',
+            source: 'Ziff. 5.2.4 Kompetenzordnung',
+          },
         ])
-      }
+      })
 
-      const team = updateNode(EXPERTS, 'P002', { title: 'Teamleitung Kredit' })
-      expect(findingsOf(team, moveNode(team, 'P004', 'P002'), 'BERICHTSLINIE_FACHSTRUKTUR')[0].text).toBe(
-        'P004 David (Sachbearbeiter) ist der Fachstruktur P002 Bernd (Teamleitung Kredit) unterstellt ' +
-          '(Fachstruktur hat keine Weisungsbefugnis über andere Stellen) [Ziff. 5.2.4 & 5.2.5 Kompetenzordnung].',
-      )
+      it('meldet je Stelle der Fachstruktur einmal, auch bei Führungsstellen darunter', () => {
+        const several = moveNode(moveNode(EXPERTS, 'P004', 'P002'), 'P003', 'P002')
+        expect(findingsOf(EXPERTS, several, 'BERICHTSLINIE_FACHSTRUKTUR').map((finding) => finding.nodeIds)).toEqual([
+          ['P002'],
+        ])
+      })
+
+      it('erkennt Fachstruktur an Bezeichnung und Rolle; Leitungsstellen mit Fachbezug zählen nicht dazu', () => {
+        for (const title of ['Fachexperte Compliance', 'Spezialist Zahlungsverkehr']) {
+          const expert = updateNode(EXPERTS, 'P002', { title })
+          expect(findingsOf(expert, moveNode(expert, 'P004', 'P002'), 'BERICHTSLINIE_FACHSTRUKTUR'), title).toHaveLength(1)
+        }
+        // Die Rolle im Datensatz geht dem Titel „Abteilungsleitung“ vor: P003 ist dann eine Stelle der Fachstruktur mit Unterstellten.
+        const explicit = updateNode(EXPERTS, 'P003', { structureRole: 'fachstruktur' })
+        expect(findingsOf(EXPERTS, explicit, 'BERICHTSLINIE_FACHSTRUKTUR').map((finding) => finding.nodeIds)).toEqual([
+          ['P003'],
+        ])
+
+        for (const title of ['Leiter Expertenteam', 'Abteilungsleitung Experten', 'Head of Experts', 'Referent']) {
+          const leader = updateNode(EXPERTS, 'P002', { title })
+          expect(findingsOf(leader, moveNode(leader, 'P004', 'P002'), 'BERICHTSLINIE_FACHSTRUKTUR'), title).toEqual([])
+        }
+      })
+
+      it('meldet nur, was die Reorganisation herbeiführt, und zählt Externe nicht mit', () => {
+        const existing = moveNode(EXPERTS, 'P004', 'P002')
+        expect(findingsOf(existing, updateNode(existing, 'P004', { grade: 7 }), 'BERICHTSLINIE_FACHSTRUKTUR')).toEqual([])
+        const external = addNode(EXPERTS, 'P002', 'P005', { ...POSITION, isInternal: false })
+        expect(findingsOf(EXPERTS, external, 'BERICHTSLINIE_FACHSTRUKTUR')).toEqual([])
+      })
     })
 
-    it('beurteilt eine Teamleitung nicht als Führungsstruktur gleicher Stufe, sondern als Fachstruktur', () => {
-      // P002 hat Unterstellte und denselben Grade wie P001, koordiniert als Teamleitung aber nur fachlich.
-      const team = updateNode(updateNode(IST, 'P001', { grade: 12 }), 'P002', { title: 'Teamleitung' })
-      expect(findingsOf(IST, team, 'BERICHTSLINIE_GLEICHE_STUFE')).toEqual([])
-      expect(findingsOf(IST, team, 'BERICHTSLINIE_FACHSTRUKTUR').map((finding) => finding.nodeIds)).toEqual([
-        ['P003', 'P002'],
+    describe('Falsche Hierarchiereihenfolge (Ziff. 5.2.1)', () => {
+      const IST = tree(`
+P001; Anna; Bereichsleitung; FRA; 14; PWM
+  P002; Bernd; Abteilungsleitung; FRA; 12
+  P003; Carla; Gruppenleitung; FRA; 11
+    P004; David; Sachbearbeiter; FRA; 8
+`)
+      const order = (ist: OrgTree, soll: OrgTree) =>
+        findingsOf(ist, soll, 'BERICHTSLINIE_REIHENFOLGE').map((finding) => finding.nodeIds)
+
+      it('warnt, wenn eine Abteilungsleitung einer Gruppenleitung unterstellt wird, mit Fundstelle Ziff. 5.2.1', () => {
+        expect(findingsOf(IST, moveNode(IST, 'P002', 'P003'), 'BERICHTSLINIE_REIHENFOLGE')).toEqual([
+          {
+            rule: 'BERICHTSLINIE_REIHENFOLGE',
+            severity: 'warning',
+            nodeIds: ['P002', 'P003'],
+            brRelevant: true,
+            text:
+              'Falsche Hierarchiereihenfolge: Abteilungsleitung (P002 Bernd) ist Gruppenleitung (P003 Carla) ' +
+              'unterstellt (Führungsebenen: 1. Bereichsleitung, 2. Abteilungsleitung, 3. Gruppenleitung) ' +
+              '[Ziff. 5.2.1 Kompetenzordnung].',
+            source: 'Ziff. 5.2.1 Kompetenzordnung',
+          },
+        ])
+        const bereich = addNode(IST, 'P002', 'P005', { ...POSITION, title: 'Bereichsleitung' })
+        expect(order(IST, bereich)).toEqual([['P005', 'P002']])
+      })
+
+      it('lässt übersprungene Ebenen, unbekannte Rollen und bestehende Berichtslinien außen vor', () => {
+        // Die Gruppenleitung P003 berichtet unmittelbar an die Bereichsleitung: eine Ebene weniger ist zulässig.
+        expect(order(IST, updateNode(IST, 'P003', { grade: 10 }))).toEqual([])
+        const head = addNode(IST, 'P003', 'P005', { ...POSITION, title: 'Head of Ordering' })
+        expect(order(IST, head)).toEqual([])
+
+        const existing = moveNode(IST, 'P002', 'P003')
+        expect(order(existing, structuredClone(existing))).toEqual([])
+        expect(order(existing, updateNode(existing, 'P002', { grade: 11 }))).toEqual([])
+      })
+    })
+
+    it('nennt die Befunde zu Berichtslinien in der Reihenfolge Teamleitung, gleiche Stufe, Fachstruktur, Reihenfolge', () => {
+      const ist = tree(`
+P001; Anna; Bereichsleitung; FRA; 14; PWM
+  P002; Bernd; Abteilungsleitung; FRA; 12
+  P003; Carla; Gruppenleitung; FRA; 11
+  P004; David; Teamleitung; FRA; 10
+  P005; Emil; Fachexperte; FRA; 11
+  P006; Fiona; Sachbearbeiterin; FRA; 8
+  P007; Gina; Sachbearbeiterin; FRA; 8
+`)
+      let soll = moveNode(ist, 'P006', 'P004')
+      soll = addNode(soll, 'P003', 'P008', { ...POSITION, title: 'Gruppenleitung' })
+      soll = moveNode(soll, 'P007', 'P005')
+      soll = moveNode(soll, 'P002', 'P003')
+
+      const lines = checkGovernance(ist, soll).filter((finding) => finding.rule.startsWith('BERICHTSLINIE'))
+      expect(lines.map((finding) => [finding.rule, ...finding.nodeIds])).toEqual([
+        ['BERICHTSLINIE_TEAMLEITUNG', 'P004'],
+        ['BERICHTSLINIE_GLEICHE_STUFE', 'P008', 'P003'],
+        ['BERICHTSLINIE_FACHSTRUKTUR', 'P005'],
+        ['BERICHTSLINIE_REIHENFOLGE', 'P002', 'P003'],
       ])
-    })
-
-    it('erkennt sonstige Leitungsstellen und bestehende Unterstellungen nicht als neue Verstöße', () => {
-      for (const title of [
-        'Leiter Expertenteam',
-        'Abteilungsleitung Experten',
-        'Abteilungsleitung, Teamleitung Kredit',
-        'Head of Experts',
-        'Referent',
-      ]) {
-        const leader = updateNode(EXPERTS, 'P002', { title })
-        expect(findingsOf(leader, moveNode(leader, 'P004', 'P002'), 'BERICHTSLINIE_FACHSTRUKTUR')).toEqual([])
-      }
-      const existing = moveNode(EXPERTS, 'P004', 'P002')
-      expect(findingsOf(existing, updateNode(existing, 'P004', { grade: 7 }), 'BERICHTSLINIE_FACHSTRUKTUR')).toEqual([])
     })
   })
 

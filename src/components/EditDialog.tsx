@@ -1,5 +1,14 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
+import type { StructureRole } from '../types.ts'
 import { BR_LOCATIONS, isVacancyMarker } from '../utils/betrvg.ts'
+import {
+  LEADERSHIP_LEVELS,
+  STRUCTURE_ROLES,
+  STRUCTURE_ROLE_HINTS,
+  STRUCTURE_ROLE_LABELS,
+  detectStructureRole,
+  isStructureRole,
+} from '../utils/structureRole.ts'
 import type { NodeAttributes } from '../utils/treeEdit.ts'
 import { BUTTON_PRIMARY, BUTTON_SECONDARY, INPUT, LABEL } from './ui.ts'
 
@@ -24,6 +33,12 @@ interface EditDialogProps {
 }
 
 const HINT = 'mt-1 text-xs text-slate-500'
+
+/** Auswahltext der Rolle; die Führungsebenen unter dem Vorstand tragen ihre Ebene (Ziff. 5.2.1). */
+function roleOptionLabel(role: StructureRole): string {
+  const level = LEADERSHIP_LEVELS[role]
+  return level === undefined ? STRUCTURE_ROLE_LABELS[role] : `${STRUCTURE_ROLE_LABELS[role]} (Ebene ${level})`
+}
 
 export function EditDialog({
   heading,
@@ -55,6 +70,14 @@ export function EditDialog({
   // Eine Vakanz-Kennzeichnung im Namen verwirft die Personalnummer; dann ist sie auch nicht zu prüfen.
   const owner = personnelNumber === '' || isVacancyMarker(form.name) ? null : findPersonnelNumberOwner(personnelNumber)
   const personnelNumberError = owner === null ? null : `Diese Personalnummer ist bereits an Stelle ${owner} vergeben.`
+
+  // Ohne ausdrückliche Rolle zeigt der Dialog, was die Prüfung aus dem Titel ableitet.
+  const detectedRole = form.structureRole ? undefined : detectStructureRole(form.title)
+  const roleHint = form.structureRole
+    ? STRUCTURE_ROLE_HINTS[form.structureRole]
+    : detectedRole
+      ? `Aus dem Titel erkannt: ${STRUCTURE_ROLE_LABELS[detectedRole]}. ${STRUCTURE_ROLE_HINTS[detectedRole]}`
+      : 'Im Titel nicht erkannt: Die Prüfung schätzt die Rolle aus Unterstellten und Grade.'
 
   const submit = (event: FormEvent) => {
     event.preventDefault()
@@ -214,6 +237,31 @@ export function EditDialog({
                 <option value="EXT">extern</option>
               </select>
             </div>
+          </div>
+
+          <div>
+            <label htmlFor={`${id}-role`} className={LABEL}>
+              OHB-Strukturrolle
+            </label>
+            <select
+              id={`${id}-role`}
+              className={INPUT}
+              value={form.structureRole ?? ''}
+              onChange={(event) =>
+                set('structureRole', isStructureRole(event.target.value) ? event.target.value : undefined)
+              }
+              aria-describedby={`${id}-role-hint`}
+            >
+              <option value="">Automatisch aus Titel ableiten</option>
+              {STRUCTURE_ROLES.map((role) => (
+                <option key={role} value={role}>
+                  {roleOptionLabel(role)}
+                </option>
+              ))}
+            </select>
+            <p id={`${id}-role-hint`} className={HINT}>
+              {roleHint}
+            </p>
           </div>
         </div>
 

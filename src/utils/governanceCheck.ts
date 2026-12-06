@@ -4,8 +4,10 @@ import type {
   GovernanceRuleId,
   GovernanceSeverity,
   OrgTree,
+  StructureRole,
 } from '../types.ts'
-import { nodeLabel } from './findingText.ts'
+import { nodeLabel, positionName } from './findingText.ts'
+import { LEADERSHIP_LEVELS, STRUCTURE_ROLE_LABELS, structureRoleOf } from './structureRole.ts'
 import { effectiveDepartments, flattenTree, indexTree } from './tree.ts'
 
 /**
@@ -18,10 +20,12 @@ import { effectiveDepartments, flattenTree, indexTree } from './tree.ts'
  * Version, Stand und Seitenzahlen des internen Dokuments gehören nicht in dieses öffentliche Repository.
  *
  * Leitungsspanne, Führungsebenen und Berichtslinien melden nur, was die Reorganisation herbeiführt oder verschlechtert;
- * Abweichungen, die schon im IST bestanden, bleiben außen vor. Die Prüfungen arbeiten mit Näherungen: Die oberste Ebene
- * des Organigramms gilt als Bereichsleitung, die Stufe ergibt sich aus dem Grade, Führungsstruktur aus unterstellten
- * Stellen; Zentral-, Stabs-, Spezialisten- und Fachstrukturen sowie AT-Stellen werden an Stellenbezeichnung, Abteilung
- * und Grade erkannt (Muster unten).
+ * Abweichungen, die schon im IST bestanden, bleiben außen vor. Führungsebenen und Berichtslinien richten sich nach der
+ * Strukturrolle der Stellen (Bereichs-, Abteilungs-, Gruppen-, Team-/Sachgebietsleitung, Fachstruktur, Vorstand): Sie
+ * steht im Datensatz oder wird aus der Stellenbezeichnung erkannt (siehe structureRole.ts). Ist sie unbekannt, bleibt es
+ * bei Näherungen: Die oberste Ebene des Organigramms gilt als Bereichsleitung, die Stufe ergibt sich aus dem Grade,
+ * Führungsstruktur aus unterstellten Stellen. Zentral-, Stabs- und Spezialisteneinheiten sowie AT-Stellen werden an
+ * Stellenbezeichnung, Abteilung und Grade erkannt (Muster unten).
  */
 
 /** Höchstzahl disziplinarisch-fachlicher Führungsebenen unter dem Vorstand: Bereichs-, Abteilungs- und Gruppenleitung. */
@@ -45,8 +49,10 @@ export const GOVERNANCE_RULES: Readonly<Record<GovernanceRuleId, { severity: Gov
   LEITUNGSSPANNE_ERHOEHT: { severity: 'warning', source: 'Ziff. 5.2.3 Kompetenzordnung' },
   LEITUNGSSPANNE_GERING: { severity: 'info', source: 'Ziff. 5.2.3 Kompetenzordnung' },
   FUEHRUNGSEBENEN: { severity: 'warning', source: 'Ziff. 5.2.1 Kompetenzordnung' },
+  BERICHTSLINIE_TEAMLEITUNG: { severity: 'warning', source: 'Ziff. 5.2.1 & 5.2.5 Kompetenzordnung' },
   BERICHTSLINIE_GLEICHE_STUFE: { severity: 'warning', source: 'Ziff. 5.2.4 Kompetenzordnung' },
-  BERICHTSLINIE_FACHSTRUKTUR: { severity: 'warning', source: 'Ziff. 5.2.4 & 5.2.5 Kompetenzordnung' },
+  BERICHTSLINIE_FACHSTRUKTUR: { severity: 'warning', source: 'Ziff. 5.2.4 Kompetenzordnung' },
+  BERICHTSLINIE_REIHENFOLGE: { severity: 'warning', source: 'Ziff. 5.2.1 Kompetenzordnung' },
   GRADING_COMMITTEE: { severity: 'info', source: 'Ziff. 5.1 Abs. 10 Kompetenzordnung & BV Grading' },
   PLANSTELLENMEHRUNG: { severity: 'info', source: 'Ziff. 5.1 Abs. 3 Kompetenzordnung' },
   MARISK: { severity: 'info', source: 'Ziff. 5.1 Abs. 5 Kompetenzordnung' },
@@ -54,24 +60,20 @@ export const GOVERNANCE_RULES: Readonly<Record<GovernanceRuleId, { severity: Gov
 
 export const SEVERITY_LABELS: Readonly<Record<GovernanceSeverity, string>> = { warning: 'Warnung', info: 'Hinweis' }
 
-/** Teams und Sachgebiete beschränken sich auf fachliche Führung und bilden keine Führungsebene. */
+/**
+ * Ohne bekannte Strukturrolle: Teams und Sachgebiete beschränken sich auf fachliche Führung und bilden keine
+ * Führungsebene.
+ */
 const PURELY_TECHNICAL_LEAD = /team|sachgebiet/i
-const BOARD = /vorstand/i
+
+/** Rollen ohne disziplinarische Führung unter dem Vorstand: Die Regel-Leitungsspanne gilt für sie nicht. */
+const NON_LEADING_ROLES: ReadonlySet<StructureRole> = new Set(['vorstand', 'teamleitung', 'fachstruktur'])
 
 /** Zentral- und Stabsbereiche: Regelspanne fünf bis zehn. Erkannt an Stellenbezeichnung oder Abteilung. */
 export const STAFF_UNIT = /zentral|central|(?:^|[^a-zäöüß])stab(?!il)|stab\b|\bstaff\b/i
 
 /** Spezialisten- und Stabseinheiten: Die Mindestspanne gilt in der Regel nicht. Erkannt wie `STAFF_UNIT`. */
 export const SPECIALIST_UNIT = /(?:^|[^a-zäöüß])stab(?!il)|stab\b|spezialist|specialist|expert/i
-
-/**
- * Fachstruktur (Ziff. 5.2.1 und 5.2.5): Team- und Sachgebietsleitungen koordinieren nur fachlich, Spezialisten- und
- * Expertenstellen gehören zur Fachlaufbahn. Beide führen nicht disziplinarisch und haben keine Weisungsbefugnis.
- * Erkannt an der Stellenbezeichnung; sonstige Leitungsstellen (z. B. „Leiter Expertenteam“) sind ausgenommen.
- */
-export const FACH_STRUCTURE =
-  /teamleit|sachgebietsleit|fachstruktur|fachlaufbahn|fachexpert|fachspezialist|spezialist|specialist|expert/i
-const LEADERSHIP_TITLE = /leit|head|lead|manager|führ|chief|direktor|director/i
 
 /** AT-Stellen (Ziff. 5.1 Abs. 10): ab `AT_MIN_GRADE` oder an der Bezeichnung erkannt. */
 const AT_ABBREVIATION = /\bAT\b/
@@ -84,10 +86,15 @@ function isAtPosition(node: EmployeeNode | undefined): boolean {
   )
 }
 
-function isFachStructure(node: EmployeeNode | undefined): boolean {
-  if (node === undefined || !FACH_STRUCTURE.test(node.title)) return false
-  // „Teamleitung“ enthält „leit“, ist aber Fachstruktur: Nur weitere Leitungsbegriffe schließen eine Stelle aus.
-  return !LEADERSHIP_TITLE.test(node.title.replace(/teamleit|sachgebietsleit/gi, ''))
+/** Führungsebene der Strukturrolle (Bereichsleitung 1 bis Gruppenleitung 3); `undefined`, wenn die Rolle unbekannt ist oder keine Ebene bildet. */
+function roleLevel(node: EmployeeNode): number | undefined {
+  const role = structureRoleOf(node)
+  return role === undefined ? undefined : LEADERSHIP_LEVELS[role]
+}
+
+function roleLabel(node: EmployeeNode): string {
+  const role = structureRoleOf(node)
+  return role === undefined ? 'Stelle' : STRUCTURE_ROLE_LABELS[role]
 }
 
 /** Interne Stellen unter einer Führungskraft, vakante eingeschlossen; Externe zählen nicht. */
@@ -109,14 +116,27 @@ function createFinding(
   return { rule, severity, nodeIds, brRelevant, text: `${message} [${source}].`, source }
 }
 
-/** Führungsebene je Stelle mit Unterstellten, gezählt ab der obersten Ebene (angenommen: Bereichsleitung). */
+/**
+ * Führungsebene einer Stelle, die disziplinarisch führt (mit Unterstellten): Bei bekannter Strukturrolle ergibt sie sich
+ * aus der Rolle (Bereichsleitung 1 bis Gruppenleitung 3), sonst aus der Tiefe unter der nächsthöheren Führungsstelle
+ * (`above`), wobei die oberste Ebene als Bereichsleitung gilt. Team-/Sachgebietsleitung, Fachstruktur und Vorstand
+ * bilden keine Ebene.
+ */
+function leadershipLevel(node: EmployeeNode, above: number): number | undefined {
+  if (node.children.length === 0) return undefined
+  const role = structureRoleOf(node)
+  if (role !== undefined) return LEADERSHIP_LEVELS[role]
+  return PURELY_TECHNICAL_LEAD.test(node.title) ? undefined : above + 1
+}
+
+/** Führungsebene je Stelle, die disziplinarisch führt, siehe `leadershipLevel`. */
 function leadershipLevels(tree: OrgTree): Map<string, number> {
   const levels = new Map<string, number>()
   const walk = (nodes: readonly EmployeeNode[], above: number) => {
     for (const node of nodes) {
-      const counts = node.children.length > 0 && !PURELY_TECHNICAL_LEAD.test(node.title) && !BOARD.test(node.title)
-      if (counts) levels.set(node.id, above + 1)
-      walk(node.children, counts ? above + 1 : above)
+      const level = leadershipLevel(node, above)
+      if (level !== undefined) levels.set(node.id, level)
+      walk(node.children, level ?? above)
     }
   }
   walk(tree, 0)
@@ -134,8 +154,10 @@ function checkSpans(
   const low: GovernanceFinding[] = []
 
   for (const node of newNodes) {
-    // Der Vorstand ist nicht Gegenstand der Regel-Leitungsspanne.
-    if (BOARD.test(node.title)) continue
+    // Vorstand, Team-/Sachgebietsleitung und Fachstruktur führen nicht disziplinarisch: Die Regel-Leitungsspanne gilt
+    // nicht für sie. Unterstellte Stellen unter einer Team-/Sachgebietsleitung oder Fachstruktur meldet die Regel dazu.
+    const role = structureRoleOf(node)
+    if (role !== undefined && NON_LEADING_ROLES.has(role)) continue
     const current = span(node)
     if (current === 0) continue
 
@@ -222,65 +244,76 @@ function checkLeadershipLevels(
   return found
 }
 
-/** Ziff. 5.2.4 und 5.2.5: Führungsstruktur an gleicher Stufe, Unterstellung unter eine Fachstruktur. */
-function checkReportingLines(
+/**
+ * Ziff. 5.2.1 & 5.2.5 (Team-/Sachgebietsleitung) und Ziff. 5.2.4 (Fachstruktur): Eine Stelle ohne disziplinarische
+ * Führung hat unterstellte interne Stellen. Gemeldet wird je Stelle, wenn die Reorganisation das herbeiführt (neue Stelle,
+ * neue Rolle, vorher keine Unterstellten) oder die Zahl der Unterstellten erhöht. Externe zählen nicht mit: Für sie gibt
+ * es keine disziplinarische Personalverantwortung.
+ */
+function checkRoleLeads(
+  role: 'teamleitung' | 'fachstruktur',
+  rule: GovernanceRuleId,
+  describe: (node: EmployeeNode) => string,
+  newNodes: readonly EmployeeNode[],
+  oldById: ReadonlyMap<string, EmployeeNode>,
+): GovernanceFinding[] {
+  const found: GovernanceFinding[] = []
+  for (const node of newNodes) {
+    if (structureRoleOf(node) !== role) continue
+    const old = oldById.get(node.id)
+    const previous = old !== undefined && structureRoleOf(old) === role ? span(old) : 0
+    const current = span(node)
+    if (current === 0 || current <= previous) continue
+    found.push(createFinding(rule, describe(node), [node.id], involvesBr(node, old)))
+  }
+  return found
+}
+
+/**
+ * Berichtslinien (Stelle → Führungskraft), die gegen eine Regel verstoßen. Eine Linie, die schon im IST gegen dieselbe
+ * Regel verstieß, bleibt außen vor: Sie ist keine Folge der Reorganisation.
+ */
+function checkLines(
+  rule: GovernanceRuleId,
+  violates: (node: EmployeeNode, manager: EmployeeNode) => boolean,
+  describe: (node: EmployeeNode, manager: EmployeeNode) => string,
   newNodes: readonly EmployeeNode[],
   oldById: ReadonlyMap<string, EmployeeNode>,
   newById: ReadonlyMap<string, EmployeeNode>,
 ): GovernanceFinding[] {
-  const sameLevel: GovernanceFinding[] = []
-  const fachStructure: GovernanceFinding[] = []
-
+  const found: GovernanceFinding[] = []
   for (const node of newNodes) {
-    const parent = node.managerId === null ? undefined : newById.get(node.managerId)
-    if (!parent) continue
+    const manager = node.managerId === null ? undefined : newById.get(node.managerId)
+    if (!manager || !violates(node, manager)) continue
     const old = oldById.get(node.id)
-    const oldParent = old && old.managerId !== null ? oldById.get(old.managerId) : undefined
-
-    // Beide Stellen haben Unterstellte (Führungsstruktur); die Stufe ist näherungsweise der Grade. Fachstruktur wie
-    // eine Teamleitung führt nicht disziplinarisch und fällt unter die Regel zur Unterstellung unter eine Fachstruktur.
-    if (
-      node.children.length > 0 &&
-      node.grade !== null &&
-      node.grade === parent.grade &&
-      !isFachStructure(node) &&
-      !isFachStructure(parent)
-    ) {
-      const unchanged =
-        old !== undefined &&
-        old.children.length > 0 &&
-        old.managerId === node.managerId &&
-        old.grade === node.grade &&
-        oldParent?.grade === parent.grade
-      if (!unchanged) {
-        sameLevel.push(
-          createFinding(
-            'BERICHTSLINIE_GLEICHE_STUFE',
-            `Unzulässige Berichtslinie: ${nodeLabel(node)} berichtet an ${nodeLabel(parent)} gleicher Stufe ` +
-              '(Führungsstruktur berichtet nicht an gleiche Stufe)',
-            [node.id, parent.id],
-            involvesBr(node, parent, old),
-          ),
-        )
-      }
-    }
-
-    if (isFachStructure(parent)) {
-      const unchanged = old !== undefined && old.managerId === node.managerId && isFachStructure(oldParent)
-      if (!unchanged) {
-        fachStructure.push(
-          createFinding(
-            'BERICHTSLINIE_FACHSTRUKTUR',
-            `${nodeLabel(node)} ist der Fachstruktur ${nodeLabel(parent)} unterstellt ` +
-              '(Fachstruktur hat keine Weisungsbefugnis über andere Stellen)',
-            [node.id, parent.id],
-            involvesBr(node, parent, old),
-          ),
-        )
-      }
-    }
+    const oldManager = old && old.managerId !== null ? oldById.get(old.managerId) : undefined
+    if (old && oldManager && old.managerId === node.managerId && violates(old, oldManager)) continue
+    found.push(createFinding(rule, describe(node, manager), [node.id, manager.id], involvesBr(node, manager, old)))
   }
-  return [...sameLevel, ...fachStructure]
+  return found
+}
+
+/**
+ * Ziff. 5.2.4: Eine Führungsstelle berichtet an eine Führungsstelle gleicher Stufe. Mit bekannten Strukturrollen ist das
+ * Bereichs- an Bereichsleitung, Abteilungs- an Abteilungsleitung und Gruppen- an Gruppenleitung, unabhängig vom Grade.
+ * Ist eine Rolle unbekannt, gilt die Näherung: Beide Stellen haben Unterstellte (Führungsstruktur) und denselben Grade.
+ * Team-/Sachgebietsleitung, Fachstruktur und Vorstand führen nicht disziplinarisch; für sie gelten andere Regeln.
+ */
+function reportsToSameLevel(node: EmployeeNode, manager: EmployeeNode): boolean {
+  const nodeLevel = roleLevel(node)
+  const managerLevel = roleLevel(manager)
+  if (nodeLevel !== undefined && managerLevel !== undefined) return nodeLevel === managerLevel
+  const nodeNonLeading = structureRoleOf(node) !== undefined && nodeLevel === undefined
+  const managerNonLeading = structureRoleOf(manager) !== undefined && managerLevel === undefined
+  if (nodeNonLeading || managerNonLeading) return false
+  return node.children.length > 0 && node.grade !== null && node.grade === manager.grade
+}
+
+/** Ziff. 5.2.1: Eine höhere Führungsebene ist einer niedrigeren unterstellt, z. B. Abteilungsleitung unter Gruppenleitung. */
+function reportsAgainstOrder(node: EmployeeNode, manager: EmployeeNode): boolean {
+  const nodeLevel = roleLevel(node)
+  const managerLevel = roleLevel(manager)
+  return nodeLevel !== undefined && managerLevel !== undefined && nodeLevel < managerLevel
 }
 
 /** Ziff. 5.1 Abs. 10: neue AT-Stelle oder geänderter Grade einer AT-Stelle (vorher oder nachher AT). */
@@ -363,8 +396,9 @@ function checkMaRisk(
 
 /**
  * Prüft das SOLL (und dessen Änderungen gegenüber dem IST) gegen die Kompetenzordnung. Die Befunde stehen in der
- * Reihenfolge der Regeln: Leitungsspanne (kritisch, erhöht, gering), Führungsebenen, Berichtslinien, Grading-Committee,
- * Planstellenmehrung, MaRisk. Befunde außerhalb der BR-Zuständigkeit tragen `brRelevant: false`.
+ * Reihenfolge der Regeln: Leitungsspanne (kritisch, erhöht, gering), Führungsebenen, Berichtslinien (Team-/Sachgebiets-
+ * leitung, gleiche Führungsstufe, Fachstruktur, Hierarchiereihenfolge), Grading-Committee, Planstellenmehrung, MaRisk.
+ * Befunde außerhalb der BR-Zuständigkeit tragen `brRelevant: false`.
  */
 export function checkGovernance(oldTree: OrgTree, newTree: OrgTree): GovernanceFinding[] {
   const oldNodes = flattenTree(oldTree)
@@ -375,7 +409,41 @@ export function checkGovernance(oldTree: OrgTree, newTree: OrgTree): GovernanceF
   return [
     ...checkSpans(newNodes, oldById, effectiveDepartments(newTree)),
     ...checkLeadershipLevels(oldTree, newTree, oldById),
-    ...checkReportingLines(newNodes, oldById, newById),
+    ...checkRoleLeads(
+      'teamleitung',
+      'BERICHTSLINIE_TEAMLEITUNG',
+      (node) =>
+        `Team-/Sachgebietsleitung (${positionName(node)}) führt Stellen im Organigramm. Laut Kompetenzordnung ` +
+        'beschränkt sich Teamleitung auf rein fachliche Koordination ohne disziplinarische Personalverantwortung',
+      newNodes,
+      oldById,
+    ),
+    ...checkLines(
+      'BERICHTSLINIE_GLEICHE_STUFE',
+      reportsToSameLevel,
+      (node, manager) =>
+        `Unzulässige Berichtslinie gleicher Führungsstufe (${positionName(node)} -> ${positionName(manager)})`,
+      newNodes,
+      oldById,
+      newById,
+    ),
+    ...checkRoleLeads(
+      'fachstruktur',
+      'BERICHTSLINIE_FACHSTRUKTUR',
+      (node) => `Stelle der Fachstruktur (${positionName(node)}) darf keine Weisungs-/Berichtslinie nach unten führen`,
+      newNodes,
+      oldById,
+    ),
+    ...checkLines(
+      'BERICHTSLINIE_REIHENFOLGE',
+      reportsAgainstOrder,
+      (node, manager) =>
+        `Falsche Hierarchiereihenfolge: ${roleLabel(node)} (${positionName(node)}) ist ${roleLabel(manager)} ` +
+        `(${positionName(manager)}) unterstellt (Führungsebenen: 1. Bereichsleitung, 2. Abteilungsleitung, 3. Gruppenleitung)`,
+      newNodes,
+      oldById,
+      newById,
+    ),
     ...checkGrading(newNodes, oldById),
     ...checkPositionIncrease(oldNodes, newNodes, oldById),
     ...checkMaRisk(oldNodes, newNodes, oldById, newById),

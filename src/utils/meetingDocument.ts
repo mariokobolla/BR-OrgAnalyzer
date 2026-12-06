@@ -227,9 +227,10 @@ export const DOCUMENT_TEXT = {
     'Vorprüfung für den Betriebsrat: automatischer Abgleich des SOLL-Zustands und der geplanten Änderungen mit der ' +
     'bankinternen Kompetenzordnung. Eine Warnung weist auf eine mögliche Abweichung von einer Regel hin, ein Hinweis auf ' +
     'eine Genehmigungs- oder Beteiligungspflicht; jeder Befund nennt seine Fundstelle. Die Befunde können dem Arbeitgeber ' +
-    'als Hinweis auf mögliche bankinterne Verfahrensfehler dienen. Sie blockieren nichts, beruhen auf Näherungen ' +
-    '(oberste Ebene = Bereichsleitung, Stufe aus dem Grade, Führungs- und Fachstruktur sowie AT-Stellen aus ' +
-    'Stellenbezeichnung und Grade) und ersetzen keine Prüfung durch Human Resources bzw. Organisation.',
+    'als Hinweis auf mögliche bankinterne Verfahrensfehler dienen. Sie blockieren nichts, richten sich nach der ' +
+    'Strukturrolle der Stellen (gepflegt oder aus der Stellenbezeichnung erkannt, sonst nach Näherungen: oberste Ebene = ' +
+    'Bereichsleitung, Stufe aus dem Grade, Führungsstruktur aus unterstellten Stellen), erkennen AT-Stellen an ' +
+    'Stellenbezeichnung und Grade und ersetzen keine Prüfung durch Human Resources bzw. Organisation.',
   obsNoticeTitle: OBS_NOTICE_TITLE,
   obsNotice: OBS_NOTICE_TEXT,
   outsideTitle: 'Änderungen außerhalb der BR-Zuständigkeit (nur zur Information)',

@@ -1,5 +1,6 @@
 import type { OrgTree } from '../types.ts'
 import { isKnownLocation, isVacancyMarker, normalizeLocation, normalizePersonnelNumber } from './betrvg.ts'
+import { parseStructureRole } from './structureRole.ts'
 import { buildTree, type NodeRecord } from './treeEdit.ts'
 
 export interface QuickInputIssue {
@@ -17,7 +18,17 @@ export interface QuickInputResult {
   warnings: QuickInputIssue[]
 }
 
-type Column = 'id' | 'name' | 'title' | 'location' | 'grade' | 'department' | 'type' | 'manager' | 'personnelNumber'
+type Column =
+  | 'id'
+  | 'name'
+  | 'title'
+  | 'location'
+  | 'grade'
+  | 'department'
+  | 'type'
+  | 'manager'
+  | 'personnelNumber'
+  | 'structureRole'
 
 /** Spaltenreihenfolge, wenn die Eingabe keine Kopfzeile hat. */
 const DEFAULT_COLUMNS: Column[] = [
@@ -30,9 +41,11 @@ const DEFAULT_COLUMNS: Column[] = [
   'type',
   'manager',
   'personnelNumber',
+  'structureRole',
 ]
 
-export const QUICK_INPUT_FORMAT = 'ID; Name; Titel; Standort; Grade; Abteilung; INT/EXT; Manager-ID; Personalnummer'
+export const QUICK_INPUT_FORMAT =
+  'ID; Name; Titel; Standort; Grade; Abteilung; INT/EXT; Manager-ID; Personalnummer; Strukturrolle'
 
 /** Spaltenüberschriften einer Kopfzeile, verglichen ohne Groß-/Kleinschreibung und Sonderzeichen. */
 const HEADER_ALIASES: Record<Column, string[]> = {
@@ -77,6 +90,7 @@ const HEADER_ALIASES: Record<Column, string[]> = {
     'userid',
     'benutzerkennung',
   ],
+  structureRole: ['strukturrolle', 'ohbstrukturrolle', 'strukturebene', 'structurerole'],
 }
 
 /** Tabulatoren (Excel-Kopie per Strg+C) haben Vorrang vor Semikolon und Komma, weil Zellen diese enthalten können. */
@@ -163,6 +177,13 @@ function parseInternal(raw: string, location: string): boolean | undefined {
   return undefined
 }
 
+/** „Zeile 5“ bzw. „den Zeilen 5, 7“ (höchstens fünf, dann „u. a.“) für Hinweise, die mehrere Zeilen betreffen. */
+function describeLines(lines: readonly number[]): string {
+  return lines.length === 1
+    ? `Zeile ${lines[0]}`
+    : `den Zeilen ${lines.slice(0, 5).join(', ')}${lines.length > 5 ? ' u. a.' : ''}`
+}
+
 /**
  * Liest die Schnelleingabe bzw. eine CSV-Datei oder Excel-Kopie: eine Stelle je Zeile, Spalten getrennt durch
  * Tabulator (hat Vorrang, weil Zellen Semikolon und Komma enthalten können), Semikolon oder Komma. Ohne
@@ -171,6 +192,10 @@ function parseInternal(raw: string, location: string): boolean | undefined {
  * Spalten samt „Name“.
  *
  * Zeilen ohne ID erhalten fortlaufende IDs (P001, P002 …), die vorhandene IDs auslassen.
+ *
+ * Die optionale Spalte Strukturrolle (Bereichsleitung, Abteilungsleitung, Gruppenleitung, Teamleitung, Fachstruktur,
+ * Vorstand) legt die Rolle nach der Kompetenzordnung fest; ohne Angabe wird sie aus dem Titel abgeleitet. Eine
+ * unbekannte Angabe führt zu einem Hinweis und gilt als nicht gesetzt.
  *
  * Die Führungskraft ergibt sich aus der Spalte Manager-ID oder – wenn diese leer ist – aus der Einrückung: Eine
  * eingerückte Zeile ist der nächsten weniger eingerückten Zeile darüber unterstellt. In der Spalte steht eine
@@ -229,6 +254,8 @@ export function parseQuickInput(text: string): QuickInputResult {
   const recordLines: number[] = []
   /** Unbekannte Standorte mit den Zeilen, in denen sie vorkommen; eine Warnung je Standort statt je Zeile. */
   const unknownLocations = new Map<string, { label: string; lines: number[] }>()
+  /** Unbekannte Angaben in der Spalte Strukturrolle, ebenfalls eine Warnung je Angabe. */
+  const unknownRoles = new Map<string, { label: string; lines: number[] }>()
   /** Inhalt der Spalte Manager-ID je Datensatz; wird erst aufgelöst, wenn alle Stellen bekannt sind. */
   const managerReferences: string[] = []
   const indentManagers: string[] = []
@@ -249,6 +276,14 @@ export function parseQuickInput(text: string): QuickInputResult {
     if (grade === undefined) issues.push({ line, message: `Grade „${cell('grade')}“ ist keine Zahl.` })
     if (isInternal === undefined) issues.push({ line, message: `„${cell('type')}“ ist weder INT noch EXT.` })
 
+    const rawRole = cell('structureRole')
+    const structureRole = parseStructureRole(rawRole)
+    if (structureRole === undefined) {
+      const entry = unknownRoles.get(rawRole.toLowerCase()) ?? { label: rawRole, lines: [] }
+      entry.lines.push(line)
+      unknownRoles.set(rawRole.toLowerCase(), entry)
+    }
+
     while (indentStack.length > 0 && indentStack[indentStack.length - 1].indent >= indent) indentStack.pop()
     indentManagers.push(indentStack.length > 0 ? indentStack[indentStack.length - 1].id : '')
     indentStack.push({ indent, id })
@@ -262,6 +297,7 @@ export function parseQuickInput(text: string): QuickInputResult {
       name: cell('name'),
       ...(personnelNumber === '' ? {} : { personnelNumber }),
       title: cell('title'),
+      ...(structureRole ? { structureRole } : {}),
       grade: grade ?? null,
       location,
       department: cell('department'),
@@ -272,11 +308,15 @@ export function parseQuickInput(text: string): QuickInputResult {
   }
 
   for (const { label, lines } of unknownLocations.values()) {
-    const where =
-      lines.length === 1 ? `Zeile ${lines[0]}` : `den Zeilen ${lines.slice(0, 5).join(', ')}${lines.length > 5 ? ' u. a.' : ''}`
     warnings.push({
       line: lines[0],
-      message: `Standort „${label}“ in ${where} ist unbekannt und begründet keine BR-Zuständigkeit.`,
+      message: `Standort „${label}“ in ${describeLines(lines)} ist unbekannt und begründet keine BR-Zuständigkeit.`,
+    })
+  }
+  for (const { label, lines } of unknownRoles.values()) {
+    warnings.push({
+      line: lines[0],
+      message: `Strukturrolle „${label}“ in ${describeLines(lines)} ist unbekannt und wird aus der Stellenbezeichnung abgeleitet.`,
     })
   }
 

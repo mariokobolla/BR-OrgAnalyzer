@@ -17,6 +17,7 @@ import {
   type MeetingDocument,
   type PositionRef,
 } from './meetingDocument.ts'
+import { STRUCTURE_ROLES, parseStructureRole } from './structureRole.ts'
 import { buildTree, toRecords, type NodeRecord } from './treeEdit.ts'
 
 export type ExportOptions = DocumentOptions
@@ -47,6 +48,8 @@ function recordToYaml(record: NodeRecord) {
     // Nur gesetzte Personalnummern aufnehmen: Dateien ohne sie bleiben unverändert und mit älteren Ständen vergleichbar.
     ...(record.personnelNumber ? { personalnummer: record.personnelNumber } : {}),
     titel: record.title,
+    // Ebenso die Strukturrolle: Fehlt sie, wird sie beim Prüfen aus dem Titel abgeleitet.
+    ...(record.structureRole ? { strukturrolle: record.structureRole } : {}),
     grade: record.grade,
     standort: record.location,
     abteilung: record.department,
@@ -297,11 +300,20 @@ function readTree(value: unknown, key: string): OrgTree {
     }
     const manager = readString(item.manager)
     const personnelNumber = readString(item.personalnummer).trim()
+    // Ältere Dateien kennen das Feld nicht; „automatisch“ und eine leere Angabe bedeuten ebenfalls: nicht gesetzt.
+    const structureRole = parseStructureRole(readString(item.strukturrolle))
+    if (structureRole === undefined) {
+      throw new Error(
+        `Abschnitt „${key}“, Eintrag ${index + 1}: „strukturrolle“ muss leer oder eine der Rollen ` +
+          `${STRUCTURE_ROLES.join(', ')} sein.`,
+      )
+    }
     return {
       id: readString(item.id),
       name: readString(item.name),
       ...(personnelNumber === '' ? {} : { personnelNumber }),
       title: readString(item.titel),
+      ...(structureRole === null ? {} : { structureRole }),
       grade,
       location: readString(item.standort),
       department: readString(item.abteilung),

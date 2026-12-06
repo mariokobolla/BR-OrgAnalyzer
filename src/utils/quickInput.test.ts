@@ -316,3 +316,66 @@ describe('parseQuickInput: Excel- und HR-Exporte', () => {
     expect(summarizeWarnings([2, 4, 6, 8, 10].map(warning))).toBe('Hinweis 2. Hinweis 4. Hinweis 6. … und 2 weitere Hinweise.')
   })
 })
+
+describe('parseQuickInput: Strukturrolle', () => {
+  it('liest die optionale Spalte Strukturrolle aus der Kopfzeile, auch als Klartext, und lässt das Feld sonst weg', () => {
+    for (const header of ['Strukturrolle', 'OHB-Strukturrolle', 'Strukturebene']) {
+      const { tree, issues, warnings } = parseQuickInput(
+        [
+          `ID;Name;Titel;Standort;${header}`,
+          'P001;Anna;Leitung;FRA;Abteilungsleitung',
+          'P002;Bernd;Referent;FRA;Team-/Sachgebietsleitung',
+          'P003;Carla;Expertin;FRA;fachstruktur',
+          'P004;David;Referent;FRA;automatisch',
+          'P005;Emil;Referent;FRA;',
+        ].join('\n'),
+      )
+      expect(issues, header).toEqual([])
+      expect(warnings, header).toEqual([])
+      expect(flattenTree(tree).map((node) => node.structureRole), header).toEqual([
+        'abteilungsleitung',
+        'teamleitung',
+        'fachstruktur',
+        undefined,
+        undefined,
+      ])
+      expect(tree[3], header).not.toHaveProperty('structureRole')
+    }
+
+    // Ohne die Spalte bleibt das Format unverändert: kein Feld, keine Warnung.
+    const without = parseQuickInput('P001; Anna; Abteilungsleitung; FRA')
+    expect(without.warnings).toEqual([])
+    expect(without.tree[0]).not.toHaveProperty('structureRole')
+  })
+
+  it('liest die Strukturrolle ohne Kopfzeile als zehnte Spalte', () => {
+    const { tree, issues } = parseQuickInput(
+      [
+        'P001; Anna; Leitung; FRA; 14; PWM; INT; ; b10003; Bereichsleitung',
+        '  P002; Bernd; Referent; FRA; 10; ; ; ; ; gruppenleitung',
+      ].join('\n'),
+    )
+    expect(issues).toEqual([])
+    expect(tree[0]).toMatchObject({ id: 'P001', personnelNumber: 'b10003', structureRole: 'bereichsleitung' })
+    expect(tree[0].children[0]).toMatchObject({ id: 'P002', structureRole: 'gruppenleitung' })
+  })
+
+  it('warnt vor einer unbekannten Strukturrolle je Angabe, lädt aber und leitet sie aus der Bezeichnung ab', () => {
+    const { tree, issues, warnings } = parseQuickInput(
+      [
+        'ID;Name;Titel;Standort;Strukturrolle',
+        'P001;Anna;Bereichsleitung;FRA;Chef',
+        'P002;Bernd;Referent;FRA;chef',
+        'P003;Carla;Referentin;FRA;Gruppenleitung',
+      ].join('\n'),
+    )
+    expect(issues).toEqual([])
+    expect(warnings).toEqual([
+      {
+        line: 2,
+        message: 'Strukturrolle „Chef“ in den Zeilen 2, 3 ist unbekannt und wird aus der Stellenbezeichnung abgeleitet.',
+      },
+    ])
+    expect(flattenTree(tree).map((node) => node.structureRole)).toEqual([undefined, undefined, 'gruppenleitung'])
+  })
+})

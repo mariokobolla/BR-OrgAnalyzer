@@ -1,5 +1,6 @@
 import type { EmployeeNode, OrgTree } from '../types.ts'
-import { displayName, isObsLocation, isVacant, normalizeLocation } from './betrvg.ts'
+import { isObsLocation, normalizeLocation } from './betrvg.ts'
+import { positionName } from './findingText.ts'
 import { flattenTree, indexTree } from './tree.ts'
 
 /**
@@ -45,11 +46,6 @@ export const OBS_NOTICE_TEXT =
 
 /** Standort für extern geführte Stellen ohne nähere Angabe; solche Stellen zählen nicht als Stelle der Bank. */
 const EXTERNAL_LOCATION = 'EXT'
-
-/** „P007 Gregor Exempel“ bzw. „P009 (vakant)“: Stelle in den Alarmtexten. */
-function positionName(node: EmployeeNode): string {
-  return isVacant(node) ? `${node.id} (vakant)` : `${node.id} ${displayName(node)}`
-}
 
 /** Stelle der Bank im Sinne der Regelungsabrede: weder bei der OBS noch an einem nicht näher bestimmten externen Standort. */
 function isBankPosition(node: EmployeeNode): boolean {

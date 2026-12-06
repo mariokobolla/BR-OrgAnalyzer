@@ -13,7 +13,16 @@ export interface Board extends Snapshot {
 }
 
 /** Fachliche Angaben einer Stelle, die beim Abgleich von IST-Korrekturen feldweise übernommen werden. */
-const MERGE_FIELDS = ['name', 'personnelNumber', 'title', 'grade', 'location', 'department', 'isInternal'] as const
+const MERGE_FIELDS = [
+  'name',
+  'personnelNumber',
+  'title',
+  'structureRole',
+  'grade',
+  'location',
+  'department',
+  'isInternal',
+] as const
 
 /** Alle Angaben, in denen sich zwei Stände einer Stelle unterscheiden können. */
 const COMPARED_FIELDS = [...MERGE_FIELDS, 'managerId'] as const

@@ -137,6 +137,43 @@ describe('Personalnummer', () => {
   })
 })
 
+describe('Strukturrolle', () => {
+  it('wird nur gespeichert, wenn sie gesetzt und gültig ist', () => {
+    const set = updateNode(TREE, 'P002', { structureRole: 'teamleitung' })
+    expect(nodeOf(set, 'P002').structureRole).toBe('teamleitung')
+    expect(nodeOf(set, 'P001')).not.toHaveProperty('structureRole')
+    // „Automatisch aus dem Titel ableiten“ entfernt das Feld wieder.
+    expect(nodeOf(updateNode(set, 'P002', { structureRole: undefined }), 'P002')).not.toHaveProperty('structureRole')
+    // Ein ungültiger Wert, etwa aus einer fremden Datei, wird verworfen statt gespeichert.
+    expect(nodeOf(updateNode(set, 'P002', { structureRole: 'chef' as never }), 'P002')).not.toHaveProperty('structureRole')
+  })
+
+  it('wird beim Anlegen übernommen und bleibt beim Umwandeln in Datensätze und zurück erhalten', () => {
+    const added = addNode(TREE, 'P001', 'P006', { ...ATTRIBUTES, structureRole: 'fachstruktur' })
+    expect(nodeOf(added, 'P006').structureRole).toBe('fachstruktur')
+    expect(nodeOf(addNode(TREE, 'P001', 'P006', ATTRIBUTES), 'P006')).not.toHaveProperty('structureRole')
+
+    const records = toRecords(added)
+    expect(records.find((record) => record.id === 'P006')?.structureRole).toBe('fachstruktur')
+    expect(records.find((record) => record.id === 'P001')).not.toHaveProperty('structureRole')
+    expect(buildTree(records).tree).toEqual(added)
+  })
+
+  it('bleibt bei der Besetzung einer Vakanz an der Stelle, nicht an der Person', () => {
+    const staffing = parseQuickInput(`
+P001; Anna; Bereichsleitung; FRA
+  P002; Bernd; Teamleitung; FRA
+  P003; N.N.; Leiter; FRA
+`).tree
+    const withRoles = updateNode(updateNode(staffing, 'P002', { structureRole: 'teamleitung' }), 'P003', {
+      structureRole: 'gruppenleitung',
+    })
+    const filled = fillVacancy(withRoles, 'P002', 'P003', { backfill: true })
+    expect(nodeOf(filled, 'P003')).toMatchObject({ name: 'Bernd', structureRole: 'gruppenleitung' })
+    expect(nodeOf(filled, 'P002')).toMatchObject({ name: '', structureRole: 'teamleitung' })
+  })
+})
+
 describe('canFillVacancy und fillVacancy', () => {
   const STAFFING = parseQuickInput(`
 P001; Anna; Bereichsleitung; FRA; 14; PWM

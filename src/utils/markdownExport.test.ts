@@ -45,6 +45,24 @@ describe('exportToMeetingMarkdown', () => {
     expect(exportMarkdown(IST, buildSoll())).not.toContain('personalnummer')
   })
 
+  it('übernimmt die Strukturrolle ins Frontmatter und schreibt sonst kein Feld', () => {
+    let ist = updateNode(IST, 'P001', { structureRole: 'bereichsleitung' })
+    ist = updateNode(ist, 'P003', { structureRole: 'fachstruktur' })
+    const soll = updateNode(ist, 'P003', { structureRole: 'teamleitung', grade: 10 })
+
+    const markdown = exportMarkdown(ist, soll)
+    expect(markdown).toContain('strukturrolle: bereichsleitung')
+    expect(markdown).toContain('strukturrolle: fachstruktur')
+    expect(markdown).toContain('strukturrolle: teamleitung')
+    const imported = importFromMeetingMarkdown(markdown)
+    expect(imported.ist).toEqual(ist)
+    expect(imported.soll).toEqual(soll)
+    expect(flattenTree(imported.soll).find((node) => node.id === 'P003')?.structureRole).toBe('teamleitung')
+
+    // Ohne gesetzte Rolle bleibt das Frontmatter unverändert, ältere Dateien bleiben lesbar.
+    expect(exportMarkdown(IST, buildSoll())).not.toContain('strukturrolle')
+  })
+
   it('stellt eine leere Organisation wieder her', () => {
     const imported = importFromMeetingMarkdown(exportMarkdown([], []))
     expect(imported.ist).toEqual([])
@@ -261,6 +279,16 @@ describe('importFromMeetingMarkdown', () => {
     expect(() => importFromMeetingMarkdown('# Nur Text')).toThrow('kein YAML-Frontmatter')
     expect(() => importFromMeetingMarkdown('---\nist:\n  - { id: A, standort: FRA, manager: B }\nsoll: []\n---\n')).toThrow(
       'Führungskraft „B“ ist nicht vorhanden',
+    )
+  })
+
+  it('liest die Strukturrolle nachsichtig als Kennung oder Klartext und weist unbekannte Werte mit Eintrag ab', () => {
+    const file = (role: string) => `---\nist:\n  - { id: A, standort: FRA, titel: Leitung, strukturrolle: ${role} }\nsoll: []\n---\n`
+    expect(importFromMeetingMarkdown(file('gruppenleitung')).ist[0].structureRole).toBe('gruppenleitung')
+    expect(importFromMeetingMarkdown(file('Teamleiter')).ist[0].structureRole).toBe('teamleitung')
+    expect(importFromMeetingMarkdown(file('automatisch')).ist[0]).not.toHaveProperty('structureRole')
+    expect(() => importFromMeetingMarkdown(file('Chef'))).toThrow(
+      'Abschnitt „ist“, Eintrag 1: „strukturrolle“ muss leer oder eine der Rollen',
     )
   })
 })

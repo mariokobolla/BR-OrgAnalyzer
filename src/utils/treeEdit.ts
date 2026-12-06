@@ -1,5 +1,6 @@
 import type { EmployeeNode, OrgTree } from '../types.ts'
 import { isBrLocation, isVacancyMarker, isVacant, normalizeLocation, normalizePersonnelNumber } from './betrvg.ts'
+import { isStructureRole } from './structureRole.ts'
 import { flattenTree, isInSubtree } from './tree.ts'
 
 /** Flacher Datensatz einer Stelle (Verweis auf die Führungskraft per ID). */
@@ -8,7 +9,7 @@ export type NodeRecord = Omit<EmployeeNode, 'children' | 'isBrRelevant'>
 /** Bearbeitbare fachliche Attribute einer Stelle. */
 export type NodeAttributes = Pick<
   EmployeeNode,
-  'name' | 'personnelNumber' | 'title' | 'grade' | 'location' | 'department' | 'isInternal'
+  'name' | 'personnelNumber' | 'title' | 'structureRole' | 'grade' | 'location' | 'department' | 'isInternal'
 >
 
 export interface BuildIssue {
@@ -37,6 +38,8 @@ function normalizeTree(tree: OrgTree): OrgTree {
       } else if (personnelNumber === '') delete node.personnelNumber
       else node.personnelNumber = personnelNumber
       node.title = node.title.trim()
+      // Ohne gültige Strukturrolle gilt „automatisch aus dem Titel ableiten“: Das Feld fehlt dann ganz.
+      if (!isStructureRole(node.structureRole)) delete node.structureRole
       node.location = normalizeLocation(node.location)
       node.isBrRelevant = isBrLocation(node.location)
       const department = node.department.trim()
@@ -146,6 +149,8 @@ export function toRecords(tree: OrgTree): NodeRecord[] {
     // Nur gesetzte Personalnummern aufnehmen, damit Datensätze ohne sie unverändert bleiben.
     ...(node.personnelNumber ? { personnelNumber: node.personnelNumber } : {}),
     title: node.title,
+    // Nur gesetzte Strukturrollen aufnehmen, damit Datensätze ohne sie unverändert bleiben.
+    ...(node.structureRole ? { structureRole: node.structureRole } : {}),
     grade: node.grade,
     location: node.location,
     department: node.department,
@@ -229,8 +234,8 @@ export interface FillOptions {
 
 /**
  * Besetzt die vakante Stelle `targetId` mit der Person von `sourceId`. Name, Personalnummer und Status
- * intern/extern wechseln auf die Zielstelle; Titel, Grade, Abteilung, Standort und Führungskraft der Zielstelle
- * bleiben, denn das ist die ausgeschriebene Stelle. Die bisherige Stelle der Person bleibt als Vakanz bestehen
+ * intern/extern wechseln auf die Zielstelle; Titel, Strukturrolle, Grade, Abteilung, Standort und Führungskraft der
+ * Zielstelle bleiben, denn das ist die ausgeschriebene Stelle. Die bisherige Stelle der Person bleibt als Vakanz bestehen
  * (`backfill`) oder entfällt; ihre Unterstellten rücken dann zur nächsthöheren Führungskraft auf.
  * Sind die Voraussetzungen nicht erfüllt (siehe `canFillVacancy`), bleibt der Baum unverändert.
  */
