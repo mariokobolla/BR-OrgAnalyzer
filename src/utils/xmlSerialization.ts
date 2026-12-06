@@ -15,12 +15,19 @@ import { buildTree, type NodeRecord } from './treeEdit.ts'
  * ```xml
  * <brOrgBoard formatVersion="2" createdAt="2026-12-06">
  *   <meta><titel/><fachbereich/><sitzungsdatum/><top/></meta>
+ *   <scope type="partial" rootId="P010" anchorParentId="P001" department="Zahlungsverkehr"/>
  *   <istOrg><node id="P001" …><node id="P002" …/></node></istOrg>
  *   <tom><capability id="CAP01" …><source id="P002"/><rationale>…</rationale></capability></tom>
  *   <sollOrg>…</sollOrg>
  *   <sollPool><poolPerson id="P003" …/></sollPool>
  * </brOrgBoard>
  * ```
+ *
+ * `scope` ist optional und kennzeichnet einen Teilstand (siehe xmlMerge.ts): `type="partial"` mit der Wurzel des
+ * herausgeschnittenen Teilbaums (`rootId`), ihrer Führungskraft im Gesamtstand (`anchorParentId`, fehlt bei einer Wurzel der
+ * obersten Ebene) und ihrer wirksamen Abteilung. Ohne `scope` (und bei `type="full"`) enthält die Datei den Gesamtstand.
+ * Ältere Dateien kennen das Element nicht; Programme, die es nicht kennen, überlesen es und öffnen den Teilstand wie
+ * einen eigenen Datenstand.
  *
  * Die Unterstellung ergibt sich aus der Schachtelung der `node`-Elemente. Optionale Angaben stehen nur, wenn sie gesetzt
  * sind (Personalnummer, Strukturrolle, Stellenanteil unter 1,0, Stellenkapazität, Hinweis, Übergang). Teilen sich
@@ -33,6 +40,20 @@ export const XML_FORMAT_VERSION = 2
 
 const ROOT = 'brOrgBoard'
 
+/**
+ * Umfang einer XML-Datei: der Gesamtstand oder ein Teilstand (Teilbaum mit zugehörigen Funktionsblöcken und Pool-Personen),
+ * der sich später in den Gesamtstand zurückführen lässt (`planXmlMerge` in xmlMerge.ts). Ohne Angabe gilt der Gesamtstand.
+ */
+export interface XmlScope {
+  type: 'full' | 'partial'
+  /** Wurzel des Teilbaums; nur bei `partial` */
+  rootId?: string
+  /** Führungskraft der Wurzel im Gesamtstand (der Anker); fehlt bei einer Wurzel der obersten Ebene */
+  anchorParentId?: string
+  /** Wirksame Abteilung der Wurzel; ordnet Funktionsblöcke ohne Stellen zu */
+  department?: string
+}
+
 /** Der gesamte Datenstand einer Sitzung. */
 export interface XmlBoardState {
   meta: MeetingMeta
@@ -40,6 +61,8 @@ export interface XmlBoardState {
   soll: OrgTree
   sollPool: readonly PoolPerson[]
   tom: readonly TomCapability[]
+  /** Teilstand: nur gesetzt, wenn die Datei ein `scope`-Element enthält */
+  scope?: XmlScope
 }
 
 /** Dateiname: BR-OrgBoard_<Titel>_<Sitzungsdatum bzw. Erstellungsdatum>.xml */
@@ -165,6 +188,15 @@ function tomElement(doc: XMLDocument, capabilities: readonly TomCapability[]): E
   return section
 }
 
+function scopeElement(doc: XMLDocument, scope: XmlScope): Element {
+  return element(doc, 'scope', {
+    type: scope.type,
+    rootId: scope.rootId,
+    anchorParentId: scope.anchorParentId,
+    department: scope.department,
+  })
+}
+
 /** Rückt die Elemente ein, damit die Datei lesbar bleibt; Elemente mit Text (z. B. `titel`) bleiben unverändert. */
 function indent(doc: XMLDocument, parent: Element, depth: number): void {
   const children = Array.from(parent.children)
@@ -176,7 +208,7 @@ function indent(doc: XMLDocument, parent: Element, depth: number): void {
   parent.appendChild(doc.createTextNode(`\n${'  '.repeat(depth)}`))
 }
 
-/** Erzeugt die XML-Datei zum gesamten Datenstand: Sitzungsdaten, IST, TOM, SOLL und Mitarbeiter-Pool. */
+/** Erzeugt die XML-Datei zum gesamten Datenstand: Sitzungsdaten, IST, TOM, SOLL und Mitarbeiter-Pool (bei einem Teilstand mit `scope`). */
 export function exportToXml(state: XmlBoardState, options: { createdAt?: string } = {}): string {
   const doc = document.implementation.createDocument(null, ROOT, null)
   const root = doc.documentElement
@@ -190,6 +222,7 @@ export function exportToXml(state: XmlBoardState, options: { createdAt?: string 
   meta.appendChild(element(doc, 'top', {}, state.meta.agendaItem))
 
   root.appendChild(meta)
+  if (state.scope) root.appendChild(scopeElement(doc, state.scope))
   root.appendChild(orgElement(doc, 'istOrg', state.ist))
   root.appendChild(tomElement(doc, state.tom))
   root.appendChild(orgElement(doc, 'sollOrg', state.soll))
@@ -387,6 +420,24 @@ function readMeta(section: Element | undefined): MeetingMeta {
   }
 }
 
+/** Umfang der Datei; ohne `scope` (ältere Dateien) gibt es keine Angabe und der Gesamtstand gilt. */
+function readScope(section: Element | undefined): XmlScope | undefined {
+  if (!section) return undefined
+  const type = attribute(section, 'type') || 'full'
+  if (type !== 'full' && type !== 'partial') throw new Error('Abschnitt „scope“: „type“ muss full oder partial sein.')
+  if (type === 'full') return { type: 'full' }
+  const rootId = attribute(section, 'rootId')
+  if (rootId === '') throw new Error('Abschnitt „scope“: Bei type="partial" fehlt das Attribut „rootId“.')
+  const anchorParentId = attribute(section, 'anchorParentId')
+  const department = attribute(section, 'department')
+  return {
+    type: 'partial',
+    rootId,
+    ...(anchorParentId === '' ? {} : { anchorParentId }),
+    ...(department === '' ? {} : { department }),
+  }
+}
+
 /** Liest eine mit `exportToXml` erzeugte Datei wieder ein. Wirft einen Error mit deutscher Meldung. */
 export function importFromXml(xml: string): XmlBoardState {
   const text = xml.replace(/^\uFEFF/, '')
@@ -425,11 +476,13 @@ export function importFromXml(xml: string): XmlBoardState {
   }
 
   const section = (name: string) => childElements(root, name)[0]
+  const scope = readScope(section('scope'))
   return {
     meta: readMeta(section('meta')),
     ist: readOrg(section('istOrg'), 'istOrg'),
     soll: readOrg(section('sollOrg'), 'sollOrg'),
     sollPool: readPool(section('sollPool')),
     tom: readTom(section('tom')),
+    ...(scope ? { scope } : {}),
   }
 }

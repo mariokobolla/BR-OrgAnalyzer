@@ -71,7 +71,8 @@ function sameField(a: NodeRecord, b: NodeRecord, field: (typeof COMPARED_FIELDS)
   return field === 'occupants' ? sameOccupants(a.occupants, b.occupants) : a[field] === b[field]
 }
 
-function sameRecord(a: NodeRecord, b: NodeRecord): boolean {
+/** Gleiche Angaben und gleiche Führungskraft (ohne die Unterstellten). */
+export function sameRecord(a: NodeRecord, b: NodeRecord): boolean {
   return COMPARED_FIELDS.every((field) => sameField(a, b, field))
 }
 
@@ -85,6 +86,17 @@ export function sameTree(a: OrgTree, b: OrgTree): boolean {
     const other = right.get(record.id)
     return other !== undefined && sameRecord(record, other)
   })
+}
+
+/** Strukturell gleich, die Reihenfolge der Schlüssel zählt nicht; für einfache Daten aus Text, Zahlen, Listen und Objekten. */
+function sameData(a: unknown, b: unknown): boolean {
+  if (a === b) return true
+  if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false
+  if (Array.isArray(a) !== Array.isArray(b)) return false
+  const left = Object.entries(a).filter(([, value]) => value !== undefined)
+  const right = Object.entries(b).filter(([, value]) => value !== undefined)
+  const other = Object.fromEntries(right)
+  return left.length === right.length && left.every(([key, value]) => key in other && sameData(value, other[key]))
 }
 
 function copyField<Field extends (typeof MERGE_FIELDS)[number]>(target: NodeRecord, source: NodeRecord, field: Field) {
@@ -205,6 +217,31 @@ export function editIst(board: Board, update: (ist: OrgTree) => OrgTree): IstEdi
 export function undoBoard(board: Board): Board {
   const last = board.past[board.past.length - 1]
   return last ? { ...last, past: board.past.slice(0, -1) } : board
+}
+
+/**
+ * „Teil-XML zusammenführen“: Übernimmt den zusammengeführten Stand (siehe `applyXmlMerge` in xmlMerge.ts) und merkt den
+ * bisherigen für „Rückgängig“. Das ganze Zusammenführen ist ein einziger Schritt; ändert es inhaltlich nichts (auch wenn die
+ * Bäume dafür neu aufgebaut wurden), bleibt das Board unverändert.
+ */
+export function applyMerge(board: Board, merged: Snapshot): Board {
+  if (
+    sameTree(merged.ist, board.ist) &&
+    sameTree(merged.soll, board.soll) &&
+    sameData(merged.sollPool, board.sollPool) &&
+    sameData(merged.tom, board.tom)
+  ) {
+    return board
+  }
+  return {
+    ...board,
+    ist: merged.ist,
+    soll: merged.soll,
+    sollPool: merged.sollPool,
+    tom: merged.tom,
+    past: [...board.past, snapshot(board)],
+    coalesce: undefined,
+  }
 }
 
 /**

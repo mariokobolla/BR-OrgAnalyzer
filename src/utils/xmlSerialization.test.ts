@@ -277,6 +277,46 @@ describe('XML-Speicherung: Fehlerfälle', () => {
   })
 })
 
+describe('XML-Speicherung: Umfang (scope) eines Teilstands', () => {
+  const PARTIAL = { type: 'partial', rootId: 'P002', anchorParentId: 'P001', department: 'Ordering' } as const
+  const withScope = (scope: XmlBoardState['scope']) => ({ meta: META, ist: IST, soll: IST, sollPool: [], tom: [], scope })
+
+  it('schreibt scope nach den Sitzungsdaten und stellt ihn unverändert wieder her', () => {
+    const xml = exportToXml(withScope(PARTIAL), { createdAt: CREATED })
+
+    expect(xml).toContain('<scope type="partial" rootId="P002" anchorParentId="P001" department="Ordering"/>')
+    expect(xml.indexOf('<meta>')).toBeLessThan(xml.indexOf('<scope'))
+    expect(xml.indexOf('<scope')).toBeLessThan(xml.indexOf('<istOrg>'))
+    expect(importFromXml(xml).scope).toEqual(PARTIAL)
+  })
+
+  it('lässt fehlende Angaben weg: Eine Wurzel der obersten Ebene hat keinen Anker', () => {
+    const xml = exportToXml(withScope({ type: 'partial', rootId: 'P001' }), { createdAt: CREATED })
+    expect(xml).toContain('<scope type="partial" rootId="P001"/>')
+    expect(importFromXml(xml).scope).toEqual({ type: 'partial', rootId: 'P001' })
+  })
+
+  it('kennt ohne scope nur den Gesamtstand: Ältere Dateien und Gesamtstände bleiben unverändert', () => {
+    const full = exportToXml({ meta: META, ist: IST, soll: IST, sollPool: [], tom: [] }, { createdAt: CREATED })
+    expect(full).not.toContain('scope')
+    const imported = importFromXml(full)
+    expect(imported).not.toHaveProperty('scope')
+    expect(imported).toEqual({ meta: META, ist: IST, soll: IST, sollPool: [], tom: [] })
+    expect(importFromXml(exportToXml(state(), { createdAt: CREATED }))).not.toHaveProperty('scope')
+
+    // Ausdrücklich „full“ (auch ohne type) gilt als Gesamtstand.
+    const file = (scope: string) => `<brOrgBoard>${scope}<istOrg/><sollOrg/></brOrgBoard>`
+    expect(importFromXml(file('<scope type="full"/>')).scope).toEqual({ type: 'full' })
+    expect(importFromXml(file('<scope/>')).scope).toEqual({ type: 'full' })
+  })
+
+  it('weist ungültige Angaben mit deutscher Meldung ab', () => {
+    const file = (scope: string) => `<brOrgBoard>${scope}<istOrg/><sollOrg/></brOrgBoard>`
+    expect(() => importFromXml(file('<scope type="teil"/>'))).toThrow('„type“ muss full oder partial sein.')
+    expect(() => importFromXml(file('<scope type="partial"/>'))).toThrow('Bei type="partial" fehlt das Attribut „rootId“.')
+  })
+})
+
 describe('XML-Speicherung: mehrere Besetzungen je Stelle (n:1)', () => {
   const LAURA = { name: 'Laura Hoffmann', personnelNumber: 'b20004', fte: 0.6, isInternal: true }
   const JONAS = { name: 'Jonas Richter', personnelNumber: 'b20011', fte: 0.4, isInternal: false }

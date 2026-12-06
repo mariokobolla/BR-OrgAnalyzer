@@ -18,17 +18,21 @@ import { EditDialog, type ManagerOption } from './components/EditDialog.tsx'
 import { ExportButtons } from './components/ExportButtons.tsx'
 import { FillVacancyDialog, type FillCandidate, type FillChoice } from './components/FillVacancyDialog.tsx'
 import { GovernancePanel } from './components/GovernancePanel.tsx'
+import { MergeDialog, type MergeFile } from './components/MergeDialog.tsx'
 import { OrgTreeView, type TreeEditing } from './components/OrgTreeView.tsx'
 import { PoolAssignDialog, type AssignCandidate } from './components/PoolAssignDialog.tsx'
 import { PoolPanel } from './components/PoolPanel.tsx'
 import { QuickInputPanel } from './components/QuickInputPanel.tsx'
 import { ReleasePersonDialog } from './components/ReleasePersonDialog.tsx'
+import { FocusNote, PartialNote, type ExportScope } from './components/ScopeNotes.tsx'
+import { SplitDialog } from './components/SplitDialog.tsx'
 import { SummaryBar } from './components/SummaryBar.tsx'
 import { TomDesigner, type TomApplyNotice } from './components/TomDesigner.tsx'
+import { TreeToolbar, type FocusCrumb } from './components/TreeToolbar.tsx'
 import { BUTTON_SECONDARY, BUTTON_SMALL, CARD, INPUT, LABEL } from './components/ui.ts'
 import { ViewTabs, type ViewTab } from './components/ViewTabs.tsx'
 import { SAMPLE_CHOICES, SAMPLE_HYBRID_BANK, SAMPLE_PART_TIME_BANK, SAMPLE_QUICK_INPUT, type SampleId } from './sampleData.ts'
-import type { DiffFinding, MeetingMeta, OrgTree, PoolPerson, TomCapability } from './types.ts'
+import type { DiffFinding, EmployeeNode, MeetingMeta, OrgTree, PoolPerson, TomCapability } from './types.ts'
 import {
   LOCATION_LABELS,
   analyzeDiff,
@@ -38,6 +42,7 @@ import {
 } from './utils/betrvg.ts'
 import {
   adoptSollAsIst,
+  applyMerge,
   applyTom,
   assignFromPool,
   copyIstToSoll,
@@ -101,7 +106,26 @@ import {
   updateNode,
   type NodeAttributes,
 } from './utils/treeEdit.ts'
-import { exportToXml, importFromXml, xmlFileName, type XmlBoardState } from './utils/xmlSerialization.ts'
+import {
+  NO_TREE_FILTER,
+  branchIds,
+  changedNodeIds,
+  collapsedExceptChanges,
+  conflictNodeIds,
+  filterTree,
+  initialCollapsed,
+  pathTo,
+  type TreeFilterState,
+} from './utils/treeFilter.ts'
+import {
+  applyXmlMerge,
+  extractPartialState,
+  extractPartialXml,
+  extractPartialXmls,
+  partialFileName,
+  type XmlMergePlan,
+} from './utils/xmlMerge.ts'
+import { exportToXml, importFromXml, xmlFileName, type XmlBoardState, type XmlScope } from './utils/xmlSerialization.ts'
 
 /** Welcher Baum bearbeitet wird: die Ausgangslage (IST) oder der geplante Stand (SOLL). */
 type Side = 'ist' | 'soll'
@@ -138,6 +162,19 @@ const DEFAULT_GRADES = Array.from({ length: 15 }, (_, index) => index + 1)
 /** Anzeigedauer von Erfolgsmeldungen in Millisekunden; Warnungen und Fehler bleiben bis zum Schließen stehen. */
 const NOTICE_DURATION = 8000
 
+/** Nichts zugeklappt: Alle Äste stehen offen. */
+const NO_COLLAPSED: ReadonlySet<string> = new Set()
+
+/** Pause zwischen mehreren Downloads in Millisekunden: Sonst verschlucken Browser Dateien oder fragen je Datei nach. */
+const DOWNLOAD_GAP = 300
+
+/** Stelle mit Bezeichnung, aber ohne Personennamen, z. B. „P002 Abteilungsleitung Zahlungsverkehr“. */
+const positionTitle = (node: EmployeeNode) => `${node.id} ${node.title.trim() || 'Stelle'}`
+
+/** Zusatz zur Meldung nach dem Laden einer großen Organisation, deren Bäume zunächst nur zum Teil aufgeklappt sind. */
+const LARGE_TREE_NOTICE =
+  ' Die Organisation ist groß: Die Bäume zeigen zunächst nur die obersten Ebenen. „Alles aufklappen“, Suche, Filter und Fokus führen zu den Einzelheiten.'
+
 export default function App() {
   const [board, setBoard] = useState<Board | null>(null)
   const [meta, setMeta] = useState<MeetingMeta>(EMPTY_META)
@@ -162,8 +199,25 @@ export default function App() {
   const [tab, setTab] = useState<ViewTab>('org')
   /** Ergebnis der letzten Überführung des TOM ins SOLL; gilt nur, solange das Board unverändert ist */
   const [applied, setApplied] = useState<{ board: Board; notice: TomApplyNotice } | null>(null)
+  /** Suche und Filter über den Bäumen (IST und SOLL); die Leiste setzt sie im Hintergrund, damit das Tippen flüssig bleibt */
+  const [filter, setFilter] = useState<TreeFilterState>(NO_TREE_FILTER)
+  /** Zählt die geöffneten Organisationen: Mit jeder beginnt die Leiste über den Bäumen neu (leeres Suchfeld) */
+  const [session, setSession] = useState(0)
+  /** Stelle, auf deren Teilbaum die Bäume zugeschnitten sind (Fokus); null = Gesamtbank */
+  const [focusId, setFocusId] = useState<string | null>(null)
+  /** Was die Exporte enthalten, solange ein Fokus aktiv ist */
+  const [exportScope, setExportScope] = useState<ExportScope>('full')
+  /** Zugeklappte Äste je Baum (IDs der Stellen) */
+  const [istCollapsed, setIstCollapsed] = useState<ReadonlySet<string>>(NO_COLLAPSED)
+  const [sollCollapsed, setSollCollapsed] = useState<ReadonlySet<string>>(NO_COLLAPSED)
+  /** Umfang der geöffneten Teil-XML; null bei einem Gesamtstand */
+  const [partialScope, setPartialScope] = useState<XmlScope | null>(null)
+  /** Gewählte Teil-XML-Dateien, solange der Dialog zum Zusammenführen offen ist */
+  const [mergeFiles, setMergeFiles] = useState<MergeFile[] | null>(null)
+  const [splitOpen, setSplitOpen] = useState(false)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const xmlInputRef = useRef<HTMLInputElement>(null)
+  const mergeInputRef = useRef<HTMLInputElement>(null)
 
   const dirty = board !== null && (board !== saved.board || meta !== saved.meta)
 
@@ -239,6 +293,66 @@ export default function App() {
     }
   }, [istTree, sollTree, poolPersons])
 
+  /** Stellen mit Prüfpunkt bzw. Befund: Grundlage der Filtermodi und von „Nur geänderte Äste aufklappen“ */
+  const filterFacts = useMemo(
+    () =>
+      view && {
+        changedIds: changedNodeIds(view.istFindings, view.sollFindings),
+        conflictIds: conflictNodeIds(view.governanceByNode, view.obsConflicts),
+      },
+    [view],
+  )
+
+  /**
+   * Zuschnitt der Bäume: Fokus auf einen Teilbaum, darin Suche und Filter (je Baum ein Durchlauf, auch bei 1.000 Stellen).
+   * Eine fokussierte Stelle, die es nicht mehr gibt (z. B. nach „Rückgängig“), gilt als aufgehoben.
+   */
+  const shown = useMemo(() => {
+    if (!istTree || !sollTree || !view || !filterFacts) return null
+    const focus = focusId !== null && (view.istById.has(focusId) || view.sollById.has(focusId)) ? focusId : null
+    const cut = (tree: OrgTree, byId: ReadonlyMap<string, EmployeeNode>): OrgTree => {
+      if (focus === null) return tree
+      const root = byId.get(focus)
+      return root ? [root] : []
+    }
+    const ist = cut(istTree, view.istById)
+    const soll = cut(sollTree, view.sollById)
+    const path = focus === null ? [] : pathTo(view.sollById.has(focus) ? view.sollById : view.istById, focus)
+    return {
+      focus,
+      ist,
+      soll,
+      istFilter: filterTree(ist, filter, { ...filterFacts, departments: view.istDepartments }),
+      sollFilter: filterTree(soll, filter, { ...filterFacts, departments: view.sollDepartments }),
+      istTotal: flattenTree(ist).length,
+      sollTotal: flattenTree(soll).length,
+      focusLabel: path.length > 0 ? positionTitle(path[path.length - 1]) : '',
+      focusPath: path.map(
+        (node): FocusCrumb => ({
+          id: node.id,
+          label: node.department.trim() || node.title.trim() || node.id,
+          title: positionTitle(node),
+        }),
+      ),
+    }
+  }, [istTree, sollTree, view, filterFacts, focusId, filter])
+
+  /** Der gesamte Datenstand für Zerlegen, Zusammenführen und XML; eine geöffnete Teil-XML behält ihren Umfang. */
+  const masterState = useMemo<XmlBoardState | null>(
+    () =>
+      istTree && sollTree && poolPersons && capabilities
+        ? {
+            meta,
+            ist: istTree,
+            soll: sollTree,
+            sollPool: poolPersons,
+            tom: capabilities,
+            ...(partialScope ? { scope: partialScope } : {}),
+          }
+        : null,
+    [istTree, sollTree, poolPersons, capabilities, meta, partialScope],
+  )
+
   /** Bilanz, Hinweis zu Betriebsänderung und Sozialplan, Köpfe sowie veraltete Funktionsblöcke des TOM */
   const tomView = useMemo(() => {
     if (!istTree || !capabilities) return null
@@ -256,14 +370,18 @@ export default function App() {
 
   const confirmDiscard = () => !dirty || window.confirm('Nicht exportierte Änderungen gehen verloren. Fortfahren?')
 
+  /** Öffnet eine Organisation; gibt an, ob sie so groß ist, dass die Bäume zunächst nur zum Teil aufgeklappt sind. */
   const openBoard = (
     ist: OrgTree,
     soll: OrgTree,
     nextMeta: MeetingMeta,
     sollPool: readonly PoolPerson[] = [],
     tom: readonly TomCapability[] = [],
-  ) => {
+    scope: XmlScope | null = null,
+  ): boolean => {
     const next = createBoard(ist, soll, sollPool, tom)
+    const istClosed = initialCollapsed(ist)
+    const sollClosed = initialCollapsed(soll)
     setBoard(next)
     setMeta(nextMeta)
     setSaved({ board: next, meta: nextMeta })
@@ -275,15 +393,27 @@ export default function App() {
     setAssignRequest(null)
     setDraggedPoolPerson(null)
     setDraggedSollNode(null)
+    setFilter(NO_TREE_FILTER)
+    setSession((count) => count + 1)
+    setFocusId(null)
+    setExportScope('full')
+    setIstCollapsed(istClosed.size > 0 ? istClosed : NO_COLLAPSED)
+    setSollCollapsed(sollClosed.size > 0 ? sollClosed : NO_COLLAPSED)
+    setPartialScope(scope)
+    setMergeFiles(null)
+    setSplitOpen(false)
     setInputOpen(false)
+    return istClosed.size > 0 || sollClosed.size > 0
   }
 
   const loadIst = () => {
     const result = parseQuickInput(inputText)
     setInputIssues(result.issues)
     if (result.issues.length > 0 || !confirmDiscard()) return
-    openBoard(result.tree, result.tree, meta)
-    const loaded = `IST-Zustand mit ${flattenTree(result.tree).length} Stellen geladen. Der SOLL-Baum startet als Kopie.`
+    const large = openBoard(result.tree, result.tree, meta)
+    const loaded =
+      `IST-Zustand mit ${flattenTree(result.tree).length} Stellen geladen. Der SOLL-Baum startet als Kopie.` +
+      (large ? LARGE_TREE_NOTICE : '')
     setNotice(
       result.warnings.length === 0
         ? { kind: 'success', text: loaded }
@@ -329,9 +459,20 @@ export default function App() {
     if (!file || !confirmDiscard()) return
     try {
       const imported = parse(await file.text())
-      openBoard(imported.ist, imported.soll, imported.meta, imported.sollPool, imported.tom)
+      const scope = imported.scope?.type === 'partial' ? imported.scope : null
+      const large = openBoard(imported.ist, imported.soll, imported.meta, imported.sollPool, imported.tom, scope)
       setInputIssues([])
-      setNotice({ kind: 'success', text: `„${file.name}“ geladen.` })
+      setNotice(
+        scope
+          ? {
+              kind: 'warning',
+              text:
+                `„${file.name}“ geladen. Es ist ein Teilstand${scope.rootId ? ` (Wurzel ${scope.rootId})` : ''}: Prüfpunkte und ` +
+                'Schwellenwerte gelten nur für diesen Ausschnitt. „Teil-XML zusammenführen“ führt ihn in den Gesamtstand zurück.' +
+                (large ? LARGE_TREE_NOTICE : ''),
+            }
+          : { kind: 'success', text: `„${file.name}“ geladen.${large ? LARGE_TREE_NOTICE : ''}` },
+      )
     } catch (error) {
       setNotice({
         kind: 'error',
@@ -482,25 +623,87 @@ export default function App() {
     }
   }
 
-  /** Beschlussvorlage zum aktuellen Stand; null, solange keine Organisation geladen ist. */
-  const currentMarkdown = () =>
-    board && view ? exportToMeetingMarkdown(board.ist, board.soll, view.diff, { meta, tom: board.tom }) : null
+  /**
+   * Daten der Exporte: der Gesamtstand oder – wenn unter einem Fokus „Fokus-Ausschnitt“ gewählt ist – nur der Teilbaum.
+   * Im Ausschnitt rechnen die Prüfpunkte nur über den Teilbaum, und der Titel trägt den Zusatz „Ausschnitt“.
+   */
+  const exportData = () => {
+    if (!board || !view || !masterState) return null
+    const focus = exportScope === 'focus' ? (shown?.focus ?? null) : null
+    if (focus === null) return { ist: board.ist, soll: board.soll, diff: view.diff, meta, tom: board.tom, excerpt: false }
+    const { state } = extractPartialState(masterState, focus)
+    const root = flattenTree(state.soll)[0] ?? flattenTree(state.ist)[0]
+    const name = state.scope?.department || root?.title.trim() || focus
+    return {
+      ist: state.ist,
+      soll: state.soll,
+      diff: analyzeDiff(state.ist, state.soll, state.sollPool),
+      meta: { ...meta, title: `${meta.title.trim() || 'Reorganisation'} – Ausschnitt ${name}` },
+      tom: state.tom,
+      excerpt: true,
+    }
+  }
+
+  /** Beschlussvorlage zum aktuellen Stand bzw. Ausschnitt; null, solange keine Organisation geladen ist. */
+  const currentDocument = () => {
+    const data = exportData()
+    if (!data) return null
+    return {
+      markdown: exportToMeetingMarkdown(data.ist, data.soll, data.diff, { meta: data.meta, tom: data.tom }),
+      meta: data.meta,
+      excerpt: data.excerpt,
+    }
+  }
 
   const exportMarkdown = () => {
-    const markdown = currentMarkdown()
-    if (markdown === null) return
-    const fileName = meetingFileName(meta)
-    downloadBlob(fileName, new Blob([markdown], { type: 'text/markdown;charset=utf-8' }))
+    const doc = currentDocument()
+    if (doc === null) return
+    const fileName = meetingFileName(doc.meta)
+    downloadBlob(fileName, new Blob([doc.markdown], { type: 'text/markdown;charset=utf-8' }))
+    if (doc.excerpt) {
+      setNotice({
+        kind: 'success',
+        text: `Sitzungsvorlage „${fileName}“ für den Ausschnitt erzeugt (Download-Ordner des Browsers). Das gilt nicht als Sicherung des Gesamtstands.`,
+      })
+      return
+    }
     setSaved({ board, meta })
     setNotice({ kind: 'success', text: `Sitzungsvorlage „${fileName}“ erzeugt (Download-Ordner des Browsers).` })
   }
 
-  /** Sichert den gesamten Datenstand (IST, SOLL, Pool und TOM) lokal als XML-Datei. */
-  const exportXml = () => {
-    if (!board) return
+  /** Sichert den Fokus-Teilbaum mit Funktionsblöcken und Pool-Personen als Teil-XML; der Gesamtstand gilt dadurch nicht als gesichert. */
+  const exportFocusXml = () => {
+    const focus = shown?.focus
+    if (!masterState || !focus) return
     try {
-      const fileName = xmlFileName(meta)
-      const xml = exportToXml({ meta, ist: board.ist, soll: board.soll, sollPool: board.sollPool, tom: board.tom })
+      const file = extractPartialXml(masterState, focus)
+      downloadBlob(file.fileName, new Blob([file.xml], { type: 'application/xml;charset=utf-8' }))
+      setNotice({
+        kind: file.notes.length > 0 ? 'warning' : 'success',
+        text:
+          `Teil-XML „${file.fileName}“ gesichert (Download-Ordner des Browsers): ${flattenTree(file.state.soll).length} Stellen im SOLL, ` +
+          `${file.state.tom.length} Funktionsblöcke, ${file.state.sollPool.length} Personen im Pool. Das gilt nicht als Sicherung des ` +
+          `Gesamtstands; „Teil-XML zusammenführen“ führt sie in den Gesamtstand zurück.${file.notes.length > 0 ? ` ${file.notes.join(' ')}` : ''}`,
+      })
+    } catch (error) {
+      console.error(error)
+      setNotice({
+        kind: 'error',
+        text: error instanceof Error ? error.message : 'Die Teil-XML konnte nicht erzeugt werden.',
+      })
+    }
+  }
+
+  /** Sichert den gesamten Datenstand (IST, SOLL, Pool und TOM) lokal als XML-Datei; unter einem Fokus auf Wunsch nur den Ausschnitt. */
+  const exportXml = () => {
+    if (!board || !masterState) return
+    if (exportScope === 'focus' && shown?.focus) {
+      exportFocusXml()
+      return
+    }
+    try {
+      const fileName = partialScope ? partialFileName(masterState) : xmlFileName(meta)
+      const xml = exportToXml(masterState)
       downloadBlob(fileName, new Blob([xml], { type: 'application/xml;charset=utf-8' }))
       setSaved({ board, meta })
       setNotice({
@@ -517,12 +720,13 @@ export default function App() {
   }
 
   const exportWord = async () => {
-    if (!board || !view || wordBusy) return
+    const data = exportData()
+    if (!data || wordBusy) return
     setWordBusy(true)
     try {
       // Die Word-Bibliothek ist groß und wird erst beim ersten Export nachgeladen.
       const { downloadWordDocument } = await import('./utils/wordExport.ts')
-      const fileName = await downloadWordDocument(board.ist, board.soll, view.diff, meta, board.tom)
+      const fileName = await downloadWordDocument(data.ist, data.soll, data.diff, data.meta, data.tom)
       setNotice({ kind: 'success', text: `Word-Datei „${fileName}“ erzeugt (Download-Ordner des Browsers).` })
     } catch (error) {
       console.error(error)
@@ -536,9 +740,9 @@ export default function App() {
   }
 
   const exportOutlookDraft = () => {
-    const markdown = currentMarkdown()
-    if (markdown === null) return
-    const fileName = downloadOutlookDraft(meta, markdown)
+    const doc = currentDocument()
+    if (doc === null) return
+    const fileName = downloadOutlookDraft(doc.meta, doc.markdown)
     setNotice({
       kind: 'success',
       text: `Outlook-Entwurf „${fileName}“ erzeugt (Download-Ordner des Browsers). Per Doppelklick in Outlook öffnen, Empfänger ergänzen und senden.`,
@@ -546,13 +750,107 @@ export default function App() {
   }
 
   const copyMail = async () => {
-    const markdown = currentMarkdown()
-    if (markdown === null) return
+    const doc = currentDocument()
+    if (doc === null) return
     try {
-      await copyFormattedEmailToClipboard(meta, markdown)
+      await copyFormattedEmailToClipboard(doc.meta, doc.markdown)
       setNotice({ kind: 'success', text: 'In Zwischenablage kopiert! In Outlook mit Strg+V in die Nachricht einfügen.' })
     } catch (error) {
       setNotice({ kind: 'error', text: error instanceof Error ? error.message : 'Kopieren war nicht möglich.' })
+    }
+  }
+
+  const expandAll = () => {
+    setIstCollapsed(NO_COLLAPSED)
+    setSollCollapsed(NO_COLLAPSED)
+  }
+
+  const collapseAll = () => {
+    if (!shown) return
+    setIstCollapsed(branchIds(shown.ist))
+    setSollCollapsed(branchIds(shown.soll))
+  }
+
+  /** Klappt nur die Äste auf, unter denen sich etwas geändert hat; alles andere wird zugeklappt. */
+  const expandChanged = () => {
+    if (!shown || !filterFacts) return
+    setIstCollapsed(collapsedExceptChanges(shown.ist, filterFacts.changedIds))
+    setSollCollapsed(collapsedExceptChanges(shown.soll, filterFacts.changedIds))
+  }
+
+  /** Fokussiert den Teilbaum der Stelle bzw. hebt den Fokus auf (`null`); ohne Fokus gibt es auch keinen Ausschnitt-Export mehr. */
+  const changeFocus = (nodeId: string | null) => {
+    setFocusId(nodeId)
+    if (nodeId === null) setExportScope('full')
+  }
+
+  /** Liest die gewählten Teil-XML-Dateien und öffnet den Dialog; unlesbare Dateien erscheinen dort mit ihrer Fehlermeldung. */
+  const openMergeFiles = async (event: ChangeEvent<HTMLInputElement>) => {
+    const selected = [...(event.target.files ?? [])]
+    event.target.value = ''
+    if (selected.length === 0) return
+    const files = await Promise.all(
+      selected.map(async (file): Promise<MergeFile> => {
+        try {
+          return { name: file.name, state: importFromXml(await file.text()) }
+        } catch (error) {
+          return { name: file.name, error: error instanceof Error ? error.message : 'Die Datei konnte nicht gelesen werden.' }
+        }
+      }),
+    )
+    setMergeFiles(files)
+  }
+
+  /** Übernimmt den geprüften Plan in einem einzigen Schritt, den „Rückgängig“ vollständig zurücknimmt. */
+  const confirmMerge = (plan: XmlMergePlan) => {
+    setMergeFiles(null)
+    if (!board || !masterState) return
+    try {
+      const next = applyMerge(board, applyXmlMerge(masterState, plan))
+      if (next === board) {
+        setNotice({ kind: 'success', text: 'Das Zusammenführen hat nichts geändert: Der Stand entspricht schon den Teilständen.' })
+        return
+      }
+      setBoard(next)
+      const count = plan.items.filter((item) => item.action !== 'skipped').length
+      const warnings = plan.conflicts.filter((conflict) => conflict.severity === 'warning').length
+      setNotice({
+        kind: warnings > 0 ? 'warning' : 'success',
+        text:
+          `${count} ${count === 1 ? 'Teilstand' : 'Teilstände'} zusammengeführt.` +
+          `${warnings > 0 ? ` ${warnings} ${warnings === 1 ? 'Warnung' : 'Warnungen'} bitte prüfen.` : ''} ` +
+          '„Rückgängig“ nimmt das Zusammenführen in einem Schritt zurück.',
+      })
+    } catch (error) {
+      console.error(error)
+      setNotice({ kind: 'error', text: error instanceof Error ? error.message : 'Das Zusammenführen war nicht möglich.' })
+    }
+  }
+
+  /** Speichert je gewähltem Bereich bzw. je gewählter Abteilung eine Teil-XML; der Gesamtstand bleibt unverändert. */
+  const confirmSplit = async (rootIds: string[]) => {
+    setSplitOpen(false)
+    if (!masterState) return
+    try {
+      const files = extractPartialXmls(masterState, rootIds)
+      for (const [index, file] of files.entries()) {
+        if (index > 0) await new Promise((resolve) => setTimeout(resolve, DOWNLOAD_GAP))
+        downloadBlob(file.fileName, new Blob([file.xml], { type: 'application/xml;charset=utf-8' }))
+      }
+      const notes = [...new Set(files.flatMap((file) => file.notes))]
+      setNotice({
+        kind: notes.length > 0 ? 'warning' : 'success',
+        text:
+          `${files.length} ${files.length === 1 ? 'Teil-XML-Datei' : 'Teil-XML-Dateien'} gesichert (Download-Ordner des Browsers). ` +
+          'Der Gesamtstand bleibt unverändert; „Teil-XML zusammenführen“ führt die bearbeiteten Teile wieder ein.' +
+          `${notes.length > 0 ? ` ${notes.join(' ')}` : ''}`,
+      })
+    } catch (error) {
+      console.error(error)
+      setNotice({
+        kind: 'error',
+        text: error instanceof Error ? error.message : 'Die Teil-XML-Dateien konnten nicht erzeugt werden.',
+      })
     }
   }
 
@@ -975,12 +1273,25 @@ export default function App() {
             <ExportButtons
               disabled={!board}
               wordBusy={wordBusy}
-              onPreview={() => setPreview(currentMarkdown())}
+              onPreview={() => setPreview(currentDocument()?.markdown ?? null)}
               onWord={exportWord}
               onOutlookDraft={exportOutlookDraft}
               onCopyMail={copyMail}
               onMarkdown={exportMarkdown}
               onXml={exportXml}
+              canSaveFocus={Boolean(shown?.focus)}
+              onFocusXml={exportFocusXml}
+              onSplitXml={() => setSplitOpen(true)}
+              onMergeXml={() => mergeInputRef.current?.click()}
+            />
+            <input
+              ref={mergeInputRef}
+              type="file"
+              multiple
+              accept=".xml,application/xml,text/xml"
+              className="hidden"
+              aria-label="Teil-XML-Dateien zum Zusammenführen wählen"
+              onChange={openMergeFiles}
             />
           </div>
         </div>
@@ -1047,7 +1358,7 @@ export default function App() {
           onLoadSample={loadSample}
         />
 
-        {board && view && (
+        {board && view && shown && (
           <>
             <section aria-label="Sitzungsdaten" className={`${CARD} grid gap-3 px-4 py-3 sm:grid-cols-2 xl:grid-cols-4`}>
               <label>
@@ -1083,9 +1394,20 @@ export default function App() {
               </label>
             </section>
 
+            {partialScope && <PartialNote scope={partialScope} />}
+
             <ViewTabs active={tab} onChange={setTab} capabilityCount={board.tom.length}>
               {tab === 'org' ? (
                 <>
+                  {shown.focus && (
+                    <FocusNote
+                      label={shown.focusLabel}
+                      subject="org"
+                      exportScope={exportScope}
+                      onExportScopeChange={setExportScope}
+                      onClear={() => changeFocus(null)}
+                    />
+                  )}
                   <SummaryBar
                     diff={view.diff}
                     staffReduction={view.staffReduction}
@@ -1134,19 +1456,48 @@ export default function App() {
                     </p>
                   </section>
 
+                  <TreeToolbar
+                    key={session}
+                    filter={filter}
+                    onFilterChange={setFilter}
+                    counts={
+                      shown.istFilter && shown.sollFilter
+                        ? {
+                            ist: { shown: shown.istFilter.matchCount, total: shown.istTotal },
+                            soll: { shown: shown.sollFilter.matchCount, total: shown.sollTotal },
+                          }
+                        : null
+                    }
+                    onExpandAll={expandAll}
+                    onCollapseAll={collapseAll}
+                    onExpandChanges={expandChanged}
+                    hasChanges={(filterFacts?.changedIds.size ?? 0) > 0}
+                    focusPath={shown.focusPath}
+                    onFocusCrumb={changeFocus}
+                  />
+
                   <div className="grid items-start gap-4 md:grid-cols-2">
                     <section className={CARD} aria-labelledby="ist-heading">
                       <header className="flex min-h-12 items-center gap-2 border-b border-slate-200 px-4 py-2">
                         <h2 id="ist-heading" className="shrink-0 text-sm font-bold">
                           IST-Organisation
                         </h2>
-                        <span className="truncate text-xs text-slate-500">{view.diff.summary.positionsOld} Stellen</span>
+                        <span className="truncate text-xs text-slate-500">
+                          {shown.focus
+                            ? `${shown.istTotal} von ${view.diff.summary.positionsOld} Stellen (Fokus)`
+                            : `${view.diff.summary.positionsOld} Stellen`}
+                        </span>
                         <div className="ml-auto flex shrink-0 gap-1.5">
                           <button
                             type="button"
                             className={BUTTON_SMALL}
                             onClick={() => setEditor({ side: 'ist', mode: 'create', managerId: null })}
-                            title="Neue Stelle im IST"
+                            disabled={shown.focus !== null}
+                            title={
+                              shown.focus !== null
+                                ? 'Unter einem Fokus nicht verfügbar: Fokus aufheben oder das Plus an einer Kachel nutzen'
+                                : 'Neue Stelle im IST'
+                            }
                           >
                             <Plus size={14} aria-hidden />
                             <span className="max-xl:sr-only">Neue Stelle</span>
@@ -1155,12 +1506,27 @@ export default function App() {
                       </header>
                       <div className="p-3">
                         <OrgTreeView
-                          tree={board.ist}
+                          tree={shown.ist}
                           departments={view.istDepartments}
                           findingsByNode={view.istFindings}
                           describe={view.describe}
                           editing={treeEditing('ist')}
-                          hint="Ausgangslage aufbauen oder korrigieren: Kacheln per Drag & Drop umhängen."
+                          hint={
+                            shown.focus
+                              ? 'Teilbaum im Fokus: Kacheln per Drag & Drop innerhalb des Teilbaums umhängen.'
+                              : 'Ausgangslage aufbauen oder korrigieren: Kacheln per Drag & Drop umhängen.'
+                          }
+                          collapsed={istCollapsed}
+                          onCollapsedChange={setIstCollapsed}
+                          filter={shown.istFilter}
+                          onFocus={changeFocus}
+                          focusRootId={shown.focus}
+                          showRootDrop={shown.focus === null}
+                          emptyText={
+                            shown.focus !== null && shown.ist.length === 0
+                              ? 'Die fokussierte Stelle gibt es im IST nicht (neue Stelle im SOLL).'
+                              : undefined
+                          }
                         />
                       </div>
                     </section>
@@ -1170,13 +1536,22 @@ export default function App() {
                         <h2 id="soll-heading" className="shrink-0 text-sm font-bold">
                           SOLL-Organisation
                         </h2>
-                        <span className="truncate text-xs text-slate-500">{view.diff.summary.positionsNew} Stellen</span>
+                        <span className="truncate text-xs text-slate-500">
+                          {shown.focus
+                            ? `${shown.sollTotal} von ${view.diff.summary.positionsNew} Stellen (Fokus)`
+                            : `${view.diff.summary.positionsNew} Stellen`}
+                        </span>
                         <div className="ml-auto flex shrink-0 gap-1.5">
                           <button
                             type="button"
                             className={BUTTON_SMALL}
                             onClick={() => setEditor({ side: 'soll', mode: 'create', managerId: null })}
-                            title="Neue Stelle im SOLL"
+                            disabled={shown.focus !== null}
+                            title={
+                              shown.focus !== null
+                                ? 'Unter einem Fokus nicht verfügbar: Fokus aufheben oder das Plus an einer Kachel nutzen'
+                                : 'Neue Stelle im SOLL'
+                            }
                           >
                             <Plus size={14} aria-hidden />
                             <span className="max-xl:sr-only">Neue Stelle</span>
@@ -1185,13 +1560,28 @@ export default function App() {
                       </header>
                       <div className="p-3">
                         <OrgTreeView
-                          tree={board.soll}
+                          tree={shown.soll}
                           departments={view.sollDepartments}
                           findingsByNode={view.sollFindings}
                           describe={view.describe}
                           governanceByNode={view.governanceByNode}
                           editing={treeEditing('soll')}
-                          hint="Kacheln per Drag & Drop umhängen; Personen ohne Stelle kommen in den Mitarbeiter-Pool."
+                          hint={
+                            shown.focus
+                              ? 'Teilbaum im Fokus: Kacheln per Drag & Drop innerhalb des Teilbaums umhängen; Personen ohne Stelle kommen in den Mitarbeiter-Pool.'
+                              : 'Kacheln per Drag & Drop umhängen; Personen ohne Stelle kommen in den Mitarbeiter-Pool.'
+                          }
+                          collapsed={sollCollapsed}
+                          onCollapsedChange={setSollCollapsed}
+                          filter={shown.sollFilter}
+                          onFocus={changeFocus}
+                          focusRootId={shown.focus}
+                          showRootDrop={shown.focus === null}
+                          emptyText={
+                            shown.focus !== null && shown.soll.length === 0
+                              ? 'Die fokussierte Stelle gibt es im SOLL nicht (Stelle entfällt).'
+                              : undefined
+                          }
                         />
                         <PoolPanel
                           pool={board.sollPool}
@@ -1211,26 +1601,37 @@ export default function App() {
                 </>
               ) : (
                 tomView && (
-                  <TomDesigner
-                    tom={board.tom}
-                    summary={tomView.summary}
-                    heads={tomView.heads}
-                    alert={tomView.alert}
-                    unbalancedNames={tomView.unbalancedNames}
-                    staleIds={tomView.staleIds}
-                    gradeOptions={view.gradeOptions}
-                    locationOptions={view.locationOptions}
-                    canUndo={board.past.length > 0}
-                    applied={applied?.board === board ? applied.notice : null}
-                    onUndo={undo}
-                    onDerive={deriveTom}
-                    onAdd={addCapability}
-                    onChange={editCapability}
-                    onRemove={removeCapability}
-                    onApply={applyTomPlan}
-                    onDismissApplied={() => setApplied(null)}
-                    onShowOrg={() => setTab('org')}
-                  />
+                  <>
+                    {shown.focus && (
+                      <FocusNote
+                        label={shown.focusLabel}
+                        subject="tom"
+                        exportScope={exportScope}
+                        onExportScopeChange={setExportScope}
+                        onClear={() => changeFocus(null)}
+                      />
+                    )}
+                    <TomDesigner
+                      tom={board.tom}
+                      summary={tomView.summary}
+                      heads={tomView.heads}
+                      alert={tomView.alert}
+                      unbalancedNames={tomView.unbalancedNames}
+                      staleIds={tomView.staleIds}
+                      gradeOptions={view.gradeOptions}
+                      locationOptions={view.locationOptions}
+                      canUndo={board.past.length > 0}
+                      applied={applied?.board === board ? applied.notice : null}
+                      onUndo={undo}
+                      onDerive={deriveTom}
+                      onAdd={addCapability}
+                      onChange={editCapability}
+                      onRemove={removeCapability}
+                      onApply={applyTomPlan}
+                      onDismissApplied={() => setApplied(null)}
+                      onShowOrg={() => setTab('org')}
+                    />
+                  </>
                 )
               )}
             </ViewTabs>
@@ -1242,6 +1643,12 @@ export default function App() {
       {renderFillDialog()}
       {renderReleaseDialog()}
       {renderAssignDialog()}
+      {mergeFiles !== null && masterState && (
+        <MergeDialog master={masterState} files={mergeFiles} onConfirm={confirmMerge} onClose={() => setMergeFiles(null)} />
+      )}
+      {splitOpen && masterState && (
+        <SplitDialog state={masterState} onConfirm={confirmSplit} onClose={() => setSplitOpen(false)} />
+      )}
       {preview !== null && <DocumentViewerModal meta={meta} markdown={preview} onClose={() => setPreview(null)} />}
     </div>
   )

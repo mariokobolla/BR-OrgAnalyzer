@@ -57,8 +57,9 @@ Quelltext und Beispieldaten sind dann für alle einsehbar.
    „Rückgängig“ gilt für IST, SOLL und Pool.
 4. **Sichern:** „Markdown (.md)“ lädt die Beschlussvorlage samt Datenstand herunter (Download-Ordner des
    Browsers); „XML speichern (.xml)“ sichert denselben Datenstand ohne Vorlagentext als
-   [XML-Datei](#aufbau-der-xml-datei). Für die revisionssichere Ablage die Datei in ein eigenes, nicht öffentliches
-   Git-Repository legen und committen – nicht in dieses.
+   [XML-Datei](#aufbau-der-xml-datei). Große Organisationen lassen sich über das Menü „Teil-XML“ in Teilbäume
+   [zerlegen und wieder zusammenführen](#große-organisationen-1000-stellen-und-mehr-suche-fokus-teil-xml). Für die
+   revisionssichere Ablage die Datei in ein eigenes, nicht öffentliches Git-Repository legen und committen – nicht in dieses.
 5. **Weitergeben:** die Vorlage drucken, als PDF oder Word-Datei ausgeben oder per Outlook verschicken,
    siehe [Exportformate](#exportformate).
 6. **Wieder öffnen:** „Vorlage öffnen (.md)“ oder „XML öffnen (.xml)“ stellt IST, SOLL, Pool, TOM und Sitzungsdaten
@@ -292,6 +293,78 @@ aber mit zwei geteilten Stellen: `ZV04` (60 % + 40 %) und `ZV08` (80 % + 20 %). 
 Im Standardmodus liegen die 9 Köpfe der beiden betroffenen Blöcke im Pool, gegenüber 3 Vakanzen; bei „Bestand vorläufig
 fortschreiben“ wären nach der Listenreihenfolge von den 2,0 FTE Abbau 3 Personen betroffen, von den 2,0 FTE Übergang 2.
 
+### Große Organisationen (1.000 Stellen und mehr): Suche, Fokus, Teil-XML
+
+Bei vielen Stellen helfen die Leiste über den Bäumen, der Fokus auf einen Teilbaum und das Zerlegen des Datenstands in
+Teil-XML-Dateien, die sich später wieder zusammenführen lassen.
+
+**Erste Anzeige:** Ab 250 Stellen klappen die Bäume beim Laden nur zum Teil auf. Es erscheinen die obersten Ebenen, höchstens
+etwa 150 Kacheln je Baum (bei 1.010 Stellen in drei Ebenen die Bereiche und Abteilungen); die Meldung nach dem Laden weist
+darauf hin. „Alles aufklappen“ öffnet alles, bei 1.000 Stellen dauert das einen Moment.
+
+**Suche und Filter:** Die Leiste über den Bäumen wirkt auf IST und SOLL zugleich.
+
+- *Live-Suche* nach Name, Personalnummer (bei geteilten Stellen jede Person), Stellen-ID, Stellenbezeichnung und Abteilung.
+  Mehrere Wörter müssen alle vorkommen; Groß-/Kleinschreibung, Umlaute („Müller“ findet „Mueller“) und Akzente spielen keine
+  Rolle. Das Tippen bleibt flüssig, der Filter folgt im Hintergrund.
+- *Filter:* **Alle**; **Nur Änderungen (§ 99 / § 93 / Wegfall / Zugang)** zeigt Stellen, an deren Kachel ein Prüfpunkt hängt (die
+  Führungsspanne zählt nicht als Änderung); **Nur BR-Zuständig**; **Nur Governance-/OBS-Konflikte** zeigt Stellen mit Befund zur
+  Kompetenzordnung (Buch-Symbol) oder zur Regelungsabrede. Filter und Suche gelten zusammen. Die Befunde gelten für beide Bäume
+  nach Stellen-ID, so dass das IST die Gegenstücke der geänderten Stellen des SOLL zeigt.
+- *Der Weg zum Treffer bleibt sichtbar:* Führungskräfte über einem Treffer erscheinen gedimmt („Führungskraft eines Treffers“),
+  wenn sie selbst nicht zum Filter gehören. Jede Kachel nennt, wie viele Unterstellte der Filter ausblendet. Beim Filtern
+  stehen alle Treffer aufgeklappt, Auf- und Zuklappen ruht dann. Die Leiste nennt die Treffer je Baum; „Filter zurücksetzen“
+  hebt alles auf.
+
+**Baum-Steuerung:** *Alles aufklappen*, *Alles zuklappen* und *Nur geänderte Äste aufklappen* (alles zu, außer den Ästen, unter
+denen sich etwas geändert hat) wirken auf beide Bäume.
+
+**Auf Teilbaum fokussieren:** Jede Kachel mit Unterstellten hat ein Fokus-Symbol. Danach zeigen beide Bäume nur diesen
+Teilbaum; darüber steht der Pfad „Gesamtbank › Bereich › Abteilung“, jeder Schritt springt dorthin zurück, „Fokus aufheben“
+zeigt wieder alles. Unter dem Fokus entfallen die Ablage „oberste Ebene“ und „Neue Stelle“ im Kopf der Bäume (das Plus an den
+Kacheln bleibt). Live-Erkennung, Prüfpunkte, der Schwellenwert nach § 111 BetrVG, Governance und TOM beziehen sich **weiterhin
+auf die gesamte Organisation**; ein Hinweis über Live-Erkennung und TOM-Designer nennt den Fokus. Dort stellt man auch ein, was
+die Exporte enthalten: *Gesamtstand* (Voreinstellung) oder *Fokus-Ausschnitt*. Im Ausschnitt enthalten Druckvorschau, Word,
+Outlook, Markdown und XML nur den Teilbaum samt zugehörigen Funktionsblöcken und Pool-Personen; die Prüfpunkte und Schwellenwerte
+rechnen dann nur über den Teilbaum, und Titel und Dateiname tragen den Zusatz „Ausschnitt“. Das Speichern eines Ausschnitts gilt
+nicht als Sicherung des Gesamtstands. Hebt man den Fokus auf, gilt wieder der Gesamtstand.
+
+**Teil-XML:** Das Menü **Teil-XML** in der Kopfzeile bietet drei Wege:
+
+- *Fokus-Teilbaum speichern* schneidet den fokussierten Teilbaum als `BR-OrgBoard_Teil_<Abteilung>_<Datum>.xml` heraus: IST und
+  SOLL des Teilbaums, die zugehörigen Funktionsblöcke (alle ihre IST-Stellen liegen im Teilbaum, ersatzweise nach Abteilung;
+  ein Block, der darüber hinausreicht, bleibt im Gesamtstand und wird gemeldet) und die Personen im Pool, deren bisherige
+  Stelle im Teilbaum lag. Das Element `<scope>` hält fest, welcher Teilbaum es ist und wo er hängt, siehe
+  [Aufbau der XML-Datei](#aufbau-der-xml-datei).
+- *Nach Bereichen/Abteilungen zerlegen …* wählt eine Ebene des Organigramms (1 = oberste) und darin die Teilbäume; je gewähltem
+  Teilbaum entsteht eine Datei. Der Gesamtstand bleibt unverändert, Stellen oberhalb der gewählten Ebene gehören zu keinem
+  Teilstand. Der Browser lädt die Dateien nacheinander herunter und fragt eventuell einmalig, ob das erlaubt ist.
+- *Teil-XML zusammenführen (Merge) …* führt eine oder mehrere Teil-XML-Dateien (gleichzeitig wählbar) in den geöffneten Stand
+  zurück. Der Dialog plant zuerst, ohne etwas zu ändern: Er nennt je Datei, was ersetzt, hinzugefügt oder entfernt wird (Stellen
+  in SOLL und IST, Funktionsblöcke, Pool), und listet erkannte Konflikte als Fehler (sie sperren „Zusammenführen“), Warnungen
+  und Hinweise. Erst „Zusammenführen“ übernimmt; „Rückgängig“ nimmt es in einem einzigen Schritt zurück.
+
+Ein mit „XML öffnen“ geöffneter Teilstand zeigt den Hinweis „Teilstand geöffnet“: Prüfpunkte und Schwellenwerte gelten dann nur
+für den Ausschnitt. „XML speichern“ behält den Umfang.
+
+**Regeln beim Zusammenführen:**
+
+- Jeder Teilstand ersetzt genau den Teilbaum seiner Wurzel im SOLL; andere Abteilungen bleiben unberührt. Der Teilbaum behält
+  seinen Platz im Gesamtstand (Führungskraft, Reihenfolge); hing er im Teilstand woanders, nennt der Dialog das als Hinweis.
+- Das **IST** bleibt, wie es ist; auf Wunsch („Auch das IST der Teilbäume ersetzen“) ersetzt es der Teilstand. Ein neuer
+  Teilbaum bringt sein IST immer mit.
+- Gibt es die Wurzel im Gesamtstand nicht (neuer Teilbaum), hängt sie unter `anchorParentId`. Fehlt auch diese Führungskraft
+  (z. B. gelöscht), hängt der Teilbaum auf oberster Ebene ein (Warnung) oder wird übersprungen (Auswahl im Dialog). Fehlt
+  umgekehrt die Wurzel im Teilstand, entfällt der Teilbaum im Gesamtstand (Warnung).
+- **Funktionsblöcke und Pool** des Teilbaums ersetzt der Teilstand, die übrigen bleiben. Wer danach auf einer Stelle sitzt,
+  verlässt den Pool (Warnung).
+- **Fehler** (sperren das Zusammenführen): dieselbe Personalnummer auf mehreren Stellen (zwischen zwei Teilständen oder mit dem
+  Rest des Gesamtstands, auch bei geteilten Stellen), sich überschneidende Teilbäume, eine Datei ohne `<scope type="partial">`
+  und, nur bei ausgeschalteter Neuvergabe, kollidierende Kennungen.
+- **Kollidierende neue Kennungen** sind der Normalfall: Jeder Teilstand zählt neue Stellen- und Funktionsblock-Kennungen für sich
+  weiter, so dass zweimal `P011` entsteht. Sie werden standardmäßig automatisch neu vergeben (Hinweis im Dialog; Unterstellungen,
+  Pool und TOM-Quellen ziehen mit). Die Stellen im eigenen Teilbaum behalten ihre Kennung.
+
 ## Exportformate
 
 Alle Formate entstehen im Browser. Bis auf die XML-Datei zeigen sie dieselbe Beschlussvorlage.
@@ -304,6 +377,7 @@ Alle Formate entstehen im Browser. Bis auf die XML-Datei zeigen sie dieselbe Bes
 | Outlook → Als Mail kopieren | Formatierte Vorlage in der Zwischenablage, mit Strg+V in eine geöffnete Nachricht einfügen      | Antwort oder vorhandene Nachricht     |
 | Markdown (.md)              | Vorlage mit vollständigem Datenstand                                                            | Ablage in Git, späteres Bearbeiten    |
 | XML speichern (.xml)        | Gesamter Datenstand (IST, SOLL, Pool, TOM) ohne Vorlagentext, siehe [Aufbau der XML-Datei](#aufbau-der-xml-datei) | Sicherung, Austausch zwischen Rechnern |
+| Teil-XML (Menü)             | Teilstand eines Teilbaums (Fokus oder je Bereich/Abteilung) bzw. Zusammenführen von Teilständen, siehe [Große Organisationen](#große-organisationen-1000-stellen-und-mehr-suche-fokus-teil-xml) | Bearbeiten großer Organisationen in Teilen |
 
 - **Nur die Markdown- und die XML-Datei lassen sich wieder öffnen.** Die anderen Formate sind Ausgaben. Solange der
   aktuelle Stand nicht als Markdown oder XML gesichert ist, warnt der Browser beim Schließen der Seite.
@@ -533,6 +607,7 @@ und mit Attributnamen statt Werten:
 ```xml
 <brOrgBoard formatVersion="2" createdAt="2026-03-02">
   <meta> <titel/> <fachbereich/> <sitzungsdatum/> <top/> </meta>
+  <scope type="partial" rootId anchorParentId department/>   <!-- nur in Teil-XML -->
   <istOrg>  <node id personnelNumber name title grade location department isInternal fte positionCapacity structureRole> … </node> </istOrg>
   <tom>     <capability id name department location targetGrade istFte sollKeepFte sollTransferFte sollCutFte sollNewFte>
               <source id/> … <rationale>Text</rationale> </capability> </tom>
@@ -546,6 +621,12 @@ und mit Attributnamen statt Werten:
 - **Mehrere Personen je Stelle (n:1):** Sie stehen als `<occupant name personnelNumber fte isInternal/>` unter dem `<node>`,
   eine abweichende Kapazität der Planstelle als Attribut `positionCapacity`. Bei genau einer Person bleibt es bei den
   Attributen am `<node>`; das `formatVersion` bleibt 2, ältere Dateien lassen sich unverändert öffnen.
+- **Teilstand (Teil-XML):** `<scope type="partial" rootId anchorParentId department/>` steht nach `<meta>` und nur in Dateien
+  aus „Fokus-Teilbaum speichern“ bzw. „Nach Bereichen/Abteilungen zerlegen“. `rootId` nennt die Wurzel des Teilbaums,
+  `anchorParentId` ihre Führungskraft im Gesamtstand (fehlt bei einer Wurzel auf oberster Ebene), `department` die wirksame
+  Abteilung. Die Wurzel steht in den Bäumen ganz oben und behält ihre Abteilung ausdrücklich. Ohne `<scope>` (oder mit
+  `type="full"`) gilt die Datei als Gesamtstand; ältere Dateien lassen sich unverändert öffnen und das `formatVersion` bleibt 2.
+  `type` muss `full` oder `partial` sein, ein Teilstand braucht `rootId`.
 - **Prüfung beim Öffnen:** Eine leere oder ungültige Datei, ein falsches Wurzelelement, ein nicht unterstütztes
   `formatVersion`, ein fehlender Abschnitt `istOrg` oder `sollOrg`, ungültige Werte (z. B. Grade, Stellenanteil,
   negative FTE) und eine `DOCTYPE`- oder `ENTITY`-Deklaration (Schutz vor Entitätsbomben) führen zu einer
@@ -575,6 +656,8 @@ und mit Attributnamen statt Werten:
 | Stellenanteil (FTE): Rechnen, Eingabe, Anzeige | [fte.ts](./src/utils/fte.ts)                                        |
 | Mehrere Personen je Stelle (n:1): Kapazität, Köpfe, Teilvakanz | [occupancy.ts](./src/utils/occupancy.ts)                |
 | XML-Datei: Export, Import, Dateiname       | [xmlSerialization.ts](./src/utils/xmlSerialization.ts)                  |
+| Teil-XML: Herausschneiden, Zerlegen nach Ebenen, Zusammenführen, Konfliktprüfung | [xmlMerge.ts](./src/utils/xmlMerge.ts)         |
+| Große Organisationen: Suche, Filtermodi, Fokus-Pfad, Auf-/Zuklappen, erste Anzeige (`LARGE_TREE`, `INITIAL_TILES`) | [treeFilter.ts](./src/utils/treeFilter.ts) |
 | Beispiele der Oberfläche (PWM, Musterfälle § 613a und Teilzeit) | [sampleData.ts](./src/sampleData.ts)                |
 | Formulierungen der Prüfhinweise            | [findingText.ts](./src/utils/findingText.ts)                            |
 | Inhalt und Texte der Beschlussvorlage      | [meetingDocument.ts](./src/utils/meetingDocument.ts), gilt für alle Formate |

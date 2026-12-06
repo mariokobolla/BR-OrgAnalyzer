@@ -1,5 +1,5 @@
-import { useState, type DragEvent } from 'react'
-import { BookOpen, ChevronDown, ChevronRight, MapPin, Pencil, Plus, Trash2, UserMinus, UserPlus } from 'lucide-react'
+import { useMemo, useState, type DragEvent } from 'react'
+import { BookOpen, ChevronDown, ChevronRight, Focus, MapPin, Pencil, Plus, Trash2, UserMinus, UserPlus } from 'lucide-react'
 import type { DiffFinding, EmployeeNode, GovernanceFinding, OrgTree } from '../types.ts'
 import { LOCATION_LABELS, displayName } from '../utils/betrvg.ts'
 import type { FindingText } from '../utils/findingText.ts'
@@ -7,6 +7,7 @@ import { formatFte, formatPercent } from '../utils/fte.ts'
 import { SEVERITY_LABELS } from '../utils/governanceCheck.ts'
 import { occupancyOf, occupantName } from '../utils/occupancy.ts'
 import { flattenTree } from '../utils/tree.ts'
+import { hiddenCounts, isShownByFilter, type TreeFilterResult } from '../utils/treeFilter.ts'
 import { FINDING_STYLES, OUTSIDE_BADGE, tileStyle } from './findingStyles.ts'
 import { BUTTON_SMALL, ICON_BUTTON, TAG } from './ui.ts'
 
@@ -64,6 +65,22 @@ interface OrgTreeViewProps {
   editing?: TreeEditing
   /** Hinweis in der Zeile über dem Baum, solange nichts gezogen wird */
   hint?: string
+  /** IDs der zugeklappten Stellen; der Aufrufer verwaltet sie, damit „Alles auf-/zuklappen“ beide Bäume erreicht */
+  collapsed: ReadonlySet<string>
+  onCollapsedChange: (collapsed: ReadonlySet<string>) => void
+  /**
+   * Ergebnis von Suche und Filter: Treffer erscheinen normal, ihre Führungskräfte gedimmt, alles andere entfällt. Solange
+   * es gesetzt ist, stehen alle Treffer aufgeklappt (der Zustand von `collapsed` bleibt erhalten, gilt aber erst danach wieder).
+   */
+  filter?: TreeFilterResult | null
+  /** „Auf Teilbaum fokussieren“ an Stellen mit Unterstellten; ohne diese Angabe gibt es die Schaltfläche nicht */
+  onFocus?: (nodeId: string) => void
+  /** Wurzel des aktiven Fokus: An ihr entfällt die Schaltfläche */
+  focusRootId?: string | null
+  /** Ablage „oberste Ebene“ anbieten (Standard); unter einem Fokus gibt es keine oberste Ebene zum Ablegen */
+  showRootDrop?: boolean
+  /** Text, wenn der gezeigte Baum leer ist; sonst der Standardtext zu „Noch keine Stellen“ bzw. „Keine Treffer“ */
+  emptyText?: string
 }
 
 const NO_FINDINGS: readonly DiffFinding[] = []
@@ -87,8 +104,22 @@ function GovernanceMark({ findings }: { findings: readonly GovernanceFinding[] }
   )
 }
 
-export function OrgTreeView({ tree, departments, findingsByNode, describe, governanceByNode, editing, hint }: OrgTreeViewProps) {
-  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set())
+export function OrgTreeView({
+  tree,
+  departments,
+  findingsByNode,
+  describe,
+  governanceByNode,
+  editing,
+  hint,
+  collapsed,
+  onCollapsedChange,
+  filter = null,
+  onFocus,
+  focusRootId = null,
+  showRootDrop = true,
+  emptyText,
+}: OrgTreeViewProps) {
   const [dragId, setDragId] = useState<string | null>(null)
   /** Gezogene Person einer geteilten Stelle (Position unter den Besetzungen von `dragId`); null = ganze Kachel */
   const [dragOccupant, setDragOccupant] = useState<number | null>(null)
@@ -96,14 +127,16 @@ export function OrgTreeView({ tree, departments, findingsByNode, describe, gover
   const fill = editing?.fill
   const pool = editing?.pool
   const draggedPerson = pool?.draggedPerson ?? null
+  /** Je angezeigter Stelle die Zahl der durch den Filter ausgeblendeten Unterstellten */
+  const hiddenByFilter = useMemo(() => (filter ? hiddenCounts(tree, filter) : null), [tree, filter])
 
-  const setExpanded = (id: string, expanded: boolean) =>
-    setCollapsed((current) => {
-      const next = new Set(current)
-      if (expanded) next.delete(id)
-      else next.add(id)
-      return next
-    })
+  const setExpanded = (id: string, expanded: boolean) => {
+    if (collapsed.has(id) === !expanded) return
+    const next = new Set(collapsed)
+    if (expanded) next.delete(id)
+    else next.add(id)
+    onCollapsedChange(next)
+  }
 
   const endDrag = () => {
     setDragId(null)
@@ -164,8 +197,13 @@ export function OrgTreeView({ tree, departments, findingsByNode, describe, gover
   const renderNode = (node: EmployeeNode) => {
     const findings = findingsByNode.get(node.id) ?? NO_FINDINGS
     const governance = governanceByNode?.get(node.id) ?? NO_GOVERNANCE
-    const hasChildren = node.children.length > 0
-    const isCollapsed = collapsed.has(node.id)
+    // Beim Filtern erscheinen nur Treffer und ihre Führungskräfte; alle Treffer stehen aufgeklappt.
+    const children = filter ? node.children.filter((child) => isShownByFilter(filter, child.id)) : node.children
+    const hasChildren = children.length > 0
+    const isCollapsed = filter === null && collapsed.has(node.id)
+    /** Führungskraft eines Treffers, die selbst nicht zum Filter passt: gedimmt */
+    const context = filter?.context.has(node.id) === true
+    const hiddenBelow = hiddenByFilter?.get(node.id) ?? 0
     const occupancy = occupancyOf(node)
     const vacant = occupancy.headcount === 0
     /** Mehrere Personen teilen sich die Stelle (n:1): Jede steht in einer eigenen Zeile. */
@@ -189,6 +227,7 @@ export function OrgTreeView({ tree, departments, findingsByNode, describe, gover
       <li key={node.id}>
         <div
           data-node-id={node.id}
+          data-filter-role={filter ? (context ? 'context' : 'match') : undefined}
           draggable={editing !== undefined}
           onDragStart={
             editing &&
@@ -207,6 +246,7 @@ export function OrgTreeView({ tree, departments, findingsByNode, describe, gover
             tileStyle(findings, node.isBrRelevant),
             editing ? 'cursor-grab active:cursor-grabbing' : '',
             dragId === node.id && dragOccupant === null ? 'opacity-50' : '',
+            context ? 'opacity-60' : '',
             acceptsPerson ? 'outline-2 outline-dashed outline-emerald-600' : '',
             occupancy.overbookedFte > 0 ? 'border-red-500' : '',
             dropTarget?.managerId === node.id
@@ -219,10 +259,12 @@ export function OrgTreeView({ tree, departments, findingsByNode, describe, gover
           {hasChildren ? (
             <button
               type="button"
-              className={`${ICON_BUTTON} shrink-0`}
+              className={`${ICON_BUTTON} shrink-0 disabled:cursor-default disabled:hover:bg-transparent`}
               onClick={() => setExpanded(node.id, isCollapsed)}
+              disabled={filter !== null}
               aria-expanded={!isCollapsed}
               aria-label={`Unterstellte Stellen von ${node.id} ${isCollapsed ? 'einblenden' : 'ausblenden'}`}
+              title={filter ? 'Beim Filtern stehen alle Treffer aufgeklappt' : undefined}
             >
               {isCollapsed ? <ChevronRight size={16} /> : <ChevronDown size={16} />}
             </button>
@@ -305,6 +347,13 @@ export function OrgTreeView({ tree, departments, findingsByNode, describe, gover
               {department && <span className="text-slate-500"> · {department}</span>}
               {isCollapsed && (
                 <span className="text-slate-500"> · {flattenTree(node.children).length} unterstellte Stellen ausgeblendet</span>
+              )}
+              {context && <span className="text-slate-500"> · Führungskraft eines Treffers</span>}
+              {hiddenBelow > 0 && (
+                <span className="text-slate-500">
+                  {' '}
+                  · {hiddenBelow} {hiddenBelow === 1 ? 'Stelle' : 'Stellen'} durch Filter ausgeblendet
+                </span>
               )}
             </p>
 
@@ -427,54 +476,70 @@ export function OrgTreeView({ tree, departments, findingsByNode, describe, gover
             )}
           </div>
 
-          {editing && (
+          {(editing || (onFocus && node.children.length > 0 && node.id !== focusRootId)) && (
             <div className="flex shrink-0 items-center">
-              <button
-                type="button"
-                className={ICON_BUTTON}
-                onClick={() => {
-                  setExpanded(node.id, true)
-                  editing.onAdd(node.id)
-                }}
-                aria-label={`Neue Stelle unter ${node.id}`}
-                title="Neue unterstellte Stelle"
-              >
-                <Plus size={15} />
-              </button>
-              <button
-                type="button"
-                className={ICON_BUTTON}
-                onClick={() => editing.onEdit(node.id)}
-                aria-label={`${node.id} bearbeiten`}
-                title="Bearbeiten"
-              >
-                <Pencil size={14} />
-              </button>
-              <button
-                type="button"
-                className={ICON_BUTTON}
-                onClick={() => editing.onRemove(node.id)}
-                aria-label={`${node.id} entfernen`}
-                title="Stelle entfernen"
-              >
-                <Trash2 size={14} />
-              </button>
+              {onFocus && node.children.length > 0 && node.id !== focusRootId && (
+                <button
+                  type="button"
+                  className={ICON_BUTTON}
+                  onClick={() => onFocus(node.id)}
+                  aria-label={`Auf Teilbaum von ${node.id} fokussieren`}
+                  title="Auf Teilbaum fokussieren"
+                >
+                  <Focus size={14} />
+                </button>
+              )}
+              {editing && (
+                <>
+                  <button
+                    type="button"
+                    className={ICON_BUTTON}
+                    onClick={() => {
+                      setExpanded(node.id, true)
+                      editing.onAdd(node.id)
+                    }}
+                    aria-label={`Neue Stelle unter ${node.id}`}
+                    title="Neue unterstellte Stelle"
+                  >
+                    <Plus size={15} />
+                  </button>
+                  <button
+                    type="button"
+                    className={ICON_BUTTON}
+                    onClick={() => editing.onEdit(node.id)}
+                    aria-label={`${node.id} bearbeiten`}
+                    title="Bearbeiten"
+                  >
+                    <Pencil size={14} />
+                  </button>
+                  <button
+                    type="button"
+                    className={ICON_BUTTON}
+                    onClick={() => editing.onRemove(node.id)}
+                    aria-label={`${node.id} entfernen`}
+                    title="Stelle entfernen"
+                  >
+                    <Trash2 size={14} />
+                  </button>
+                </>
+              )}
             </div>
           )}
         </div>
 
         {hasChildren && !isCollapsed && (
-          <ul className="mt-1.5 ml-3 space-y-1.5 border-l-2 border-slate-200 pl-3">{node.children.map(renderNode)}</ul>
+          <ul className="mt-1.5 ml-3 space-y-1.5 border-l-2 border-slate-200 pl-3">{children.map(renderNode)}</ul>
         )}
       </li>
     )
   }
 
   const isRootTarget = dropTarget !== null && dropTarget.managerId === null
+  const roots = filter ? tree.filter((node) => isShownByFilter(filter, node.id)) : tree
 
   return (
     <div className="space-y-2">
-      {editing ? (
+      {editing && showRootDrop ? (
         <div
           {...dropHandlers(null)}
           className={[
@@ -491,14 +556,16 @@ export function OrgTreeView({ tree, departments, findingsByNode, describe, gover
             : (hint ?? 'Kacheln per Drag & Drop umhängen.')}
         </div>
       ) : (
-        <div className="flex h-8 items-center px-2.5 text-xs text-slate-500">{hint ?? 'Nur zur Ansicht.'}</div>
+        <div className="flex h-8 items-center px-2.5 text-xs text-slate-500">
+          {hint ?? (editing ? 'Kacheln per Drag & Drop umhängen.' : 'Nur zur Ansicht.')}
+        </div>
       )}
-      {tree.length === 0 && (
+      {roots.length === 0 && (
         <p className="rounded-md border border-dashed border-slate-300 px-3 py-4 text-center text-xs text-slate-500">
-          Noch keine Stellen. Mit „Neue Stelle“ beginnen.
+          {emptyText ?? (tree.length === 0 ? 'Noch keine Stellen. Mit „Neue Stelle“ beginnen.' : 'Keine Stelle erfüllt Suche und Filter.')}
         </p>
       )}
-      <ul className="space-y-1.5">{tree.map(renderNode)}</ul>
+      <ul className="space-y-1.5">{roots.map(renderNode)}</ul>
     </div>
   )
 }
