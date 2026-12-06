@@ -24,8 +24,10 @@ import { effectiveDepartments, flattenTree, indexTree } from './tree.ts'
  * Strukturrolle der Stellen (Bereichs-, Abteilungs-, Gruppen-, Team-/Sachgebietsleitung, Fachstruktur, Vorstand): Sie
  * steht im Datensatz oder wird aus der Stellenbezeichnung erkannt (siehe structureRole.ts). Ist sie unbekannt, bleibt es
  * bei Näherungen: Die oberste Ebene des Organigramms gilt als Bereichsleitung, die Stufe ergibt sich aus dem Grade,
- * Führungsstruktur aus unterstellten Stellen. Zentral-, Stabs- und Spezialisteneinheiten sowie AT-Stellen werden an
- * Stellenbezeichnung, Abteilung und Grade erkannt (Muster unten).
+ * Führungsstruktur aus unterstellten Stellen. Die Passung der Rolle zur Ebene der Führungskraft (Regel
+ * `BERICHTSLINIE_EBENE`) gilt nur, wenn beide Rollen bekannt sind. Die Rolle einer Stelle ändert sich beim Umhängen nie von
+ * selbst: Eine Abweichung bleibt sichtbar, statt stillschweigend überschrieben zu werden. Zentral-, Stabs- und
+ * Spezialisteneinheiten sowie AT-Stellen werden an Stellenbezeichnung, Abteilung und Grade erkannt (Muster unten).
  */
 
 /** Höchstzahl disziplinarisch-fachlicher Führungsebenen unter dem Vorstand: Bereichs-, Abteilungs- und Gruppenleitung. */
@@ -53,12 +55,17 @@ export const GOVERNANCE_RULES: Readonly<Record<GovernanceRuleId, { severity: Gov
   BERICHTSLINIE_GLEICHE_STUFE: { severity: 'warning', source: 'Ziff. 5.2.4 Kompetenzordnung' },
   BERICHTSLINIE_FACHSTRUKTUR: { severity: 'warning', source: 'Ziff. 5.2.4 Kompetenzordnung' },
   BERICHTSLINIE_REIHENFOLGE: { severity: 'warning', source: 'Ziff. 5.2.1 Kompetenzordnung' },
+  BERICHTSLINIE_EBENE: { severity: 'warning', source: 'Ziff. 5.2.1 Kompetenzordnung' },
   GRADING_COMMITTEE: { severity: 'info', source: 'Ziff. 5.1 Abs. 10 Kompetenzordnung & BV Grading' },
   PLANSTELLENMEHRUNG: { severity: 'info', source: 'Ziff. 5.1 Abs. 3 Kompetenzordnung' },
   MARISK: { severity: 'info', source: 'Ziff. 5.1 Abs. 5 Kompetenzordnung' },
 }
 
 export const SEVERITY_LABELS: Readonly<Record<GovernanceSeverity, string>> = { warning: 'Warnung', info: 'Hinweis' }
+
+/** Rückmeldung nach dem Umhängen oder Bearbeiten, wenn die Strukturrolle nicht zur neuen Führungsebene passt. */
+export const LEVEL_MISFIT_NOTICE =
+  'Hinweis: Strukturrolle passt nicht zur neuen Führungsebene – ggf. im Dialog anpassen oder als Governance-Verstoß prüfen.'
 
 /**
  * Ohne bekannte Strukturrolle: Teams und Sachgebiete beschränken sich auf fachliche Führung und bilden keine
@@ -316,6 +323,45 @@ function reportsAgainstOrder(node: EmployeeNode, manager: EmployeeNode): boolean
   return nodeLevel !== undefined && managerLevel !== undefined && nodeLevel < managerLevel
 }
 
+/**
+ * Ziff. 5.2.1 und 5.2.4: Die Rolle einer Stelle muss zur Ebene ihrer Führungskraft passen. Unmittelbar unter dem Vorstand
+ * stehen Bereichsleitungen, unter einer Bereichsleitung Abteilungsleitungen, unter einer Abteilungsleitung Gruppen- und
+ * Teamleitungen; Fachstruktur (Stäbe, Referenten, Fachexperten) passt unter jede Führungskraft. Je Führungsrolle stehen
+ * hier die Rollen, die eine Ebene überspringen, und die erwartete Ebene. Gleiche Stufe und umgekehrte Reihenfolge melden
+ * eigene Regeln (`reportsToSameLevel`, `reportsAgainstOrder`).
+ */
+const LEVEL_FIT: Readonly<
+  Partial<Record<StructureRole, { skipping: readonly StructureRole[]; expected: StructureRole; manager: string }>>
+> = {
+  vorstand: {
+    skipping: ['abteilungsleitung', 'gruppenleitung', 'teamleitung'],
+    expected: 'bereichsleitung',
+    manager: 'einem Vorstand',
+  },
+  bereichsleitung: {
+    skipping: ['gruppenleitung', 'teamleitung'],
+    expected: 'abteilungsleitung',
+    manager: 'einer Bereichsleitung',
+  },
+}
+
+/**
+ * Befundtext, wenn die Rolle der Stelle eine Ebene unter ihrer Führungskraft überspringt (`LEVEL_FIT`); sonst
+ * `undefined`. Ist eine der beiden Rollen unbekannt, wird nichts gemeldet.
+ */
+function skippedLevelText(node: EmployeeNode, manager: EmployeeNode): string | undefined {
+  const role = structureRoleOf(node)
+  const managerRole = structureRoleOf(manager)
+  if (role === undefined || managerRole === undefined) return undefined
+  const fit = LEVEL_FIT[managerRole]
+  if (!fit?.skipping.includes(role)) return undefined
+  const roleName = role === 'teamleitung' ? 'Teamleitung' : STRUCTURE_ROLE_LABELS[role]
+  return (
+    `Unpassende Hierarchiestufe: ${positionName(node)} (Rolle: ${roleName}) kann nicht direkt unter ${fit.manager} ` +
+    `geführt werden (erwartete Ebene: ${STRUCTURE_ROLE_LABELS[fit.expected]})`
+  )
+}
+
 /** Ziff. 5.1 Abs. 10: neue AT-Stelle oder geänderter Grade einer AT-Stelle (vorher oder nachher AT). */
 function checkGrading(
   newNodes: readonly EmployeeNode[],
@@ -397,8 +443,8 @@ function checkMaRisk(
 /**
  * Prüft das SOLL (und dessen Änderungen gegenüber dem IST) gegen die Kompetenzordnung. Die Befunde stehen in der
  * Reihenfolge der Regeln: Leitungsspanne (kritisch, erhöht, gering), Führungsebenen, Berichtslinien (Team-/Sachgebiets-
- * leitung, gleiche Führungsstufe, Fachstruktur, Hierarchiereihenfolge), Grading-Committee, Planstellenmehrung, MaRisk.
- * Befunde außerhalb der BR-Zuständigkeit tragen `brRelevant: false`.
+ * leitung, gleiche Führungsstufe, Fachstruktur, Hierarchiereihenfolge, unpassende Hierarchiestufe), Grading-Committee,
+ * Planstellenmehrung, MaRisk. Befunde außerhalb der BR-Zuständigkeit tragen `brRelevant: false`.
  */
 export function checkGovernance(oldTree: OrgTree, newTree: OrgTree): GovernanceFinding[] {
   const oldNodes = flattenTree(oldTree)
@@ -444,10 +490,39 @@ export function checkGovernance(oldTree: OrgTree, newTree: OrgTree): GovernanceF
       oldById,
       newById,
     ),
+    ...checkLines(
+      'BERICHTSLINIE_EBENE',
+      (node, manager) => skippedLevelText(node, manager) !== undefined,
+      (node, manager) => skippedLevelText(node, manager) ?? '',
+      newNodes,
+      oldById,
+      newById,
+    ),
     ...checkGrading(newNodes, oldById),
     ...checkPositionIncrease(oldNodes, newNodes, oldById),
     ...checkMaRisk(oldNodes, newNodes, oldById, newById),
   ]
+}
+
+/** Regeln, die prüfen, ob die Strukturrolle einer Stelle zur Ebene ihrer Führungskraft passt. */
+const LEVEL_RULES: ReadonlySet<GovernanceRuleId> = new Set([
+  'BERICHTSLINIE_GLEICHE_STUFE',
+  'BERICHTSLINIE_REIHENFOLGE',
+  'BERICHTSLINIE_EBENE',
+])
+
+/**
+ * Entsteht durch die Änderung des SOLL von `before` zu `after` ein neuer Befund im BR-Bereich, dass die Strukturrolle
+ * einer Stelle nicht zur Ebene ihrer Führungskraft passt (`LEVEL_MISFIT_NOTICE`)? Bereits vor der Änderung bestehende
+ * Befunde zählen nicht noch einmal. `ist` ist der Vergleichsstand der Prüfung.
+ */
+export function introducesLevelMisfit(ist: OrgTree, before: OrgTree, after: OrgTree): boolean {
+  const lines = (soll: OrgTree) =>
+    checkGovernance(ist, soll)
+      .filter((finding) => finding.brRelevant && LEVEL_RULES.has(finding.rule))
+      .map((finding) => `${finding.rule} ${finding.nodeIds.join('>')}`)
+  const known = new Set(lines(before))
+  return lines(after).some((line) => !known.has(line))
 }
 
 /** Anzahl der Warnungen und Hinweise. */

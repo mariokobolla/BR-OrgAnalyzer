@@ -59,7 +59,12 @@ import {
   poolPersonLabel,
 } from './utils/findingText.ts'
 import { analyzeObsConflicts } from './utils/governance.ts'
-import { checkGovernance, groupGovernanceByNode } from './utils/governanceCheck.ts'
+import {
+  LEVEL_MISFIT_NOTICE,
+  checkGovernance,
+  groupGovernanceByNode,
+  introducesLevelMisfit,
+} from './utils/governanceCheck.ts'
 import { exportToMeetingMarkdown, importFromMeetingMarkdown } from './utils/markdownExport.ts'
 import { EMPTY_META, meetingFileName } from './utils/meetingDocument.ts'
 import { copyFormattedEmailToClipboard, downloadOutlookDraft } from './utils/outlookExport.ts'
@@ -252,8 +257,26 @@ export default function App() {
     }
   }
 
-  const changeSoll = (update: (soll: OrgTree) => OrgTree) =>
-    setBoard((current) => (current ? editSoll(current, update) : current))
+  /**
+   * Rückmeldung nach einer Änderung des SOLL: die Meldung zur Aktion und, wenn die Strukturrolle einer Stelle dadurch
+   * nicht zur neuen Führungsebene passt, der Hinweis darauf. Die Rolle bleibt dabei unverändert, der Befund sichtbar;
+   * gesperrt wird nichts.
+   */
+  const announce = (before: Board, after: Board, message?: string) => {
+    if (introducesLevelMisfit(before.ist, before.soll, after.soll)) {
+      setNotice({ kind: 'warning', text: message ? `${message} ${LEVEL_MISFIT_NOTICE}` : LEVEL_MISFIT_NOTICE })
+    } else if (message) {
+      setNotice({ kind: 'success', text: message })
+    }
+  }
+
+  const changeSoll = (update: (soll: OrgTree) => OrgTree, message?: string) => {
+    if (!board) return
+    const next = editSoll(board, update)
+    if (next === board) return
+    setBoard(next)
+    announce(board, next, message)
+  }
 
   /** Ändert das IST und führt das SOLL nach; lässt sich das nicht widerspruchsfrei verbinden, bleibt das SOLL stehen. */
   const changeIst = (update: (ist: OrgTree) => OrgTree) => {
@@ -441,16 +464,15 @@ export default function App() {
       setNotice({ kind: 'error', text: 'Die Stelle konnte nicht besetzt werden: Sie ist nicht mehr vakant oder die Person ist nicht mehr verfügbar.' })
       return
     }
-    changeSoll(() => next)
-    setNotice({
-      kind: 'success',
-      text: describeOccupation({
+    changeSoll(
+      () => next,
+      describeOccupation({
         target,
         previousId: choice.sourceId,
         backfill: choice.backfill,
         findings: analyzeDiff(board.ist, next, board.sollPool).findings,
       }),
-    })
+    )
   }
 
   const renderFillDialog = () => {
@@ -496,7 +518,7 @@ export default function App() {
       return
     }
     setBoard(next)
-    setNotice({ kind: 'success', text: describeRelease(mode, node.id, personLabel(node)) })
+    announce(board, next, describeRelease(mode, node.id, personLabel(node)))
   }
 
   /** Setzt die Person `index` aus dem Pool auf die Vakanz `targetId`. */

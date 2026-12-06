@@ -261,6 +261,7 @@ herbeiführt oder verschlechtert; was schon im IST bestand, bleibt außen vor.
 | Berichtslinie gleicher Führungsstufe (Warnung)  | Ziff. 5.2.4                     | Bereichs- an Bereichsleitung, Abteilungs- an Abteilungsleitung oder Gruppen- an Gruppenleitung |
 | Fachstruktur führt Stellen (Warnung)            | Ziff. 5.2.4                     | Eine Stelle der Fachstruktur (Spezialist, Experte) hat unterstellte interne Stellen (ein Befund je Stelle) |
 | Falsche Hierarchiereihenfolge (Warnung)         | Ziff. 5.2.1                     | Eine höhere Führungsebene ist einer niedrigeren unterstellt, z. B. Abteilungsleitung unter Gruppenleitung |
+| Unpassende Hierarchiestufe (Warnung)            | Ziff. 5.2.1                     | Eine Rolle überspringt eine Ebene: Abteilungs-, Gruppen- oder Teamleitung unmittelbar unter dem Vorstand, Gruppen- oder Teamleitung unmittelbar unter einer Bereichsleitung |
 | Grading-Committee (Hinweis)                     | Ziff. 5.1 Abs. 10, BV Grading   | Neue AT-Stelle oder geänderter Grade einer AT-Stelle (ab Grade 9 oder an der Bezeichnung) |
 | Planstellenmehrung (Hinweis)                    | Ziff. 5.1 Abs. 3                | Mehr interne Stellen im SOLL als im IST (netto)                                           |
 | MaRisk AT 8.2 (Hinweis)                         | Ziff. 5.1 Abs. 5                | Mehr als 5 betroffene Stellen (neu, entfallen oder mit anderer Führungskraft)             |
@@ -279,6 +280,18 @@ Team-/Sachgebietsleitung, Fachstruktur und Vorstand führen nicht disziplinarisc
 nicht, und sie bilden keine Führungsebene. Hat eine solche Stelle unterstellte interne Stellen, meldet die App das je
 Stelle als eigene Warnung („Team-/Sachgebietsleitung führt Stellen“ bzw. „Fachstruktur führt Stellen“); Externe zählen
 nicht mit.
+
+**Rolle und Ebene der Führungskraft:** Die Rolle muss zur Ebene passen, unter der die Stelle steht. Unmittelbar unter dem
+Vorstand stehen Bereichsleitungen, unter einer Bereichsleitung Abteilungsleitungen, unter einer Abteilungsleitung Gruppen-
+und Teamleitungen. Eine Rolle, die eine Ebene überspringt, löst die Warnung „Unpassende Hierarchiestufe“ mit der
+erwarteten Ebene aus. Fachstruktur (Stäbe, Referenten, Fachexperten) und Stellen ohne erkannte Rolle dürfen unter jeder
+Führungskraft stehen, ohne dass eine Ebenenwarnung entsteht (Ausnahme nach Ziff. 5.2.3 und 5.2.4). Geprüft wird nur, wenn
+die Rollen beider Stellen bekannt sind. Beim Umhängen ändert sich die Rolle nie von selbst: Ein Fehler der Reorganisation
+oder eine Funktionsänderung (§ 99 BetrVG) bleibt als Warnung an der Kachel, im ausklappbaren Governance-Feld und in
+Abschnitt 6 sichtbar. Entsteht beim Umhängen oder Bearbeiten im SOLL eine solche Abweichung (unpassende Hierarchiestufe,
+gleiche Führungsstufe oder umgekehrte Reihenfolge), blendet die App zusätzlich die Meldung ein, die Rolle im Dialog
+anzupassen oder die Abweichung als Governance-Verstoß zu prüfen. Sie bleibt stehen, bis sie geschlossen wird, und sperrt
+nichts.
 
 Ist die Rolle unbekannt (z. B. „Head of Ordering“), bleibt es bei Näherungen, die sich in
 [governanceCheck.ts](./src/utils/governanceCheck.ts) anpassen lassen: Die oberste Ebene des Organigramms gilt als

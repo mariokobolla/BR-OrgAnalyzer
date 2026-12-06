@@ -238,6 +238,18 @@ describe('exportToMeetingMarkdown', () => {
     expect(markdown).toContain('- **Hinweis:** MaRisk AT 8.2 Prüfpflicht: Wesentliche Reorganisation erfordert Analyse')
   })
 
+  it('führt eine unpassende Hierarchiestufe als Warnung mit Fundstelle in Abschnitt 6 auf', () => {
+    // P004 ist dem Bereichsleiter unmittelbar unterstellt und wird zur Teamleitung: Die Rolle passt nicht zur Ebene.
+    const markdown = exportMarkdown(IST, updateNode(IST, 'P004', { title: 'Teamleiter Ordering' }))
+
+    const line =
+      '- **Warnung:** Unpassende Hierarchiestufe: P004 David (Rolle: Teamleitung) kann nicht direkt unter einer ' +
+      'Bereichsleitung geführt werden (erwartete Ebene: Abteilungsleitung) \\[Ziff. 5.2.1 Kompetenzordnung\\].'
+    expect(markdown).toContain(line)
+    expect(markdown.indexOf(line)).toBeGreaterThan(markdown.indexOf('## 6. Prüfung interne Bank-Governance'))
+    expect(markdown.indexOf(line)).toBeLessThan(markdown.indexOf('## 7. Organisationsstruktur (SOLL-Zustand)'))
+  })
+
   it('setzt bei Konflikten mit der Konzern-Regelungsabrede einen Warnkasten unter die Management Summary', () => {
     const soll = addNode(IST, 'P002', 'P007', {
       name: 'Gregor Exempel',
