@@ -45,7 +45,9 @@ echo.
 echo Starte BR-OrgBoard. Der Browser oeffnet sich automatisch.
 echo Dieses Fenster geoeffnet lassen, solange gearbeitet wird. Zum Beenden das Fenster schliessen.
 echo.
-call npm.cmd run dev -- --host 127.0.0.1 --open
+rem Vite sperrt sonst den Start, wenn ein hart beendeter Server eine alte Sperrdatei hinterlassen hat
+rem und seine Prozess-ID inzwischen von einem anderen Prozess belegt ist. --bypass-lock ueberspringt das.
+call npm.cmd run dev -- --host 127.0.0.1 --open --bypass-lock
 echo.
 echo Der Dev-Server wurde beendet. Exit-Code: %errorlevel%
 pause
