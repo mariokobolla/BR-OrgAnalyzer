@@ -35,9 +35,11 @@ Danach <http://localhost:5173> im Browser öffnen. Blockiert PowerShell den Aufr
 | `npm run build:standalone` | Einzelne Offline-Datei nach `dist-standalone/BR-OrgBoard-Offline.html` |
 
 Für einen Start per Doppelklick unter Windows kann `BR-OrgBoard-Start.cmd` im Repository-Root
-verwendet werden. Das Skript liest den Node-22-Pfad aus `.vscode/settings.json`, installiert bei
-Bedarf die Abhängigkeiten, startet den Dev-Server auf einem freien lokalen Port und öffnet den
-Standardbrowser.
+verwendet werden. Das Skript sucht Node.js ab Version 22.12 (zuerst im `PATH`, dann in
+`%ProgramFiles%\nodejs`, `%LOCALAPPDATA%\Programs\nodejs` und in entpackten ZIP-Ordnern unter
+`%LOCALAPPDATA%\node-v*`), installiert bei Bedarf die Abhängigkeiten mit `npm ci`, startet den
+Dev-Server auf `127.0.0.1` (Port 5173 oder dem nächsten freien) und öffnet den Standardbrowser.
+Das Fenster muss geöffnet bleiben, solange gearbeitet wird; Fehlermeldungen bleiben darin lesbar.
 
 Der Standalone-Build in `dist-standalone/` bettet JavaScript und CSS einschließlich dynamischer
 Chunks (unter anderem des Word-Exports) in eine HTML-Datei. Diese Datei kann direkt per
