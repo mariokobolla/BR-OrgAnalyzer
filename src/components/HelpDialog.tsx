@@ -3,6 +3,7 @@ import { BookOpen, ExternalLink, Keyboard, ListOrdered, Palette } from 'lucide-r
 import type { FindingKind } from '../types.ts'
 import { FINDING_STYLES, OUTSIDE_BADGE } from './findingStyles.ts'
 import { BUTTON_PRIMARY, TAG } from './ui.ts'
+import { VersionBadge } from './VersionBadge.tsx'
 
 interface HelpDialogProps {
   onClose: () => void
@@ -182,7 +183,11 @@ export function HelpDialog({ onClose }: HelpDialogProps) {
         </p>
       </div>
 
-      <div className="flex shrink-0 justify-end rounded-b-xl border-t border-slate-200 bg-slate-50 px-5 py-3">
+      <div className="flex shrink-0 items-center justify-between gap-3 rounded-b-xl border-t border-slate-200 bg-slate-50 px-5 py-3">
+        <div className="flex items-center gap-2 text-xs text-slate-600">
+          Version
+          <VersionBadge />
+        </div>
         <button type="button" className={BUTTON_PRIMARY} onClick={() => dialogRef.current?.close()}>
           Schließen
         </button>

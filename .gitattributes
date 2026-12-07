@@ -1,0 +1,2 @@
+# Git-Hooks laufen unter sh und brauchen Zeilenende LF, auch wenn core.autocrlf=true gesetzt ist.
+.githooks/* text eol=lf

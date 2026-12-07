@@ -33,6 +33,8 @@ Danach <http://localhost:5173> im Browser öffnen. Blockiert PowerShell den Aufr
 | `npm run lint`  | Statische Prüfung                             |
 | `npm run build` | Typprüfung und Produktions-Build nach `dist/` |
 | `npm run build:standalone` | Einzelne Offline-Datei nach `dist-standalone/BR-OrgBoard-Offline.html` |
+| `npm run version:bump` | Zählt die Version in `src/version.ts` hoch (`-- --dry` zeigt nur die Vorschau) |
+| `npm run hooks:install` | Aktiviert den Pre-Commit-Hook der automatischen Versionierung (einmalig je Klon) |
 
 Für einen Start per Doppelklick unter Windows kann `BR-OrgBoard-Start.cmd` im Repository-Root
 verwendet werden. Das Skript sucht Node.js ab Version 22.12 (zuerst im `PATH`, dann in
@@ -61,6 +63,38 @@ den Eintrag **GitHub Actions** wählen. Die App ist danach unter
 
 Die Seite ist öffentlich erreichbar. Im kostenlosen GitHub-Tarif muss auch das Repository öffentlich sein;
 Quelltext und Beispieldaten sind dann für alle einsehbar.
+
+## Versionsanzeige und automatische Versionierung
+
+Die App zeigt ihre Version neben dem Titel und unten in der Kurzanleitung, z. B. `v1.0.3 · 07.12.2026 12:15`. Der Knopf daneben
+kopiert `BR-OrgBoard v1.0.3 (07.12.2026 12:15)` in die Zwischenablage; das lässt sich in eine Fehlermeldung oder E-Mail einfügen
+und benennt eindeutig die Fassung. Funktioniert die Clipboard-API nicht (etwa bei der lokal geöffneten Offline-Datei oder ohne
+Berechtigung), kopiert ein verstecktes Textfeld; geht auch das nicht, steht „Kopieren nicht möglich“ da.
+
+Die Angabe liegt in [src/version.ts](./src/version.ts) und steckt damit in jedem Build: auf GitHub Pages, im Entwicklungsserver und in
+der Offline-Datei. Der Zeitpunkt ist der des Commits, nicht der des Builds.
+
+Ein Pre-Commit-Hook ([.githooks/pre-commit](./.githooks/pre-commit)) zählt die Patch-Version bei jedem Commit um 1 hoch und nimmt
+`src/version.ts` in denselben Commit auf. Git-Hooks gelten nicht automatisch in einem Klon; einmalig aktivieren:
+
+```bash
+git config core.hooksPath .githooks   # oder: npm run hooks:install
+```
+
+Nicht hochgezählt wird, wenn
+
+- `src/version.ts` von Hand geändert und gestaged ist (z. B. `v2.0.0` für einen größeren Sprung): die Datei bleibt, wie sie ist.
+  Ungestagte Änderungen daran lässt der Hook ebenfalls unberührt und weist darauf hin;
+- nichts gestaged ist (etwa bei `git commit --amend` ohne neue Änderungen) oder der Commit Pfade nennt (`git commit <pfad>`; dabei
+  arbeitet Git mit einem temporären Index, in den die Änderung des Hooks nicht zurückfände);
+- `node` nicht im `PATH` liegt (der Hook meldet das und lässt den Commit zu) oder mit `git commit --no-verify` committet wird.
+
+Schlägt das Skript fehl, etwa weil die Zeilen `version:` oder `builtAt:` in `src/version.ts` fehlen, bricht der Commit mit einer
+Meldung ab. Der Hook braucht `node` ab Version 20. Als Shell-Skript braucht er das Zeilenende LF; [.gitattributes](./.gitattributes)
+erzwingt es auch bei `core.autocrlf=true`. Ein im System oder global gesetzter `core.hooksPath` gilt in diesem Repository nicht mehr,
+sobald der lokale gesetzt ist.
+
+`npm run version:bump` zählt ohne Commit hoch, `npm run version:bump -- --dry` zeigt nur die Vorschau.
 
 ## Arbeitsablauf
 
@@ -101,7 +135,8 @@ Die Kopfzeile bündelt die Aktionen in zwei Menüs, einer Druckvorschau und der 
 | **Datei / Projekt**     | Vorlage öffnen (.md), XML öffnen (.xml), Markdown (.md) sichern, XML speichern (.xml) bzw. „XML speichern: Fokus-Ausschnitt“, „Teil-XML: Fokus-Teilbaum speichern“, „Teil-XML: Nach Bereichen/Abteilungen zerlegen …“, „Teil-XML: Zusammenführen (Merge) …“ und „Übergangs-Export: Gestrichene / Übergangs-Stellen (Neuer AG) …“ |
 | **Export / Weitergeben**| Word-Beschlussvorlage (.docx; während der Erzeugung dreht sich ein Symbol am Menü), Outlook-Entwurf (.eml), „Als Mail kopieren (Strg+V)“, „CSV: Alle Daten für HR (.csv)“ und „CSV: TOM-Bilanz (.csv)“ |
 | **Druckvorschau / PDF** | Vorschau mit „Drucken / Als PDF speichern“ (blau hervorgehoben)                                                                                                         |
-| **?** (Hilfe)           | „Kurzanleitung & Farblegende“: der Ablauf in drei Schritten, die Bedeutung der Farben (Gelb, Grün, Lila, Rot, Blau und weitere Kennzeichnungen), die Tastenkürzel und der Hinweis auf die lokale Verarbeitung |
+| **?** (Hilfe)           | „Kurzanleitung & Farblegende“: der Ablauf in drei Schritten, die Bedeutung der Farben (Gelb, Grün, Lila, Rot, Blau und weitere Kennzeichnungen), die Tastenkürzel und der Hinweis auf die lokale Verarbeitung; unten steht die Version samt Kopierknopf |
+| **Version** (neben dem Titel) | Dezentes Etikett wie `v1.0.3 · 07.12.2026 12:15`; der Knopf daneben kopiert `BR-OrgBoard v1.0.3 (07.12.2026 12:15)` in die Zwischenablage, etwa für eine Fehlermeldung. Siehe [Versionsanzeige](#versionsanzeige-und-automatische-versionierung) |
 
 Die Menüs lassen sich mit der Maus und der Tastatur bedienen (Pfeiltasten, Pos1/Ende, Esc schließt und gibt den Fokus zurück).
 Einträge, die gerade nicht möglich sind (z. B. „Teil-XML: Fokus-Teilbaum speichern“ ohne Fokus), sind abgeblendet.

@@ -33,6 +33,7 @@ import { SummaryBar } from './components/SummaryBar.tsx'
 import { TomDesigner, type TomApplyNotice } from './components/TomDesigner.tsx'
 import { TreeToolbar, TREE_SEARCH_ID, type FocusCrumb } from './components/TreeToolbar.tsx'
 import { BUTTON_SECONDARY, BUTTON_SMALL, CARD, INPUT, LABEL } from './components/ui.ts'
+import { VersionBadge } from './components/VersionBadge.tsx'
 import { ViewTabs, type ViewTab } from './components/ViewTabs.tsx'
 import { SAMPLE_CHOICES, SAMPLE_HYBRID_BANK, SAMPLE_PART_TIME_BANK, SAMPLE_QUICK_INPUT, type SampleId } from './sampleData.ts'
 import type { BrDecision, DiffFinding, EmployeeNode, MeetingMeta, OrgTree, PoolPerson, TomCapability, TransferConsent } from './types.ts'
@@ -1578,7 +1579,10 @@ export default function App() {
               <Network size={20} aria-hidden />
             </span>
             <div>
-              <h1 className="text-lg leading-tight font-bold">BR-OrgBoard</h1>
+              <div className="flex items-center gap-2">
+                <h1 className="text-lg leading-tight font-bold">BR-OrgBoard</h1>
+                <VersionBadge />
+              </div>
               {/* Auf schmalen Fenstern (14-Zoll-Laptop bei hoher Skalierung) entfällt der Untertitel, damit die Aktionen in einer Zeile bleiben. */}
               <p className="hidden text-xs text-slate-500 xl:block">
                 Reorganisations-Analyse für den Betriebsrat · läuft lokal im Browser

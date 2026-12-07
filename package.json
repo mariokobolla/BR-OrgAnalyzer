@@ -9,7 +9,9 @@
     "build:standalone": "tsc -b && vite build --config vite.standalone.config.ts",
     "lint": "oxlint",
     "test": "vitest run",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "version:bump": "node tools/bump-version.mjs",
+    "hooks:install": "git config core.hooksPath .githooks"
   },
   "dependencies": {
     "@tailwindcss/vite": "^4.3.5",
