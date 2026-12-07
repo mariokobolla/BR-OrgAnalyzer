@@ -32,6 +32,17 @@ Danach <http://localhost:5173> im Browser öffnen. Blockiert PowerShell den Aufr
 | `npm test`      | Tests der Regeln, des Parsers und des Exports |
 | `npm run lint`  | Statische Prüfung                             |
 | `npm run build` | Typprüfung und Produktions-Build nach `dist/` |
+| `npm run build:standalone` | Einzelne Offline-Datei nach `dist-standalone/BR-OrgBoard-Offline.html` |
+
+Für einen Start per Doppelklick unter Windows kann `BR-OrgBoard-Start.cmd` im Repository-Root
+verwendet werden. Das Skript liest den Node-22-Pfad aus `.vscode/settings.json`, installiert bei
+Bedarf die Abhängigkeiten, startet den Dev-Server auf einem freien lokalen Port und öffnet den
+Standardbrowser.
+
+Der Standalone-Build in `dist-standalone/` bettet JavaScript und CSS einschließlich dynamischer
+Chunks (unter anderem des Word-Exports) in eine HTML-Datei. Diese Datei kann direkt per
+`file:///` geöffnet werden. Chromium-basierte Browser unterstützen die dafür verwendeten
+Browser-APIs; andere Browser können lokale Datei- oder Download-Beschränkungen haben.
 
 Die Tests der XML-Datei laufen in `jsdom` (Entwicklungsabhängigkeit), weil sie `DOMParser` und `XMLSerializer` des
 Browsers brauchen. Die App selbst kommt für XML ohne zusätzliche Bibliothek aus.
