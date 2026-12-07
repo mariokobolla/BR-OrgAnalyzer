@@ -21,11 +21,13 @@ import { FillVacancyDialog, type FillCandidate, type FillChoice } from './compon
 import { GovernancePanel } from './components/GovernancePanel.tsx'
 import { HearingDeadlineFields } from './components/HearingDeadlineFields.tsx'
 import { HelpDialog } from './components/HelpDialog.tsx'
+import { LanguageSwitch } from './components/LanguageSwitch.tsx'
 import { MergeDialog, type MergeFile } from './components/MergeDialog.tsx'
 import { OrgTreeView, type TreeEditing } from './components/OrgTreeView.tsx'
 import { PoolAssignDialog, type AssignCandidate } from './components/PoolAssignDialog.tsx'
 import { PoolPanel, type PoolTarget } from './components/PoolPanel.tsx'
 import { PptxDesignDialog } from './components/PptxDesignDialog.tsx'
+import { PptxExportDialog } from './components/PptxExportDialog.tsx'
 import { QuickInputPanel } from './components/QuickInputPanel.tsx'
 import { ReleasePersonDialog } from './components/ReleasePersonDialog.tsx'
 import { FocusNote, PartialNote, type ExportScope } from './components/ScopeNotes.tsx'
@@ -36,6 +38,7 @@ import { TreeToolbar, TREE_SEARCH_ID, type FocusCrumb } from './components/TreeT
 import { BUTTON_SECONDARY, BUTTON_SMALL, CARD, INPUT, LABEL } from './components/ui.ts'
 import { VersionBadge } from './components/VersionBadge.tsx'
 import { ViewTabs, type ViewTab } from './components/ViewTabs.tsx'
+import { useI18n, type Locale } from './i18n/index.ts'
 import { SAMPLE_CHOICES, SAMPLE_HYBRID_BANK, SAMPLE_PART_TIME_BANK, SAMPLE_QUICK_INPUT, type SampleId } from './sampleData.ts'
 import type { BrDecision, DiffFinding, EmployeeNode, MeetingMeta, OrgTree, PoolPerson, TomCapability, TransferConsent } from './types.ts'
 import {
@@ -76,6 +79,7 @@ import { extractCarveOutXml, type CarveOutOptions } from './utils/carveOut.ts'
 import { csvFileName, exportOrgToCsv, exportTomToCsv } from './utils/csvExport.ts'
 import { NO_DECISIONS, decisionsFor, hasDecisions, withDecision, type DecisionMap } from './utils/decisions.ts'
 import { downloadBlob } from './utils/download.ts'
+import { DOWNLOAD_GAP, DownloadFailure, pause } from './utils/multiDownload.ts'
 import {
   describeFinding,
   describeObjection,
@@ -104,7 +108,7 @@ import { getNodeOccupants, occupancyOf, occupantName, sameOccupants } from './ut
 import { copyFormattedEmailToClipboard, downloadOutlookDraft } from './utils/outlookExport.ts'
 import type { ReleaseMode } from './utils/pool.ts'
 import { clearStoredDesign, loadStoredDesign, storeDesign } from './utils/pptxDesignStore.ts'
-import type { PowerPointScope } from './utils/pptxExport.ts'
+import { orgChartFileName, type PowerPointScope } from './utils/pptxFileName.ts'
 import type { PptxDesignProfile } from './utils/pptxTheme.ts'
 import { parseQuickInput, parseSollReturnInput, summarizeWarnings, type QuickInputIssue } from './utils/quickInput.ts'
 import { isTextEntryTarget, shortcutAction } from './utils/shortcuts.ts'
@@ -193,9 +197,6 @@ const NOTICE_DURATION = 8000
 /** Nichts zugeklappt: Alle Äste stehen offen. */
 const NO_COLLAPSED: ReadonlySet<string> = new Set()
 
-/** Pause zwischen mehreren Downloads in Millisekunden: Sonst verschlucken Browser Dateien oder fragen je Datei nach. */
-const DOWNLOAD_GAP = 300
-
 /** Stelle mit Bezeichnung, aber ohne Personennamen, z. B. „P002 Abteilungsleitung Zahlungsverkehr“. */
 const positionTitle = (node: EmployeeNode) => `${node.id} ${node.title.trim() || 'Stelle'}`
 
@@ -204,6 +205,7 @@ const LARGE_TREE_NOTICE =
   ' Die Organisation ist groß: Die Bäume zeigen zunächst nur die obersten Ebenen. „Alles aufklappen“, Suche, Filter und Fokus führen zu den Einzelheiten.'
 
 export default function App() {
+  const { t } = useI18n()
   const [board, setBoard] = useState<Board | null>(null)
   const [meta, setMeta] = useState<MeetingMeta>(EMPTY_META)
   const [saved, setSaved] = useState<{ board: Board | null; meta: MeetingMeta }>({ board: null, meta: EMPTY_META })
@@ -224,6 +226,8 @@ export default function App() {
   const [preview, setPreview] = useState<string | null>(null)
   const [wordBusy, setWordBusy] = useState(false)
   const [pptxBusy, setPptxBusy] = useState(false)
+  /** Dialog „PowerPoint-Export“ geöffnet: der vorgewählte Umfang (der gewählte Menüeintrag) und die Sitzungsdaten für die Dateinamen */
+  const [pptxDialog, setPptxDialog] = useState<{ scope: PowerPointScope; meta: MeetingMeta } | null>(null)
   /** Aktiver Reiter: Organigramm (IST / SOLL) oder TOM-Designer */
   const [tab, setTab] = useState<ViewTab>('org')
   /** Ergebnis der letzten Überführung des TOM ins SOLL; gilt nur, solange das Board unverändert ist */
@@ -991,15 +995,25 @@ export default function App() {
     }
   }
 
-  /** Organigramm als PowerPoint-Datei; unter einem Fokus mit „Fokus-Ausschnitt“ nur der Teilbaum (siehe `exportData`). */
-  const exportPowerPoint = async (scope: PowerPointScope) => {
+  /** Öffnet den Dialog „PowerPoint-Export“; der gewählte Menüeintrag bestimmt den vorgewählten Umfang. */
+  const openPowerPointDialog = (scope: PowerPointScope) => {
     const data = exportData()
     if (!data || pptxBusy) return
+    // Unter einem Fokus rechnet `exportData` den Teilbaum aus: Bei offenem Dialog ändert sich der Titel nicht mehr, einmal genügt.
+    setPptxDialog({ scope, meta: data.meta })
+  }
+
+  /** Organigramm als PowerPoint-Datei je gewählter Sprache; unter einem Fokus mit „Fokus-Ausschnitt“ nur der Teilbaum (siehe `exportData`). */
+  const confirmPowerPoint = async (scope: PowerPointScope, locales: Locale[]) => {
+    setPptxDialog(null)
+    const data = exportData()
+    if (!data || pptxBusy || locales.length === 0) return
     setPptxBusy(true)
+    const text = t.pptxExport
     try {
       // Die PowerPoint-Bibliothek ist groß und wird erst beim ersten Export nachgeladen.
-      const { downloadOrgPowerPoint } = await import('./utils/pptxExport.ts')
-      const fileName = await downloadOrgPowerPoint({
+      const { downloadOrgPowerPoints } = await import('./utils/pptxExport.ts')
+      const fileNames = await downloadOrgPowerPoints({
         ist: data.ist,
         soll: data.soll,
         diff: data.diff,
@@ -1008,17 +1022,13 @@ export default function App() {
         scope,
         versionLabel: buildCopyText(APP_BUILD_INFO),
         design: pptxDesign.profile,
+        locales,
       })
-      setNotice({
-        kind: 'success',
-        text: `PowerPoint-Datei „${fileName}“ erzeugt (Download-Ordner des Browsers)${pptxDesign.profile ? ' im Design der gewählten Vorlage' : ''}.`,
-      })
+      setNotice({ kind: 'success', text: text.success(fileNames, pptxDesign.profile !== null) })
     } catch (error) {
       console.error(error)
-      setNotice({
-        kind: 'error',
-        text: 'Die PowerPoint-Datei konnte nicht erzeugt werden. Bitte den Stand als Markdown (.md) sichern und die Seite neu laden.',
-      })
+      const done = error instanceof DownloadFailure ? error.done.length : 0
+      setNotice({ kind: 'error', text: done > 0 ? text.errorPartial(done, locales.length) : text.error })
     } finally {
       setPptxBusy(false)
     }
@@ -1141,7 +1151,7 @@ export default function App() {
     try {
       const files = extractPartialXmls(masterState, rootIds)
       for (const [index, file] of files.entries()) {
-        if (index > 0) await new Promise((resolve) => setTimeout(resolve, DOWNLOAD_GAP))
+        if (index > 0) await pause(DOWNLOAD_GAP)
         downloadBlob(file.fileName, new Blob([file.xml], { type: 'application/xml;charset=utf-8' }))
       }
       const notes = [...new Set(files.flatMap((file) => file.notes))]
@@ -1652,9 +1662,7 @@ export default function App() {
                 <VersionBadge />
               </div>
               {/* Auf schmalen Fenstern (14-Zoll-Laptop bei hoher Skalierung) entfällt der Untertitel, damit die Aktionen in einer Zeile bleiben. */}
-              <p className="hidden text-xs text-slate-500 xl:block">
-                Reorganisations-Analyse für den Betriebsrat · läuft lokal im Browser
-              </p>
+              <p className="hidden text-xs text-slate-500 xl:block">{t.app.subtitle}</p>
             </div>
           </div>
 
@@ -1667,7 +1675,7 @@ export default function App() {
               onOpenXml={() => xmlInputRef.current?.click()}
               onPreview={() => setPreview(currentDocument()?.markdown ?? null)}
               onWord={exportWord}
-              onPowerPoint={exportPowerPoint}
+              onPowerPoint={openPowerPointDialog}
               onPowerPointDesign={() => setDesignOpen(true)}
               powerPointDesignActive={pptxDesign.profile !== null}
               onOutlookDraft={exportOutlookDraft}
@@ -1685,6 +1693,7 @@ export default function App() {
               canExportTomCsv={(board?.tom.length ?? 0) > 0}
               onHelp={() => setHelpOpen(true)}
             />
+            <LanguageSwitch />
             <input
               ref={fileInputRef}
               type="file"
@@ -2119,6 +2128,15 @@ export default function App() {
       )}
       {preview !== null && <DocumentViewerModal meta={meta} markdown={preview} onClose={() => setPreview(null)} />}
       {helpOpen && <HelpDialog onClose={() => setHelpOpen(false)} />}
+      {pptxDialog !== null && (
+        <PptxExportDialog
+          initialScope={pptxDialog.scope}
+          designActive={pptxDesign.profile !== null}
+          fileNameFor={(scope, locale) => orgChartFileName(pptxDialog.meta, scope, undefined, locale)}
+          onConfirm={confirmPowerPoint}
+          onClose={() => setPptxDialog(null)}
+        />
+      )}
       {designOpen && (
         <PptxDesignDialog
           profile={pptxDesign.profile}

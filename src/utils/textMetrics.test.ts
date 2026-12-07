@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest'
+import { LOCALES } from '../i18n/locale.ts'
+import { DICTIONARIES, renderAll } from '../i18n/testDictionaries.ts'
 import { cleanText, fitLines, fitsWidth, fontFamilyOf, resolveFont, textWidth, truncateText, wrapText } from './textMetrics.ts'
 
 describe('textWidth', () => {
@@ -20,6 +22,28 @@ describe('textWidth', () => {
       expect(width / (text.length * 10 / 72)).toBeLessThan(1.2)
     }
     expect(textWidth('§', 10)).toBeCloseTo((0.498 * 10) / 72, 6)
+  })
+
+  it('misst französische Buchstaben wie ihren Grundbuchstaben; „œ“ und „Œ“ sind eigene, breitere Zeichen', () => {
+    const accented = [
+      ...'éèêëàâçîïôùûÿ'.split('').map((letter, index) => [letter, 'eeeeaaciiouuy'[index]]),
+      ...'ÉÈÊËÀÂÇÎÏÔÙÛŸ'.split('').map((letter, index) => [letter, 'EEEEAACIIOUUY'[index]]),
+    ]
+    for (const [letter, base] of accented) {
+      expect(textWidth(letter, 10), letter).toBe(textWidth(base, 10))
+      expect(textWidth(letter, 10, true), letter).toBe(textWidth(base, 10, true))
+    }
+    expect(textWidth('œ', 10)).toBeGreaterThan(textWidth('o', 10))
+    expect(textWidth('Œ', 10)).toBeGreaterThan(textWidth('O', 10))
+  })
+
+  it('hat für jedes Zeichen der Folientexte aller Sprachen eine gemessene Breite statt der Ersatzbreite', () => {
+    const fallback = (0.54 * 10) / 72
+    const slides = DICTIONARIES.find(([, group]) => group === 'pptx')![2]
+    const characters = new Set(LOCALES.flatMap((locale) => [...renderAll(slides, locale).values()].flatMap(({ text }) => [...text])))
+    expect(characters.size).toBeGreaterThan(60)
+    const unmeasured = [...characters].filter((character) => Math.abs(textWidth(character, 10) - fallback) < 1e-9)
+    expect(unmeasured).toEqual([])
   })
 })
 

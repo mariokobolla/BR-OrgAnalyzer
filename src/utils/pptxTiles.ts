@@ -1,9 +1,11 @@
 import type { DiffFinding, EmployeeNode, FindingKind, PoolFinding } from '../types.ts'
-import { formatFte, formatPercent } from './fte.ts'
-import { TILE_PRIORITY, shortGrade } from './findingText.ts'
+import { formatFteFor, formatPercentFor } from '../i18n/format.ts'
+import type { Locale } from '../i18n/locale.ts'
+import { slideTextsFor } from '../i18n/pptx/index.ts'
+import { TILE_PRIORITY } from './findingText.ts'
 import { occupancyOf, occupantName } from './occupancy.ts'
 import { TILE_HEIGHT } from './orgLayout.ts'
-import { OBJECTION_LABEL, TRANSFER_CONSENT_LABELS, transferConsentOf } from './pool.ts'
+import { transferConsentOf } from './pool.ts'
 import { DEFAULT_PALETTE, DEFAULT_STYLE, type NeutralKind, type PptxPalette, type PptxStyle } from './pptxStyle.ts'
 import { cleanText, fitLines, truncateText } from './textMetrics.ts'
 
@@ -67,35 +69,33 @@ export interface Tile {
 interface KindStyle extends TileStyle {
   /** Textfarbe des Status-Badges */
   text: string
-  /** Eintrag der Legende; ohne Eintrag erscheint die Art nicht in der Legende */
-  legend?: string
 }
 
-/** Rahmen und Legende der neutralen Arten; ihre Farben kommen aus der Palette des Stils (`PptxPalette.kinds`). */
-const NEUTRAL_SHAPES: Readonly<Record<NeutralKind, Pick<KindStyle, 'borderWidth' | 'dashed' | 'legend'>>> = {
+/** Rahmen der neutralen Arten; ihre Farben kommen aus der Palette des Stils (`PptxPalette.kinds`). */
+const NEUTRAL_SHAPES: Readonly<Record<NeutralKind, Pick<KindStyle, 'borderWidth' | 'dashed'>>> = {
   plain: { borderWidth: 1, dashed: false },
   plainIst: { borderWidth: 1, dashed: false },
-  notBr: { borderWidth: 1, dashed: false, legend: 'Stelle außerhalb BR-Zuständigkeit' },
-  vacant: { borderWidth: 1.25, dashed: true, legend: 'Vakante Stelle' },
-  outside: { borderWidth: 1.25, dashed: true, legend: 'Änderung außerhalb BR-Zuständigkeit' },
+  notBr: { borderWidth: 1, dashed: false },
+  vacant: { borderWidth: 1.25, dashed: true },
+  outside: { borderWidth: 1.25, dashed: true },
 }
 
 /** Die Arten mit fachlicher Bedeutung: Ihre Farben ändern sich mit keinem Design. */
 const SIGNAL_STYLES: Readonly<Record<Exclude<TileKind, NeutralKind>, KindStyle>> = {
-  obs: { fill: 'FEE2E2', border: 'B91C1C', borderWidth: 3, dashed: false, text: '7F1D1D', legend: 'OBS-Konflikt (Regelungsabrede)' },
+  obs: { fill: 'FEE2E2', border: 'B91C1C', borderWidth: 3, dashed: false, text: '7F1D1D' },
   pool1: { fill: 'FFFBEB', border: 'D97706', borderWidth: 1.5, dashed: false, text: '78350F' },
   pool1Objection: { fill: 'FFF7ED', border: 'C2410C', borderWidth: 2, dashed: false, text: '9A3412' },
   pool2: { fill: 'EEF2FF', border: '4F46E5', borderWidth: 1.5, dashed: false, text: '3730A3' },
-  NEUE_STELLE_93: { fill: 'F0FDF4', border: '16A34A', borderWidth: 1.75, dashed: true, text: '14532D', legend: 'Vakanz / neue Stelle (§ 93)' },
-  ZUGANG_99: { fill: 'DCFCE7', border: '16A34A', borderWidth: 1.75, dashed: false, text: '14532D', legend: 'Zugang / Einstellung (§ 99)' },
-  VERSETZUNG_99: { fill: 'FEF9C3', border: 'CA8A04', borderWidth: 1.75, dashed: false, text: '713F12', legend: 'Versetzung (§ 99)' },
-  HOEHERGRUPPIERUNG: { fill: 'F3E8FF', border: '9333EA', borderWidth: 1.75, dashed: false, text: '581C87', legend: 'Höhergruppierung (§ 99)' },
-  RUECKGRUPPIERUNG: { fill: 'FFE4E6', border: 'E11D48', borderWidth: 1.75, dashed: false, text: '881337', legend: 'Rückgruppierung (§ 99)' },
-  EINGRUPPIERUNG: { fill: 'EDE9FE', border: '7C3AED', borderWidth: 1.75, dashed: false, text: '4C1D95', legend: 'Ein-/Umgruppierung (§ 99)' },
-  FREMDPERSONAL_92: { fill: 'CCFBF1', border: '0D9488', borderWidth: 1.75, dashed: false, text: '134E4A', legend: 'Fremdpersonal (§ 92)' },
-  WEGFALL: { fill: 'FEF2F2', border: 'EF4444', borderWidth: 1.75, dashed: false, text: '7F1D1D', legend: 'Bisherige Besetzung entfällt' },
-  STELLENAENDERUNG: { fill: 'E0F2FE', border: '0284C7', borderWidth: 1.75, dashed: false, text: '0C4A6E', legend: 'Stelle geändert' },
-  FUEHRUNGSSPANNE: { fill: 'FFEDD5', border: 'EA580C', borderWidth: 1.75, dashed: false, text: '7C2D12', legend: 'Kritische Führungsspanne' },
+  NEUE_STELLE_93: { fill: 'F0FDF4', border: '16A34A', borderWidth: 1.75, dashed: true, text: '14532D' },
+  ZUGANG_99: { fill: 'DCFCE7', border: '16A34A', borderWidth: 1.75, dashed: false, text: '14532D' },
+  VERSETZUNG_99: { fill: 'FEF9C3', border: 'CA8A04', borderWidth: 1.75, dashed: false, text: '713F12' },
+  HOEHERGRUPPIERUNG: { fill: 'F3E8FF', border: '9333EA', borderWidth: 1.75, dashed: false, text: '581C87' },
+  RUECKGRUPPIERUNG: { fill: 'FFE4E6', border: 'E11D48', borderWidth: 1.75, dashed: false, text: '881337' },
+  EINGRUPPIERUNG: { fill: 'EDE9FE', border: '7C3AED', borderWidth: 1.75, dashed: false, text: '4C1D95' },
+  FREMDPERSONAL_92: { fill: 'CCFBF1', border: '0D9488', borderWidth: 1.75, dashed: false, text: '134E4A' },
+  WEGFALL: { fill: 'FEF2F2', border: 'EF4444', borderWidth: 1.75, dashed: false, text: '7F1D1D' },
+  STELLENAENDERUNG: { fill: 'E0F2FE', border: '0284C7', borderWidth: 1.75, dashed: false, text: '0C4A6E' },
+  FUEHRUNGSSPANNE: { fill: 'FFEDD5', border: 'EA580C', borderWidth: 1.75, dashed: false, text: '7C2D12' },
 }
 
 const isNeutral = (kind: TileKind): kind is NeutralKind => kind in NEUTRAL_SHAPES
@@ -117,12 +117,16 @@ export interface LegendEntry {
   style: TileStyle
 }
 
-/** Legende zu den Arten, die auf der Folie vorkommen (in fester Reihenfolge); Arten ohne Legendeneintrag fehlen. */
-export function legendEntries(kinds: Iterable<TileKind>, palette: PptxPalette = DEFAULT_PALETTE): LegendEntry[] {
+/**
+ * Legende zu den Arten, die auf der Folie vorkommen (in fester Reihenfolge), in der Sprache der Datei. Arten ohne
+ * Legendeneintrag (die Pool-Kacheln) fehlen.
+ */
+export function legendEntries(kinds: Iterable<TileKind>, palette: PptxPalette = DEFAULT_PALETTE, locale: Locale = 'de'): LegendEntry[] {
   const present = new Set(kinds)
-  return LEGEND_ORDER.filter((kind) => present.has(kind) && kindStyle(kind, palette).legend !== undefined).map((kind) => ({
+  const labels: Readonly<Partial<Record<TileKind, string>>> = slideTextsFor(locale).legend.kinds
+  return LEGEND_ORDER.filter((kind) => present.has(kind) && labels[kind] !== undefined).map((kind) => ({
     kind,
-    label: kindStyle(kind, palette).legend ?? '',
+    label: labels[kind] ?? '',
     style: styleOf(kind, palette),
   }))
 }
@@ -132,38 +136,41 @@ export function styleOf(kind: TileKind, palette: PptxPalette = DEFAULT_PALETTE):
   return { fill, border, borderWidth, dashed }
 }
 
-const VACANCY_BADGES = {
-  NEU: 'Neue Stelle § 93',
-  FREI_GEWORDEN: 'Stelle wird frei § 93',
-  GEAENDERT: 'Vakanz geändert § 93',
-} as const
+/** Anteil als Prozent mit geschütztem Leerzeichen („60 %“), damit er nicht am Zeilenende vom Prozentzeichen getrennt wird. */
+const percentOf = (value: number, locale: Locale) => formatPercentFor(value, locale).replace(' ', '\u00A0')
 
-/** Kurztext zum Prüfpunkt für das Badge in der Kachel. */
-export function badgeLabel(finding: DiffFinding): string {
+/** Grade in Kurzform („G9“); „ohne“ bzw. „none“, wenn keiner erfasst ist. */
+const gradeOf = (grade: number | null, noGrade: string) => (grade === null ? noGrade : `G${grade}`)
+
+/** Kurztext zum Prüfpunkt für das Badge in der Kachel, in der Sprache der Datei. */
+export function badgeLabel(finding: DiffFinding, locale: Locale = 'de'): string {
+  const text = slideTextsFor(locale).badge
   switch (finding.kind) {
     case 'VERSETZUNG_99':
-      return 'Versetzung § 99'
+      return text.transfer
     case 'HOEHERGRUPPIERUNG':
-      return `Höhergruppierung ${shortGrade(finding.oldGrade)}→${shortGrade(finding.newGrade)}`
+      return text.higher(gradeOf(finding.oldGrade, text.noGrade), gradeOf(finding.newGrade, text.noGrade))
     case 'RUECKGRUPPIERUNG':
-      return `Rückgruppierung ${shortGrade(finding.oldGrade)}→${shortGrade(finding.newGrade)}`
+      return text.lower(gradeOf(finding.oldGrade, text.noGrade), gradeOf(finding.newGrade, text.noGrade))
     case 'EINGRUPPIERUNG':
-      return `Eingruppierung ${shortGrade(finding.oldGrade)}→${shortGrade(finding.newGrade)}`
+      return text.regrade(gradeOf(finding.oldGrade, text.noGrade), gradeOf(finding.newGrade, text.noGrade))
     case 'NEUE_STELLE_93':
-      if (finding.origin !== 'TEILVAKANZ') return VACANCY_BADGES[finding.origin]
-      return finding.openFte === undefined ? 'Teilvakanz § 93' : `Teilvakanz ${percent(finding.openFte)} § 93`
+      if (finding.origin === 'NEU') return text.vacancyNew
+      if (finding.origin === 'FREI_GEWORDEN') return text.vacancyFreed
+      if (finding.origin === 'GEAENDERT') return text.vacancyChanged
+      return finding.openFte === undefined ? text.partVacancy : text.partVacancyShare(percentOf(finding.openFte, locale))
     case 'ZUGANG_99':
-      return 'Zugang § 99'
+      return text.arrival
     case 'FUEHRUNGSSPANNE':
-      return `Führungsspanne ${finding.directReports}`
+      return text.span(finding.directReports)
     case 'WEGFALL':
-      return 'Besetzung entfällt'
+      return text.removed
     case 'FREMDPERSONAL_92':
-      return 'Fremdpersonal § 92'
+      return text.external
     case 'STELLENAENDERUNG':
-      return 'Stelle geändert'
+      return text.changed
     case 'VERBLEIB_POOL':
-      return 'Mitarbeiter-Pool'
+      return text.pool
   }
 }
 
@@ -179,17 +186,20 @@ function sollStatus(
   findings: readonly DiffFinding[],
   obsConflict: boolean,
   vacant: boolean,
+  locale: Locale,
 ): { kind: TileKind; badge: string[] } {
+  const text = slideTextsFor(locale).badge
+  const label = (finding: DiffFinding) => badgeLabel(finding, locale)
   const ranked = (list: readonly DiffFinding[]) =>
     [...list].filter((finding) => isStatusKind(finding.kind)).sort((a, b) => rankOf(a.kind) - rankOf(b.kind))
   const relevant = ranked(findings.filter((finding) => finding.brRelevant))
-  const labels = [...new Set(relevant.map(badgeLabel))]
-  if (obsConflict) return { kind: 'obs', badge: ['OBS-Konflikt', ...labels] }
+  const labels = [...new Set(relevant.map(label))]
+  if (obsConflict) return { kind: 'obs', badge: [text.obs, ...labels] }
   const dominant = relevant[0]
   if (dominant && isStatusKind(dominant.kind)) return { kind: dominant.kind, badge: labels }
   if (findings.length > 0) {
-    const all = [...new Set(ranked(findings).map(badgeLabel))]
-    return { kind: 'outside', badge: [`außerhalb BR: ${all.join(' · ')}`] }
+    const all = [...new Set(ranked(findings).map(label))]
+    return { kind: 'outside', badge: [text.outside(all.join(' · '))] }
   }
   if (vacant) return { kind: 'vacant', badge: [] }
   return { kind: node.isBrRelevant ? 'plain' : 'notBr', badge: [] }
@@ -217,12 +227,12 @@ function innerWidth(width: number): number {
 }
 
 /** Merkmale einer Stelle in eckigen Klammern: [FRA] [INT] [G9] [0,6 FTE]. */
-function metaText(node: EmployeeNode, fte: number | null): string {
+function metaText(node: EmployeeNode, fte: number | null, locale: Locale): string {
   return [
     node.location ? `[${node.location}]` : '',
     `[${node.isInternal ? 'INT' : 'EXT'}]`,
     node.grade === null ? '' : `[G${node.grade}]`,
-    fte === null ? '' : `[${formatFte(fte)} FTE]`,
+    fte === null ? '' : `[${formatFteFor(fte, locale)} ${slideTextsFor(locale).tile.fteUnit}]`,
   ]
     .filter(Boolean)
     .join(' ')
@@ -245,27 +255,28 @@ export interface TileInput {
   detailSlide?: number
   /** Farben und Schriftbreite; Standard: der Standardentwurf */
   style?: PptxStyle
+  /** Sprache der Beschriftungen (Badge, „Vakant“, Verweis auf die Detail-Folie); Standard: Deutsch */
+  locale?: Locale
 }
 
-/** Anteil als Prozent mit geschütztem Leerzeichen („60 %“), damit er nicht am Zeilenende vom Prozentzeichen getrennt wird. */
-const percent = (value: number) => formatPercent(value).replace(' ', '\u00A0')
-
 /** Besetzung einer Stelle in der Kachel: Kopfzeile mit der Person, ggf. eine Zeile mit den Anteilen. */
-function occupationLines(node: EmployeeNode): { head: string; vacant: boolean; shares: string } {
+function occupationLines(node: EmployeeNode, locale: Locale): { head: string; vacant: boolean; shares: string } {
+  const text = slideTextsFor(locale).tile
+  const percent = (value: number) => percentOf(value, locale)
   const occupancy = occupancyOf(node)
-  if (occupancy.headcount === 0) return { head: `${node.id} · Vakant`, vacant: true, shares: '' }
+  if (occupancy.headcount === 0) return { head: `${node.id} · ${text.vacant}`, vacant: true, shares: '' }
   if (occupancy.headcount > 1) {
     const shares = occupancy.occupants.map((person) => `${occupantName(person)} (${percent(person.fte)})`).join(' / ')
     return {
-      head: `${node.id} · Geteilte Stelle`,
+      head: `${node.id} · ${text.shared}`,
       vacant: false,
-      shares: occupancy.partiallyVacant ? `${shares} · frei ${percent(occupancy.remainingFte)}` : shares,
+      shares: occupancy.partiallyVacant ? `${shares} · ${text.free(percent(occupancy.remainingFte))}` : shares,
     }
   }
   return {
     head: `${node.id} · ${occupantName(occupancy.occupants[0])}`,
     vacant: false,
-    shares: occupancy.partiallyVacant ? `${percent(occupancy.occupiedFte)} besetzt · ${percent(occupancy.remainingFte)} frei` : '',
+    shares: occupancy.partiallyVacant ? text.occupiedFree(percent(occupancy.occupiedFte), percent(occupancy.remainingFte)) : '',
   }
 }
 
@@ -279,15 +290,16 @@ function fteTag(node: EmployeeNode): number | null {
 /** Baut die Kachel einer Stelle: Badge, Person, Bezeichnung, Merkmale; zu viel Text fällt von hinten nach vorn weg. */
 export function buildTile(input: TileInput): Tile {
   const { node, mode, width } = input
+  const locale = input.locale ?? 'de'
   const height = input.height ?? TILE_HEIGHT
   const { palette, widthFactor } = input.style ?? DEFAULT_STYLE
   const colors = palette.tile
   const size = fontSizes(width)
   const textWidth = innerWidth(width)
-  const occupation = occupationLines(node)
+  const occupation = occupationLines(node, locale)
   const { kind, badge } =
     mode === 'soll'
-      ? sollStatus(node, input.findings ?? [], input.obsConflict === true, occupation.vacant)
+      ? sollStatus(node, input.findings ?? [], input.obsConflict === true, occupation.vacant, locale)
       : { kind: occupation.vacant ? ('vacant' as const) : node.isBrRelevant ? ('plainIst' as const) : ('notBr' as const), badge: [] }
   const style = kindStyle(kind, palette)
 
@@ -330,10 +342,10 @@ export function buildTile(input: TileInput): Tile {
       ...single(occupation.head, size.head, true, occupation.vacant ? colors.muted : colors.dark, occupation.vacant),
       ...wrapped(occupation.shares, variant.shareLines),
       ...wrapped(title, variant.titleLines),
-      ...(variant.meta ? single(metaText(node, fteTag(node)), size.small, false, colors.muted) : []),
+      ...(variant.meta ? single(metaText(node, fteTag(node), locale), size.small, false, colors.muted) : []),
       ...(input.detailSlide === undefined
         ? []
-        : [{ ...line(`→ Detail: Folie ${input.detailSlide}`, size.small, true, colors.link), link: input.detailSlide }]),
+        : [{ ...line(slideTextsFor(locale).org.detailLink(input.detailSlide), size.small, true, colors.link), link: input.detailSlide }]),
     ]
     if (heightOf(lines) <= bodyHeight(height)) break
   }
@@ -348,11 +360,14 @@ export interface PoolTileInput {
   height: number
   /** Farben und Schriftbreite; Standard: der Standardentwurf */
   style?: PptxStyle
+  /** Sprache der Beschriftungen; Standard: Deutsch */
+  locale?: Locale
 }
 
 /** Baut die Kachel einer Person im Mitarbeiter-Pool: Pool 1 (Verbleib ungeklärt) bernsteinfarben, Pool 2 (Übergang) indigo. */
-export function buildPoolTile({ finding, fte, width, height, style: look = DEFAULT_STYLE }: PoolTileInput): Tile {
+export function buildPoolTile({ finding, fte, width, height, style: look = DEFAULT_STYLE, locale = 'de' }: PoolTileInput): Tile {
   const { palette, widthFactor } = look
+  const text = slideTextsFor(locale)
   const colors = palette.tile
   const size = fontSizes(width)
   const textWidth = innerWidth(width)
@@ -362,24 +377,24 @@ export function buildPoolTile({ finding, fte, width, height, style: look = DEFAU
   const style = kindStyle(kind, palette)
 
   const status = transfer
-    ? [TRANSFER_CONSENT_LABELS[transferConsentOf(finding)], finding.suggestedTargetId ? `Zielstelle ${finding.suggestedTargetId}` : '']
+    ? [text.pool.consent[transferConsentOf(finding)], finding.suggestedTargetId ? text.pool.targetPosition(finding.suggestedTargetId) : '']
         .filter(Boolean)
         .join(' · ')
     : objection
-      ? OBJECTION_LABEL
-      : 'Verbleib ungeklärt'
-  const former = [finding.nodeId, finding.oldTitle || 'ohne Bezeichnung'].filter(Boolean).join(' ')
+      ? text.pool.objection
+      : text.pool.retentionOpen
+  const former = [finding.nodeId, finding.oldTitle || text.pool.noTitle].filter(Boolean).join(' ')
   const meta = [
     finding.oldLocation ? `[${finding.oldLocation}]` : '',
     `[${finding.isInternal ? 'INT' : 'EXT'}]`,
     finding.oldGrade === null ? '' : `[G${finding.oldGrade}]`,
-    fte === undefined || fte === 1 ? '' : `[${formatFte(fte)} FTE]`,
+    fte === undefined || fte === 1 ? '' : `[${formatFteFor(fte, locale)} ${text.tile.fteUnit}]`,
   ]
     .filter(Boolean)
     .join(' ')
 
-  const line = (text: string, lineSize: number, bold: boolean, color: string, italic = false): TileLine[] => {
-    const clean = cleanText(text)
+  const line = (value: string, lineSize: number, bold: boolean, color: string, italic = false): TileLine[] => {
+    const clean = cleanText(value)
     return clean === '' ? [] : [{ text: truncateText(clean, textWidth, lineSize, bold, widthFactor), size: lineSize, bold, italic, color }]
   }
   // Zu viel Text: der Hinweis fällt zuerst weg, dann die Merkmale.
@@ -392,7 +407,7 @@ export function buildPoolTile({ finding, fte, width, height, style: look = DEFAU
   for (const variant of variants) {
     lines = [
       ...line(finding.personName, size.head, true, colors.dark),
-      ...line(`bisher ${former}`, size.body, false, colors.medium),
+      ...line(text.pool.former(former), size.body, false, colors.medium),
       ...(variant.meta ? line(meta, size.small, false, colors.muted) : []),
       ...line(status, size.small, true, style.text),
       ...(variant.note ? line(finding.note ?? '', size.small, false, colors.muted, true) : []),

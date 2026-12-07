@@ -15,7 +15,9 @@ Resources auf; die von HR bearbeitete Datei lässt sich als
 [Rücklauf](#hr-rücklauf-bearbeitete-csv-als-neuer-soll-stand) wieder einlesen. Für die Sitzung gibt es den
 [Fristenwächter nach § 99 Abs. 3 BetrVG und die Beschlussfassung je Maßnahme](#fristenwächter-und-beschlussfassung)
 direkt in der App; [Menüs, Tastenkürzel, Rückgängig und Wiederholen](#bedienung-menüs-tastenkürzel-rückgängig-und-wiederholen)
-fassen die Bedienung zusammen.
+fassen die Bedienung zusammen. Die Oberfläche gibt es auf
+[Deutsch, Englisch und Französisch](#mehrsprachigkeit-deutsch-englisch-französisch); die PowerPoint-Folien lassen sich in bis zu
+drei Sprachen erzeugen, die Beschlussvorlagen für den Betriebsrat bleiben immer deutsch.
 
 ## Starten
 
@@ -135,9 +137,10 @@ Die Kopfzeile bündelt die Aktionen in zwei Menüs, einer Druckvorschau und der 
 | Element                 | Inhalt                                                                                                                                                                 |
 | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Datei / Projekt**     | Vorlage öffnen (.md), XML öffnen (.xml), Markdown (.md) sichern, XML speichern (.xml) bzw. „XML speichern: Fokus-Ausschnitt“, „Teil-XML: Fokus-Teilbaum speichern“, „Teil-XML: Nach Bereichen/Abteilungen zerlegen …“, „Teil-XML: Zusammenführen (Merge) …“ und „Übergangs-Export: Gestrichene / Übergangs-Stellen (Neuer AG) …“ |
-| **Export / Weitergeben**| Word-Beschlussvorlage (.docx; während der Erzeugung dreht sich ein Symbol am Menü), Outlook-Entwurf (.eml), „Als Mail kopieren (Strg+V)“, „PowerPoint: IST & SOLL (.pptx)“, „PowerPoint: Nur SOLL-Organigramm (.pptx)“, „PowerPoint: Nur IST-Organigramm (.pptx)“ (ebenfalls mit Symbol während der Erzeugung), „PowerPoint-Design aus Vorlage laden …“ (bei aktivem Design „PowerPoint-Design: aktiv (ändern …)“, siehe [PowerPoint im Design Ihrer Vorlage](#powerpoint-im-design-ihrer-vorlage)), „CSV: Alle Daten für HR (.csv)“ und „CSV: TOM-Bilanz (.csv)“ |
+| **Export / Weitergeben**| Word-Beschlussvorlage (.docx; während der Erzeugung dreht sich ein Symbol am Menü), Outlook-Entwurf (.eml), „Als Mail kopieren (Strg+V)“, „PowerPoint: IST & SOLL (.pptx)“, „PowerPoint: Nur SOLL-Organigramm (.pptx)“, „PowerPoint: Nur IST-Organigramm (.pptx)“ (jeder öffnet den Dialog „PowerPoint-Export“ zur Wahl von Umfang und Sprachen; während der Erzeugung dreht sich ein Symbol am Menü), „PowerPoint-Design aus Vorlage laden …“ (bei aktivem Design „PowerPoint-Design: aktiv (ändern …)“, siehe [PowerPoint im Design Ihrer Vorlage](#powerpoint-im-design-ihrer-vorlage)), „CSV: Alle Daten für HR (.csv)“ und „CSV: TOM-Bilanz (.csv)“ |
 | **Druckvorschau / PDF** | Vorschau mit „Drucken / Als PDF speichern“ (blau hervorgehoben)                                                                                                         |
 | **?** (Hilfe)           | „Kurzanleitung & Farblegende“: der Ablauf in drei Schritten, die Bedeutung der Farben (Gelb, Grün, Lila, Rot, Blau und weitere Kennzeichnungen), die Tastenkürzel, ein Hinweis zu PowerPoint im Firmendesign und der Hinweis auf die lokale Verarbeitung; unten steht die Version samt Kopierknopf |
+| **DE \| EN \| FR**      | Umschalter für die Sprache der Oberfläche, siehe [Mehrsprachigkeit](#mehrsprachigkeit-deutsch-englisch-französisch) |
 | **Version** (neben dem Titel) | Dezentes Etikett wie `v1.0.3 · 07.12.2026 12:15`; der Knopf daneben kopiert `BR-OrgBoard v1.0.3 (07.12.2026 12:15)` in die Zwischenablage, etwa für eine Fehlermeldung. Siehe [Versionsanzeige](#versionsanzeige-und-automatische-versionierung) |
 
 Die Menüs lassen sich mit der Maus und der Tastatur bedienen (Pfeiltasten, Pos1/Ende, Esc schließt und gibt den Fokus zurück).
@@ -156,6 +159,41 @@ Zahlenfelds, die Anmerkung zu einem Beschluss) bilden einen Schritt.
 
 In Eingabefeldern (Text, Zahl, Auswahl) und bei geöffnetem Dialog gelten die Kürzel nicht: Dort bleibt Strg+Z das Rückgängig des
 Browsers für den eingegebenen Text. Auf einem Kontrollkästchen oder Optionsfeld gelten sie.
+
+### Mehrsprachigkeit: Deutsch, Englisch, Französisch
+
+Der Umschalter **DE | EN | FR** am rechten Rand der Kopfzeile ([LanguageSwitch.tsx](./src/components/LanguageSwitch.tsx)) wechselt
+die Sprache der Oberfläche. Voreingestellt ist Deutsch, auch bei englischem oder französischem Browser. Der Browser merkt sich
+die Wahl (nur das Kürzel, siehe [Datenschutz](#datenschutz)); Seitensprache (`<html lang>`) und Seitentitel wechseln mit.
+
+- **Übersetzt sind** die Kopfzeile, die Reiter, die Menüs „Datei / Projekt“ und „Export / Weitergeben“ mit ihren Tooltips, der
+  Dialog „PowerPoint-Export“ samt Meldungen und die PowerPoint-Folien selbst. Die übrigen Dialoge, Panels und Meldungen der App
+  stehen noch auf Deutsch; sie folgen schrittweise. Namen, Stellenbezeichnungen, Abteilungen, Begründungen und Hinweise sind
+  Eingaben und bleiben in jeder Sprache, wie sie erfasst sind.
+- **Beschlussvorlagen bleiben deutsch.** Druckvorschau / PDF, Word, Markdown und Outlook-Entwurf entstehen unabhängig von der
+  Sprache der Oberfläche immer auf Deutsch, denn die Gremiensprache nach BetrVG ist Deutsch. Bei englischer oder französischer
+  Oberfläche steht das in den Tooltips der Einträge und in der Druckvorschau.
+- **PowerPoint in bis zu drei Sprachen:** Die drei PowerPoint-Einträge öffnen den Dialog „PowerPoint-Export“ mit vorgewähltem
+  Umfang und der Sprache der Oberfläche als vorgewählter Sprache. Je gewählter Sprache entsteht eine eigene Datei
+  (`…_DE.pptx`, `…_EN.pptx`, `…_FR.pptx`, immer in dieser Reihenfolge); der Browser lädt sie nacheinander mit kurzer Pause
+  und fragt dabei gegebenenfalls, ob er mehrere Dateien speichern darf. Die Sprache der Texte in der Datei (`de-DE`, `en-GB`,
+  `fr-FR`) steuert die Rechtschreibprüfung von PowerPoint. Ein geladenes [Design einer Vorlage](#powerpoint-im-design-ihrer-vorlage)
+  gilt für alle Dateien.
+- **Was in den Folien übersetzt wird:** Überschriften, Beschriftungen, Legende, Badges der Prüfpunkte, Management Summary,
+  TOM-Bilanz, Pool-Folien, Fußzeile und die Namen der Objekte in der PowerPoint-Auswahlliste. Zahlen und Datum folgen der Sprache
+  (`6,0` bzw. `6.0` FTE, `07.12.2026` bzw. `07/12/2026`); auf Französisch heißt die Einheit ETP. **Gesetzesverweise bleiben
+  deutsch** („§ 99 BetrVG“, „§ 613a BGB“), und deutsche Fachbegriffe stehen in Klammern, wo es keine Entsprechung gibt
+  („Regelungsabrede“, „Betriebsänderung“). Die von der TOM-Planung erzeugten Hinweise an Personen im Pool sind gespeicherte
+  Eingaben und bleiben deutsch, ebenso der Zusatz „Ausschnitt <Bereich>“, den ein Fokus-Ausschnitt an den Titel hängt (er entsteht
+  für alle Formate gemeinsam).
+- **Übersetzungen prüfen:** Die englischen und französischen Texte, vor allem die arbeitsrechtlichen Begriffe, sind sinngemäß
+  gewählt und nicht rechtlich geprüft. Vor dem offiziellen Gebrauch sollten Muttersprachler bzw. die Rechtsabteilung sie lesen.
+- **Texte ändern oder eine Sprache ergänzen:** Die Wörterbücher stehen in [src/i18n/](./src/i18n) (Oberfläche: `de.ts`, `en.ts`,
+  `fr.ts`; Folientexte: [pptx/](./src/i18n/pptx)). `en.ts` und `fr.ts` haben den Typ `Messages` bzw. `SlideTexts` des Deutschen:
+  Fehlt ein Schlüssel, scheitert `tsc -b`. Die Tests prüfen zusätzlich, dass nichts unübersetzt oder unfertig bleibt, dass jede
+  Übersetzung die übergebenen Angaben (Namen, Zahlen, Datum) nennt, dass das Französische geschützte Leerzeichen vor `:` und `;`
+  setzt, dass das Deutsche den Texten der Beschlussvorlage entspricht und dass in den englischen und französischen Folien kein
+  deutscher Folientext steht.
 
 ### Fristenwächter und Beschlussfassung
 
@@ -603,7 +641,7 @@ Alle Formate entstehen im Browser. Bis auf die XML-, CSV- und PowerPoint-Dateien
 | Export / Weitergeben → Word-Beschlussvorlage (.docx)        | Word-Datei mit Kopfzeile („Seite X von Y“), Tabellen und anklickbaren Kontrollkästchen          | Beschlussfassung und Protokoll        |
 | Export / Weitergeben → Outlook-Entwurf (.eml)               | E-Mail-Entwurf mit Betreff und formatierter Vorlage; ein Doppelklick öffnet ihn im Mailprogramm | Einladung an das Gremium              |
 | Export / Weitergeben → Als Mail kopieren (Strg+V)           | Formatierte Vorlage in der Zwischenablage, mit Strg+V in eine geöffnete Nachricht einfügen      | Antwort oder vorhandene Nachricht     |
-| Export / Weitergeben → PowerPoint: IST & SOLL / Nur SOLL / Nur IST (.pptx) | Top-Down-Organigramm als bearbeitbare PowerPoint-Formen (16:9), auf Wunsch im Design einer Vorlage, siehe [PowerPoint-Organigramm](#powerpoint-organigramm-ist-und-soll) | Präsentation vor dem Gremium, Abstimmung mit HR |
+| Export / Weitergeben → PowerPoint: IST & SOLL / Nur SOLL / Nur IST (.pptx) | Top-Down-Organigramm als bearbeitbare PowerPoint-Formen (16:9), je gewählter Sprache (Deutsch, Englisch, Französisch) eine Datei, auf Wunsch im Design einer Vorlage, siehe [PowerPoint-Organigramm](#powerpoint-organigramm-ist-und-soll) | Präsentation vor dem Gremium, Abstimmung mit HR |
 | Export / Weitergeben → CSV: Alle Daten für HR / TOM-Bilanz  | CSV-Dateien, siehe [CSV für Human Resources](#csv-für-human-resources-excel)                    | Weiterverarbeitung durch HR in Excel  |
 | Datei / Projekt → Markdown (.md) sichern                    | Vorlage mit vollständigem Datenstand                                                            | Ablage in Git, späteres Bearbeiten    |
 | Datei / Projekt → XML speichern (.xml)                      | Gesamter Datenstand (IST, SOLL, Pool, TOM, Beschlüsse) ohne Vorlagentext, siehe [Aufbau der XML-Datei](#aufbau-der-xml-datei) | Sicherung, Austausch zwischen Rechnern |
@@ -625,15 +663,18 @@ Formate (Druckvorschau, Word, Markdown, Outlook).
 
 Das Menü **Export / Weitergeben** erzeugt das Organigramm als PowerPoint-Datei im Format 16:9
 ([pptxExport.ts](./src/utils/pptxExport.ts)). Die Datei entsteht im Browser; die Bibliothek (`pptxgenjs`) wird wie die der
-Word-Datei erst beim ersten Export nachgeladen. Drei Einträge stehen zur Wahl; unter einem Fokus mit „Fokus-Ausschnitt“ enthalten
-sie nur den Teilbaum:
+Word-Datei erst beim ersten Export nachgeladen. Drei Einträge stehen zur Wahl; jeder öffnet den Dialog „PowerPoint-Export“
+([PptxExportDialog.tsx](./src/components/PptxExportDialog.tsx)), in dem sich der Umfang noch ändern lässt und die Sprachen der
+Folien gewählt werden. Je Sprache entsteht eine eigene Datei, deren Kürzel (`DE`, `EN`, `FR`) hinter dem Datum steht, siehe
+[Mehrsprachigkeit](#mehrsprachigkeit-deutsch-englisch-französisch). Unter einem Fokus mit „Fokus-Ausschnitt“ enthalten sie nur den
+Teilbaum:
 
-- **PowerPoint: IST & SOLL (.pptx)** → `BR-OrgChart_<Titel>_<Datum>.pptx`: Folie 1 mit dem Titel und der Management Summary
+- **PowerPoint: IST & SOLL (.pptx)** → `BR-OrgChart_<Titel>_<Datum>_<DE|EN|FR>.pptx`: Folie 1 mit dem Titel und der Management Summary
   (Kennzahlen der Beschlussvorlage, bei einem Konflikt mit der Regelungsabrede der rote Warnkasten), mit TOM die TOM-Bilanz, dann
   das IST-Organigramm (neutrales Blaugrau), das SOLL-Organigramm mit den Farbmarkierungen und – wenn Personen im Pool liegen –
   die Pool-Folie(n) mit Pool 1 (Verbleib ungeklärt, auch Widerspruch nach § 613a Abs. 6 BGB) und Pool 2 (Übergang nach § 613a BGB).
-- **PowerPoint: Nur SOLL-Organigramm (.pptx)** → `BR-OrgChart_<Titel>_SOLL_<Datum>.pptx`: das SOLL mit Pool, ohne Summary.
-- **PowerPoint: Nur IST-Organigramm (.pptx)** → `BR-OrgChart_<Titel>_IST_<Datum>.pptx`: nur das IST. Ohne IST (z. B. beim
+- **PowerPoint: Nur SOLL-Organigramm (.pptx)** → `BR-OrgChart_<Titel>_SOLL_<Datum>_<DE|EN|FR>.pptx`: das SOLL mit Pool, ohne Summary.
+- **PowerPoint: Nur IST-Organigramm (.pptx)** → `BR-OrgChart_<Titel>_IST_<Datum>_<DE|EN|FR>.pptx`: nur das IST. Ohne IST (z. B. beim
   Übergangsmandat des neuen Arbeitgebers) steht an dieser Stelle eine Hinweisfolie.
 
 **Kacheln:** Jede Stelle ist eine echte PowerPoint-Form mit Text, die sich nachträglich verschieben und beschriften lässt. Sie zeigt
@@ -666,7 +707,7 @@ Ohne weitere Angaben erzeugt der Export ein neutrales Design (Calibri, Blau). F�
 PowerPoint-Vorlage lädt man diese vorab: **Export / Weitergeben → „PowerPoint-Design aus Vorlage laden …“**
 ([PptxDesignDialog.tsx](./src/components/PptxDesignDialog.tsx)). Der Dialog liest eine lokale Vorlage (`.potx`, `.potm`, `.pptx`,
 `.pptm`) im Browser, zeigt eine neutrale Zusammenfassung (Foliengröße, Schrift, Farben, Layout und sicherer Bereich) und übernimmt sie
-für alle folgenden PowerPoint-Exporte. Die drei Export-Einträge sind dieselben; „PowerPoint-Design: aktiv (ändern …)“ im Menü zeigt,
+für alle folgenden PowerPoint-Exporte, in jeder Sprache. Die drei Export-Einträge sind dieselben; „PowerPoint-Design: aktiv (ändern …)“ im Menü zeigt,
 dass ein Design gilt.
 
 - **Gelesen** werden nur die Foliengröße, die Schriften und Farben des Themes, die Namen der Layouts und die Lage der
@@ -1092,7 +1133,10 @@ und mit Attributnamen statt Werten:
 | Formulierungen der Prüfhinweise            | [findingText.ts](./src/utils/findingText.ts)                            |
 | Inhalt und Texte der Beschlussvorlage      | [meetingDocument.ts](./src/utils/meetingDocument.ts), gilt für alle Formate |
 | Gestaltung der Word-Datei                  | [wordExport.ts](./src/utils/wordExport.ts)                              |
-| PowerPoint-Organigramm: Folien, Kopf- und Fußzeile, Summary, Pool-Folien, Dateiname | [pptxExport.ts](./src/utils/pptxExport.ts) |
+| PowerPoint-Organigramm: Folien, Kopf- und Fußzeile, Summary, Pool-Folien | [pptxExport.ts](./src/utils/pptxExport.ts) |
+| PowerPoint-Export: Dialog (Umfang, Sprachen), Dateiname mit Sprachkürzel, mehrere Downloads nacheinander | [PptxExportDialog.tsx](./src/components/PptxExportDialog.tsx), [pptxFileName.ts](./src/utils/pptxFileName.ts), [multiDownload.ts](./src/utils/multiDownload.ts) |
+| Sprachen: Wörterbücher der Oberfläche (Deutsch, Englisch, Französisch), Umschalter, Merken der Sprache, Zahlen- und Datumsformat | [src/i18n/](./src/i18n) (`de.ts`, `en.ts`, `fr.ts`, [storage.ts](./src/i18n/storage.ts), [format.ts](./src/i18n/format.ts)), [LanguageSwitch.tsx](./src/components/LanguageSwitch.tsx) |
+| PowerPoint-Folientexte in drei Sprachen: Überschriften, Legende, Badges; Management Summary und TOM-Bilanz | [src/i18n/pptx/](./src/i18n/pptx), [pptxContent.ts](./src/utils/pptxContent.ts) |
 | PowerPoint: Inhalt, Farben und Legende der Kacheln | [pptxTiles.ts](./src/utils/pptxTiles.ts), Rangfolge `TILE_PRIORITY` in [findingText.ts](./src/utils/findingText.ts) |
 | PowerPoint: Anordnung (Zeilen, Stapel, Übersicht und Detail-Folien) | [orgLayout.ts](./src/utils/orgLayout.ts)                |
 | PowerPoint: Textbreiten und Kürzen          | [textMetrics.ts](./src/utils/textMetrics.ts), weitere Schriften über `FONT_WIDTH_FACTORS` |
@@ -1108,8 +1152,9 @@ und mit Attributnamen statt Werten:
 Die App verarbeitet alle Daten ausschließlich im Browser, lokal gestartet ebenso wie über GitHub Pages.
 Vom Server kommen nur die Programmdateien; Organisationsdaten werden weder übertragen noch im Browser
 gespeichert. Der Arbeitsstand existiert nur bis zum Schließen der Seite und in exportierten Dateien.
-Die einzige Ausnahme, und nur auf ausdrücklichen Wunsch, ist das bereinigte PowerPoint-Design-Profil (siehe unten): Es enthält
-keine Organisationsdaten.
+Im Browser gemerkt werden nur zwei Einstellungen ohne Organisationsdaten: die gewählte Sprache der Oberfläche (das Kürzel „de“,
+„en“ oder „fr“, Schlüssel `br-orgboard:locale` im `localStorage`) und, nur auf ausdrücklichen Wunsch, das bereinigte
+PowerPoint-Design-Profil (siehe unten).
 Beim Aufruf über GitHub Pages protokolliert GitHub die IP-Adresse des Aufrufs.
 
 Exportierte Vorlagen und HR-Exporte enthalten Personaldaten, in jedem Format:

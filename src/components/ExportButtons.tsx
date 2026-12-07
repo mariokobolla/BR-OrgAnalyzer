@@ -19,7 +19,8 @@ import {
   Scissors,
   type LucideIcon,
 } from 'lucide-react'
-import type { PowerPointScope } from '../utils/pptxExport.ts'
+import type { PowerPointScope } from '../utils/pptxFileName.ts'
+import { useI18n } from '../i18n/index.ts'
 import { BUTTON_PRIMARY, BUTTON_SECONDARY } from './ui.ts'
 
 interface ExportButtonsProps {
@@ -33,7 +34,7 @@ interface ExportButtonsProps {
   onOpenXml: () => void
   onPreview: () => void
   onWord: () => void
-  /** Organigramm als PowerPoint-Datei: IST und SOLL mit Management Summary, nur das SOLL oder nur das IST */
+  /** Organigramm als PowerPoint-Datei: Der Eintrag nennt den vorgewählten Umfang (IST und SOLL mit Management Summary, nur SOLL, nur IST); Umfang und Sprachen bestätigt der Dialog „PowerPoint-Export“ */
   onPowerPoint: (scope: PowerPointScope) => void
   /** Öffnet den Dialog „PowerPoint-Design aus Vorlage“ */
   onPowerPointDesign: () => void
@@ -258,78 +259,75 @@ export function ExportButtons({
   canExportTomCsv,
   onHelp,
 }: ExportButtonsProps) {
+  const { locale, t } = useI18n()
+  const menu = t.menu
+  // Die Beschlussvorlagen für den Betriebsrat entstehen immer auf Deutsch: Bei anderer Oberflächensprache sagt es der Tooltip.
+  const germanOnly = locale === 'de' ? '' : t.document.germanOnlyNote
+  const withNote = (title: string | undefined) => [title, germanOnly].filter(Boolean).join(' ') || undefined
   return (
     <>
       <MenuButton
         icon={FolderOpen}
-        label="Datei / Projekt"
-        title="Öffnen, Sichern, Teil-XML für große Organisationen und Übergangs-Export für den neuen Arbeitgeber"
+        label={menu.file.label}
+        title={menu.file.title}
         width={384}
         items={[
           {
             icon: FolderOpen,
-            label: 'Vorlage öffnen (.md)',
+            label: menu.file.openMarkdown.label,
             onSelect: onOpenMarkdown,
-            title: 'Öffnet eine mit „Markdown (.md) sichern“ gespeicherte Beschlussvorlage samt Datenstand',
+            title: menu.file.openMarkdown.title,
           },
           {
             icon: FileCode,
-            label: 'XML öffnen (.xml)',
+            label: menu.file.openXml.label,
             onSelect: onOpenXml,
-            title: 'Öffnet einen mit „XML speichern“ gesicherten Datenstand einschließlich TOM',
+            title: menu.file.openXml.title,
           },
           'separator',
           {
             icon: FileDown,
-            label: 'Markdown (.md) sichern',
+            label: menu.file.saveMarkdown.label,
             onSelect: onMarkdown,
             disabled,
-            title:
-              'Speichert die Beschlussvorlage samt vollständigem Datenstand (IST, SOLL, Pool, TOM); „Vorlage öffnen“ lädt sie wieder',
+            title: withNote(menu.file.saveMarkdown.title),
           },
           {
             icon: FileCode,
-            label: xmlSavesFocus ? 'XML speichern: Fokus-Ausschnitt (.xml)' : 'XML speichern (.xml)',
+            label: xmlSavesFocus ? menu.file.saveXmlFocus.label : menu.file.saveXml.label,
             onSelect: onXml,
             disabled,
-            title: xmlSavesFocus
-              ? 'Speichert den Fokus-Ausschnitt (Teilbaum mit zugehörigen Funktionsblöcken und Pool-Personen) als Teil-XML. ' +
-                'Das gilt nicht als Sicherung des Gesamtstands; mit „Gesamtstand“ über den Bäumen sichert dieser Eintrag alles.'
-              : 'Sichert den gesamten Datenstand (IST, SOLL, Pool und TOM) lokal als XML-Datei. „XML öffnen“ lädt sie wieder.',
+            title: xmlSavesFocus ? menu.file.saveXmlFocus.title : menu.file.saveXml.title,
           },
           'separator',
           {
             icon: Focus,
-            label: 'Teil-XML: Fokus-Teilbaum speichern',
+            label: menu.file.focusXml.label,
             onSelect: onFocusXml,
             disabled: disabled || !canSaveFocus,
-            title: canSaveFocus
-              ? 'Speichert den fokussierten Teilbaum mit zugehörigen Funktionsblöcken und Pool-Personen als Teil-XML'
-              : 'Zuerst an einer Kachel „Auf Teilbaum fokussieren“ wählen',
+            title: canSaveFocus ? menu.file.focusXml.title : menu.file.focusXml.titleNeedsFocus,
           },
           {
             icon: Scissors,
-            label: 'Teil-XML: Nach Bereichen/Abteilungen zerlegen …',
+            label: menu.file.splitXml.label,
             onSelect: onSplitXml,
             disabled,
           },
-          { icon: Merge, label: 'Teil-XML: Zusammenführen (Merge) …', onSelect: onMergeXml, disabled },
+          { icon: Merge, label: menu.file.mergeXml.label, onSelect: onMergeXml, disabled },
           {
             icon: ArrowRightLeft,
-            label: 'Übergangs-Export: Gestrichene / Übergangs-Stellen (Neuer AG) …',
+            label: menu.file.carveOut.label,
             onSelect: onCarveOutXml,
             disabled,
-            title:
-              'Erzeugt einen eigenen Datenstand für den neuen Arbeitgeber (§ 613a BGB, Übergangsmandat § 21a BetrVG): ' +
-              'leeres IST, übertragene Stellen im SOLL mit Besetzungsvorschlägen',
+            title: menu.file.carveOut.title,
           },
         ]}
       />
 
       <MenuButton
         icon={FileDown}
-        label="Export / Weitergeben"
-        title="Beschlussvorlage als Word-Datei, Organigramm als PowerPoint, per Outlook oder als CSV für Human Resources (Excel) weitergeben"
+        label={menu.export.label}
+        title={menu.export.title}
         disabled={disabled}
         busy={wordBusy || pptxBusy}
         width={384}
@@ -337,63 +335,58 @@ export function ExportButtons({
           {
             icon: wordBusy ? LoaderCircle : FileText,
             iconClassName: wordBusy ? 'animate-spin text-blue-700' : 'text-blue-700',
-            label: 'Word-Beschlussvorlage (.docx)',
+            label: menu.export.word.label,
             onSelect: onWord,
             disabled: wordBusy,
-            title: 'Beschlussvorlage als Word-Datei herunterladen',
+            title: withNote(menu.export.word.title),
           },
-          { icon: Mail, label: 'Outlook-Entwurf (.eml)', onSelect: onOutlookDraft },
-          { icon: ClipboardCopy, label: 'Als Mail kopieren (Strg+V)', onSelect: onCopyMail },
+          { icon: Mail, label: menu.export.outlook.label, onSelect: onOutlookDraft, title: withNote(undefined) },
+          { icon: ClipboardCopy, label: menu.export.copyMail.label, onSelect: onCopyMail, title: withNote(undefined) },
           'separator',
           {
             icon: pptxBusy ? LoaderCircle : Presentation,
             iconClassName: pptxBusy ? 'animate-spin text-orange-700' : 'text-orange-700',
-            label: 'PowerPoint: IST & SOLL (.pptx)',
+            label: menu.export.pptxBoth.label,
             onSelect: () => onPowerPoint('both'),
             disabled: pptxBusy,
-            title:
-              'Management Summary, IST- und SOLL-Organigramm (Top-Down, 16:9) mit BetrVG-Farbmarkierungen sowie Mitarbeiter-Pool als ' +
-              'bearbeitbare PowerPoint-Datei; mit TOM auch die TOM-Bilanz',
+            title: `${menu.export.pptxBoth.title} ${menu.export.pptxLanguagesHint}`,
           },
           {
             icon: pptxBusy ? LoaderCircle : Presentation,
             iconClassName: pptxBusy ? 'animate-spin text-orange-700' : 'text-orange-700',
-            label: 'PowerPoint: Nur SOLL-Organigramm (.pptx)',
+            label: menu.export.pptxSoll.label,
             onSelect: () => onPowerPoint('soll'),
             disabled: pptxBusy,
-            title: 'Nur das SOLL-Organigramm mit BetrVG-Farbmarkierungen und dem Mitarbeiter-Pool',
+            title: `${menu.export.pptxSoll.title}. ${menu.export.pptxLanguagesHint}`,
           },
           {
             icon: pptxBusy ? LoaderCircle : Presentation,
             iconClassName: pptxBusy ? 'animate-spin text-orange-700' : 'text-orange-700',
-            label: 'PowerPoint: Nur IST-Organigramm (.pptx)',
+            label: menu.export.pptxIst.label,
             onSelect: () => onPowerPoint('ist'),
             disabled: pptxBusy,
-            title: 'Nur das IST-Organigramm',
+            title: `${menu.export.pptxIst.title}. ${menu.export.pptxLanguagesHint}`,
           },
           {
             icon: Palette,
             iconClassName: powerPointDesignActive ? 'text-emerald-700' : 'text-orange-700',
-            label: powerPointDesignActive ? 'PowerPoint-Design: aktiv (ändern …)' : 'PowerPoint-Design aus Vorlage laden …',
+            label: powerPointDesignActive ? menu.export.design.labelActive : menu.export.design.label,
             onSelect: onPowerPointDesign,
-            title: powerPointDesignActive
-              ? 'Die PowerPoint-Exporte verwenden das Design einer lokal gelesenen Vorlage: ändern oder zum Standardentwurf zurückkehren'
-              : 'Liest eine lokale PowerPoint-Vorlage (.potx, .pptx) im Browser und übernimmt Schrift, Farben und den sicheren Bereich für die ' +
-                'PowerPoint-Exporte; Logo, Master und Texte der Vorlage bleiben außen vor',
+            title: powerPointDesignActive ? menu.export.design.titleActive : menu.export.design.title,
           },
           'separator',
           {
             icon: FileSpreadsheet,
-            label: 'CSV: Alle Daten für HR (.csv)',
+            label: menu.export.csvData.label,
             onSelect: onCsvData,
-            title: 'Daten für Human Resources: UTF-8 mit BOM, Semikolon und Dezimalkomma – öffnet direkt im deutschen Excel',
+            title: menu.export.csvData.title,
           },
           {
             icon: FileSpreadsheet,
-            label: 'CSV: TOM-Bilanz (.csv)',
+            label: menu.export.csvTom.label,
             onSelect: onCsvTom,
             disabled: !canExportTomCsv,
-            title: canExportTomCsv ? undefined : 'Das TOM hat noch keine Funktionsblöcke',
+            title: canExportTomCsv ? undefined : menu.export.csvTom.titleUnavailable,
           },
         ]}
       />
@@ -403,18 +396,18 @@ export function ExportButtons({
         className={BUTTON_PRIMARY}
         onClick={onPreview}
         disabled={disabled}
-        title="Beschlussvorlage ansehen, drucken oder als PDF speichern"
+        title={withNote(menu.print.title)}
       >
         <Printer size={16} aria-hidden />
-        Druckvorschau / PDF
+        {menu.print.label}
       </button>
 
       <button
         type="button"
         className="grid size-9 cursor-pointer place-items-center rounded-md border border-slate-300 bg-white text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
         onClick={onHelp}
-        aria-label="Hilfe: Kurzanleitung und Farblegende"
-        title="Hilfe: Kurzanleitung, Farblegende und Tastenkürzel"
+        aria-label={menu.help.label}
+        title={menu.help.title}
       >
         <CircleQuestionMark size={18} aria-hidden />
       </button>

@@ -2,6 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Copy, Printer, X } from 'lucide-react'
 import type { MeetingMeta } from '../types.ts'
+import { useI18n } from '../i18n/index.ts'
 import { renderMarkdownHtml } from '../utils/markdownHtml.ts'
 import { meetingFileName } from '../utils/meetingDocument.ts'
 import { copyFormattedEmailToClipboard } from '../utils/outlookExport.ts'
@@ -28,6 +29,7 @@ const PAGE_RULE = '@page { size: A4; margin: 2cm; }'
  * aus und gibt nur diesen Bereich aus, sodass er sauber über mehrere Seiten umbricht.
  */
 export function DocumentViewerModal({ meta, markdown, onClose }: DocumentViewerModalProps) {
+  const { locale, t } = useI18n()
   const dialogRef = useRef<HTMLDialogElement>(null)
   const headingId = useId()
   const [status, setStatus] = useState<Status | null>(null)
@@ -95,8 +97,15 @@ export function DocumentViewerModal({ meta, markdown, onClose }: DocumentViewerM
           </button>
         </div>
 
+        {locale !== 'de' && (
+          <p className="shrink-0 border-b border-amber-200 bg-amber-50 px-4 py-1.5 text-xs font-semibold text-amber-900">
+            {t.document.germanOnlyBanner}
+          </p>
+        )}
+
         <div className="min-h-0 flex-1 overflow-auto p-4 sm:p-6">
           <article
+            lang="de"
             className="br-document mx-auto max-w-[210mm] bg-white px-[8mm] py-[10mm] shadow-md sm:px-[16mm] sm:py-[16mm]"
             dangerouslySetInnerHTML={{ __html: html }}
           />
@@ -106,7 +115,7 @@ export function DocumentViewerModal({ meta, markdown, onClose }: DocumentViewerM
       {createPortal(
         <>
           <style>{PAGE_RULE}</style>
-          <div className="br-document br-print-root" dangerouslySetInnerHTML={{ __html: html }} />
+          <div lang="de" className="br-document br-print-root" dangerouslySetInnerHTML={{ __html: html }} />
         </>,
         document.body,
       )}

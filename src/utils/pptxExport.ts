@@ -1,22 +1,15 @@
 import PptxGenJS from 'pptxgenjs'
 import type { DiffFinding, DiffResult, MeetingMeta, OrgTree, PoolFinding, TomCapability } from '../types.ts'
+import { formatDateFor } from '../i18n/format.ts'
+import { LOCALE_TAGS, LOCALES, type Locale } from '../i18n/locale.ts'
+import { slideTextsFor, type SlideTexts } from '../i18n/pptx/index.ts'
 import { groupFindingsByNode } from './betrvg.ts'
 import { downloadBlob } from './download.ts'
-import { OBS_NOTICE_TEXT, OBS_NOTICE_TITLE } from './governance.ts'
-import {
-  ISO_DATE,
-  TOM_COLUMNS,
-  TRANSITION_MANDATE_LABEL,
-  agendaLabel,
-  buildMeetingDocument,
-  fileNameSlug,
-  formatDate,
-  todayIso,
-  type MeetingDocument,
-  type TomRow,
-} from './meetingDocument.ts'
+import { DOWNLOAD_GAP, DownloadFailure, pause } from './multiDownload.ts'
+import { buildMeetingDocument, todayIso, type MeetingDocument, type TomRow } from './meetingDocument.ts'
 import { layoutOrgSlides, type OrgLayoutSlide } from './orgLayout.ts'
-import { POOL1_TITLE, POOL2_TITLE } from './pool.ts'
+import { metaLine, subjectFor, summaryRows, tomSection, type PptxTomSection } from './pptxContent.ts'
+import { orgChartFileName, type PowerPointScope } from './pptxFileName.ts'
 import { resolveStyle, type PageGeometry, type PptxStyle } from './pptxStyle.ts'
 import type { PptxDesignProfile } from './pptxTheme.ts'
 import {
@@ -42,12 +35,18 @@ import { effectiveDepartments } from './tree.ts'
  * Bereich der Vorlage (`pptxStyle.ts`). Die Datei selbst enthält weder Master noch Logo der Vorlage; die Signalfarben der
  * Prüfpunkte bleiben in jedem Design gleich.
  *
+ * Sprache: Die Folien entstehen auf Wunsch in Deutsch, Englisch oder Französisch (`PowerPointOptions.locale`, Texte in
+ * `src/i18n/pptx/`). Übersetzt werden Überschriften, Beschriftungen, Legende, Badges, Summary und TOM-Bilanz samt Zahlen- und
+ * Datumsformat; Namen, Stellenbezeichnungen und eigene Texte bleiben unverändert, Gesetzesverweise („§ 99 BetrVG“) deutsch. Die
+ * Beschlussvorlagen für den Betriebsrat sind davon nicht berührt: Sie bleiben immer Deutsch.
+ *
  * Grenzen: Die Verbindungslinien sind einfache Linien, keine an die Kacheln geklebten Verbinder; wer in PowerPoint eine
  * Kachel verschiebt, muss die Linien nachziehen. Der Text steht in festen Zeilen (vorab gekürzt), nicht in automatisch
  * skalierten Textfeldern.
  */
 
-export type PowerPointScope = 'both' | 'soll' | 'ist'
+export type { PowerPointScope }
+export { orgChartFileName }
 
 export interface PowerPointOptions {
   ist: OrgTree
@@ -65,16 +64,12 @@ export interface PowerPointOptions {
   versionLabel?: string
   /** Design-Profil aus einer lokalen Vorlage: Schrift, Farben und sichere Ränder; ohne Angabe der Standardentwurf */
   design?: PptxDesignProfile | null
-}
-
-/**
- * Dateiname: BR-OrgChart_<Titel>_<Datum>.pptx. Beim Export nur des SOLL bzw. nur des IST steht „SOLL“ bzw. „IST“ hinter dem
- * Titel, damit sich die Dateien am selben Tag nicht überschreiben.
- */
-export function orgChartFileName(meta: MeetingMeta, scope: PowerPointScope, createdAt: string = todayIso()): string {
-  const date = ISO_DATE.test(meta.meetingDate) ? meta.meetingDate : createdAt
-  const marker = scope === 'both' ? '' : scope === 'soll' ? '_SOLL' : '_IST'
-  return `BR-OrgChart_${fileNameSlug(meta.title) || 'Reorganisation'}${marker}_${date}.pptx`
+  /**
+   * Sprache der Folien (Überschriften, Beschriftungen, Legende, Prüfpunkte, Zahlen- und Datumsformat); Standard: Deutsch.
+   * Namen, Stellenbezeichnungen und eigene Texte bleiben unübersetzt. Mit Angabe trägt der Dateiname das Sprachkürzel
+   * („…_EN.pptx“, siehe `orgChartFileName`).
+   */
+  locale?: Locale
 }
 
 /** Medientyp einer PowerPoint-Präsentation. */
@@ -90,13 +85,16 @@ interface Context {
   footer: string
   /** Schrift, Farben und Seitenaufteilung: der Standardentwurf oder das Design einer Vorlage */
   style: PptxStyle
+  /** Sprache der Folien und ihre Texte */
+  locale: Locale
+  t: SlideTexts
 }
 
-/** Sprache der Texte: PowerPoint prüft beim Bearbeiten die Rechtschreibung danach (die Bibliothek nimmt sonst Englisch an). */
-const LANGUAGE = 'de-DE'
+/** Sprache der Texte je Folie: PowerPoint prüft beim Bearbeiten die Rechtschreibung danach (die Bibliothek nimmt sonst Englisch an). */
+const SLIDE_LANGUAGE = new WeakMap<PptxGenJS.Slide, string>()
 
 function addText(slide: PptxGenJS.Slide, text: string | PptxGenJS.TextProps[], options: PptxGenJS.TextPropsOptions): void {
-  slide.addText(text, { lang: LANGUAGE, ...options })
+  slide.addText(text, { lang: SLIDE_LANGUAGE.get(slide) ?? LOCALE_TAGS.de, ...options })
 }
 
 interface Frame {
@@ -112,7 +110,9 @@ const headerWidth = (geo: PageGeometry) => geo.headerRight - geo.left
 /** Fügt eine Folie mit Kopfzeile (Titel, Pfad, Vorhaben), Trennlinie und Fußzeile (Version, Stand, Foliennummer) hinzu. */
 function addSlide(context: Context, frame: Frame): PptxGenJS.Slide {
   const { font, widthFactor, palette, geometry: geo } = context.style
+  const names = context.t.objects
   const slide = context.pres.addSlide()
+  SLIDE_LANGUAGE.set(slide, LOCALE_TAGS[context.locale])
   const sideWidth = frame.side ? 3.6 : 0
   const titleWidth = headerWidth(geo) - (sideWidth > 0 ? sideWidth + 0.2 : 0)
   addText(slide, truncateText(cleanText(frame.title), titleWidth, 22, true, widthFactor), {
@@ -126,7 +126,7 @@ function addSlide(context: Context, frame: Frame): PptxGenJS.Slide {
     color: palette.primary,
     margin: 0,
     valign: 'middle',
-    objectName: 'Titel',
+    objectName: names.title,
   })
   if (frame.side) {
     addText(slide, truncateText(cleanText(frame.side), sideWidth, 10, false, widthFactor), {
@@ -140,7 +140,7 @@ function addSlide(context: Context, frame: Frame): PptxGenJS.Slide {
       align: 'right',
       margin: 0,
       valign: 'middle',
-      objectName: 'Vorhaben',
+      objectName: names.project,
     })
   }
   if (frame.subtitle) {
@@ -154,7 +154,7 @@ function addSlide(context: Context, frame: Frame): PptxGenJS.Slide {
       color: palette.muted,
       margin: 0,
       valign: 'middle',
-      objectName: 'Pfad',
+      objectName: names.path,
     })
   }
   slide.addShape('line', {
@@ -163,7 +163,7 @@ function addSlide(context: Context, frame: Frame): PptxGenJS.Slide {
     w: geo.width,
     h: 0,
     line: { color: palette.rule, width: 0.75 },
-    objectName: 'Trennlinie',
+    objectName: names.rule,
   })
   addText(slide, context.footer, {
     x: geo.left,
@@ -175,7 +175,7 @@ function addSlide(context: Context, frame: Frame): PptxGenJS.Slide {
     color: palette.muted,
     margin: 0,
     valign: 'middle',
-    objectName: 'Fußzeile',
+    objectName: names.footer,
   })
   slide.slideNumber = {
     x: geo.left + geo.width - 1,
@@ -204,7 +204,7 @@ function fitPath(segments: readonly string[], maxWidth: number, size: number, wi
 const nodeLabel = (node: { id: string; title: string }) => [node.id, node.title.trim()].filter(Boolean).join(' ')
 
 interface OrgDeck {
-  /** „IST-Organigramm“ bzw. „SOLL-Organigramm“ */
+  /** „IST-Organigramm“ bzw. „SOLL-Organigramm“ (in der Sprache der Datei) */
   name: string
   mode: 'ist' | 'soll'
   /** Nummer der ersten Folie des Organigramms in der Datei (1-basiert); Verweise auf Detail-Folien zählen ab hier */
@@ -216,20 +216,20 @@ interface OrgDeck {
   parentOf: ReadonlyMap<string, string | null>
 }
 
-function orgTitle(deck: OrgDeck, layout: OrgLayoutSlide): string {
-  if (layout.trail.length > 0 || layout.part) return `${deck.name} – Detail`
-  return layout.overview ? `${deck.name} – Übersicht` : deck.name
+function orgTitle(deck: OrgDeck, layout: OrgLayoutSlide, t: SlideTexts): string {
+  if (layout.trail.length > 0 || layout.part) return t.org.detail(deck.name)
+  return layout.overview ? t.org.overview(deck.name) : deck.name
 }
 
-function orgPath(layout: OrgLayoutSlide, style: PptxStyle): string {
-  const segments = ['Gesamte Organisation', ...layout.trail.map(nodeLabel)]
+function orgPath(layout: OrgLayoutSlide, context: Context): string {
+  const segments = [context.t.org.root, ...layout.trail.map(nodeLabel)]
   if (layout.trail.length > 0 && layout.top) segments.push(nodeLabel(layout.top))
   if (layout.trail.length > 0 && !layout.top) {
     const tops = layout.boxes.filter((box) => box.level === 0).map((box) => box.node.id)
     segments.push(tops.join(', '))
   }
-  const path = fitPath(segments, headerWidth(style.geometry) - 1.4, 11, style.widthFactor)
-  return layout.part ? `${path} · Teil ${layout.part.index}/${layout.part.count}` : path
+  const path = fitPath(segments, headerWidth(context.style.geometry) - 1.4, 11, context.style.widthFactor)
+  return layout.part ? `${path}${context.t.org.part(layout.part.index, layout.part.count)}` : path
 }
 
 /** Lage und Größe einer Kachel in Zoll. */
@@ -252,7 +252,7 @@ function addTile(context: Context, slide: PptxGenJS.Slide, rect: Rect, tile: Til
       color: line.color,
       align: 'center',
       breakLine: index < tile.lines.length - 1,
-      ...(line.link === undefined ? {} : { hyperlink: { slide: line.link, tooltip: `Zu Folie ${line.link}` } }),
+      ...(line.link === undefined ? {} : { hyperlink: { slide: line.link, tooltip: context.t.org.detailTooltip(line.link) } }),
     },
   }))
   addText(slide, runs, {
@@ -282,7 +282,7 @@ function addLegend(context: Context, slide: PptxGenJS.Slide, entries: readonly L
   const right = geo.left + geo.width
   let x = geo.left
   let y = geo.legendY
-  addText(slide, 'Legende:', {
+  addText(slide, context.t.legend.title, {
     x,
     y,
     w: 0.65,
@@ -293,7 +293,7 @@ function addLegend(context: Context, slide: PptxGenJS.Slide, entries: readonly L
     color: palette.muted,
     margin: 0,
     valign: 'middle',
-    objectName: 'Legende',
+    objectName: context.t.objects.legend,
   })
   x += 0.7
   for (const entry of entries) {
@@ -310,7 +310,7 @@ function addLegend(context: Context, slide: PptxGenJS.Slide, entries: readonly L
       h: LEGEND_ROW - 0.05,
       fill: { color: entry.style.fill },
       line: { color: entry.style.border, width: Math.min(entry.style.borderWidth, 1.5), dashType: entry.style.dashed ? 'dash' : 'solid' },
-      objectName: 'Legende',
+      objectName: context.t.objects.legend,
     })
     addText(slide, entry.label, {
       x: x + swatch + 0.06,
@@ -322,7 +322,7 @@ function addLegend(context: Context, slide: PptxGenJS.Slide, entries: readonly L
       color: palette.text,
       margin: 0,
       valign: 'middle',
-      objectName: 'Legende',
+      objectName: context.t.objects.legend,
     })
     x += width
   }
@@ -330,7 +330,7 @@ function addLegend(context: Context, slide: PptxGenJS.Slide, entries: readonly L
 
 function drawOrgSlide(context: Context, deck: OrgDeck, layout: OrgLayoutSlide): void {
   const { palette } = context.style
-  const slide = addSlide(context, { title: orgTitle(deck, layout), subtitle: orgPath(layout, context.style), side: context.subject })
+  const slide = addSlide(context, { title: orgTitle(deck, layout, context.t), subtitle: orgPath(layout, context), side: context.subject })
   // Zuerst die Linien, damit die Kacheln darüber liegen.
   for (const line of layout.lines) {
     slide.addShape('line', {
@@ -339,7 +339,7 @@ function drawOrgSlide(context: Context, deck: OrgDeck, layout: OrgLayoutSlide): 
       w: Math.abs(line.x2 - line.x1),
       h: Math.abs(line.y2 - line.y1),
       line: { color: palette.connector, width: 1 },
-      objectName: 'Verbindung',
+      objectName: context.t.objects.connector,
     })
   }
   const kinds = new Set<TileKind>()
@@ -357,12 +357,13 @@ function drawOrgSlide(context: Context, deck: OrgDeck, layout: OrgLayoutSlide): 
       width: box.width,
       height: box.height,
       style: context.style,
+      locale: context.locale,
       ...(box.detailSlide === undefined ? {} : { detailSlide: deck.first + box.detailSlide }),
     })
     kinds.add(tile.kind)
-    addTile(context, slide, box, tile, `Stelle ${cleanText(box.node.id)}`)
+    addTile(context, slide, box, tile, context.t.objects.position(cleanText(box.node.id)))
   }
-  addLegend(context, slide, legendEntries(kinds, palette))
+  addLegend(context, slide, legendEntries(kinds, palette, context.locale))
 }
 
 function drawEmptyOrg(context: Context, name: string, message: string): void {
@@ -379,7 +380,7 @@ function drawEmptyOrg(context: Context, name: string, message: string): void {
     color: palette.muted,
     align: 'center',
     valign: 'middle',
-    objectName: 'Hinweis',
+    objectName: context.t.objects.notice,
   })
 }
 
@@ -483,7 +484,7 @@ function addTablePage(context: Context, slide: PptxGenJS.Slide, table: PlannedTa
       text: cell.text,
       options: {
         fontFace: font,
-        lang: LANGUAGE,
+        lang: LOCALE_TAGS[context.locale],
         fontSize: table.size,
         bold: header || cell.bold === true,
         color: header ? 'FFFFFF' : (cell.color ?? palette.text),
@@ -508,7 +509,7 @@ function addTablePage(context: Context, slide: PptxGenJS.Slide, table: PlannedTa
     border: { type: 'solid', pt: 0.75, color: palette.tableBorder },
     // Zellränder in Zoll, oben, rechts, unten, links
     margin: [CELL_PAD_Y, CELL_PAD_X, CELL_PAD_Y, CELL_PAD_X],
-    objectName: 'Tabelle',
+    objectName: context.t.objects.table,
   })
   return total
 }
@@ -551,7 +552,7 @@ function addNotice(context: Context, slide: PptxGenJS.Slide, notice: Notice, y: 
       align: 'left',
       valign: 'middle',
       fit: 'none',
-      objectName: 'Hinweis',
+      objectName: context.t.objects.notice,
     },
   )
 }
@@ -579,60 +580,38 @@ const summaryTableTop = (geo: PageGeometry) => inches(geo.contentTop + 0.5)
 /** Oberkante der Tabelle auf den TOM-Folien: Dort steht keine Überschrift über der Tabelle. */
 const tomTableTop = (geo: PageGeometry) => inches(geo.contentTop + 0.15)
 
-/** Die Kennzahlen verweisen auf Abschnitte der Beschlussvorlage; auf der Folie steht dazu, wo sie zu finden sind. */
-const SECTION_REFERENCE = /siehe Abschnitt (\d+)/g
-
-function planSummary(doc: MeetingDocument, style: PptxStyle): SummaryPlan {
+function planSummary(doc: MeetingDocument, context: Context): SummaryPlan {
+  const { style, t } = context
   const geo = style.geometry
   const obs =
     doc.obsConflicts.length === 0
       ? null
-      : makeNotice(
-          style,
-          `${OBS_NOTICE_TITLE}: ${doc.obsConflicts.length} Konflikt${doc.obsConflicts.length === 1 ? '' : 'e'} mit der Regelungsabrede (OBS)`,
-          OBS_NOTICE_TEXT,
-          { fill: 'FEE2E2', border: 'B91C1C', color: '7F1D1D' },
-        )
+      : makeNotice(style, t.obs.heading(doc.obsConflicts.length), t.obs.text, { fill: 'FEE2E2', border: 'B91C1C', color: '7F1D1D' })
   const reserve = obs ? obs.height + 0.15 : 0
   const table = planTable(
     summaryColumns(geo),
     10,
     3,
-    [{ text: 'Prüfpunkt' }, { text: 'Ergebnis' }],
-    doc.summary.map((row) => [
-      { text: row.label, bold: true },
-      { text: row.value.replace(SECTION_REFERENCE, 'siehe Beschlussvorlage, Abschnitt $1') },
-    ]),
+    [{ text: t.summary.columnCheck }, { text: t.summary.columnResult }],
+    summaryRows(doc, context.locale).map((row) => [{ text: row.label, bold: true }, { text: row.value }]),
     geo.contentBottom - summaryTableTop(geo) - reserve,
     style.widthFactor,
   )
   return { table, obs }
 }
 
-/** Zeile unter dem Titel der ersten Folie: Fachbereich, Sitzung, TOP, Übergangsmandat. */
-function metaLine(meta: MeetingMeta): string {
-  const agenda = agendaLabel(meta)
-  return [
-    meta.division && `Fachbereich: ${meta.division}`,
-    ISO_DATE.test(meta.meetingDate) && `Sitzung: ${formatDate(meta.meetingDate)}`,
-    agenda,
-    meta.transitionMandate && TRANSITION_MANDATE_LABEL,
-  ]
-    .filter(Boolean)
-    .join(' · ')
-}
-
 function drawSummary(context: Context, doc: MeetingDocument, plan: SummaryPlan): void {
   const { font, palette, geometry: geo } = context.style
+  const text = context.t.summary
   plan.table.pages.forEach((page, index) => {
     const last = index === plan.table.pages.length - 1
     const slide = addSlide(context, {
-      title: doc.subject,
-      subtitle: [index === 0 ? 'Management Summary' : 'Management Summary (Fortsetzung)', index === 0 ? metaLine(doc.meta) : '']
+      title: context.subject,
+      subtitle: [index === 0 ? text.title : text.continued, index === 0 ? metaLine(doc.meta, context.locale) : '']
         .filter(Boolean)
         .join(' · '),
     })
-    addText(slide, 'Management Summary', {
+    addText(slide, text.title, {
       x: geo.left,
       y: inches(geo.contentTop + 0.03),
       w: geo.width,
@@ -643,7 +622,7 @@ function drawSummary(context: Context, doc: MeetingDocument, plan: SummaryPlan):
       color: palette.primary,
       margin: 0,
       valign: 'middle',
-      objectName: 'Überschrift',
+      objectName: context.t.objects.heading,
     })
     const top = summaryTableTop(geo)
     const used = addTablePage(context, slide, plan.table, page, top)
@@ -661,9 +640,9 @@ interface TomPlan {
   notice: Notice | null
 }
 
-function planTom(doc: MeetingDocument, style: PptxStyle): TomPlan | null {
-  const tom = doc.tom
+function planTom(tom: PptxTomSection | null, context: Context): TomPlan | null {
   if (!tom) return null
+  const { style, t } = context
   const geo = style.geometry
   const columns: Column[] = tomColumnWidths(geo).map((width, index) => ({
     width,
@@ -671,18 +650,19 @@ function planTom(doc: MeetingDocument, style: PptxStyle): TomPlan | null {
   }))
   const cells = (row: TomRow, extra: Partial<Cell> = {}): Cell[] =>
     [row.name, row.istFte, row.keepFte, row.transferFte, row.cutFte, row.newFte, row.rationale].map((text) => ({ text, ...extra }))
-  const alertText = [tom.alert?.detail ?? '', tom.unbalanced.length > 0 ? `Nicht bilanziert: ${tom.unbalanced.join(', ')}.` : '']
+  const alertText = [tom.alert?.detail ?? '', tom.unbalanced.length > 0 ? t.tom.unbalanced(tom.unbalanced.join(', ')) : '']
     .filter(Boolean)
     .join(' ')
   const notice =
     tom.alert || tom.unbalanced.length > 0
-      ? makeNotice(style, tom.alert?.title ?? 'Hinweis zur Bilanz', alertText, { fill: 'FFFBEB', border: 'D97706', color: '78350F' })
+      ? makeNotice(style, tom.alert?.title ?? t.tom.noticeTitle, alertText, { fill: 'FFFBEB', border: 'D97706', color: '78350F' })
       : null
+  const header = t.tom.columns
   const table = planTable(
     columns,
     9,
     4,
-    TOM_COLUMNS.map((text) => ({ text })),
+    [header.block, header.istFte, header.keep, header.transfer, header.cut, header.build, header.rationale].map((text) => ({ text })),
     [...tom.rows.map((row) => cells(row)), cells(tom.total, { bold: true, fill: style.palette.total })],
     geo.contentBottom - tomTableTop(geo) - (notice ? notice.height + 0.15 : 0),
     style.widthFactor,
@@ -692,11 +672,12 @@ function planTom(doc: MeetingDocument, style: PptxStyle): TomPlan | null {
 
 function drawTom(context: Context, plan: TomPlan): void {
   const top = tomTableTop(context.style.geometry)
+  const text = context.t.tom
   plan.table.pages.forEach((page, index) => {
     const last = index === plan.table.pages.length - 1
     const slide = addSlide(context, {
-      title: 'TOM- und FTE-Bilanz',
-      subtitle: `Makro-Übersicht der Funktionsblöcke in FTE (§§ 111, 112 BetrVG, § 613a BGB)${index === 0 ? '' : ' · Fortsetzung'}`,
+      title: text.title,
+      subtitle: `${text.subtitle}${index === 0 ? '' : text.continued}`,
       side: context.subject,
     })
     const used = addTablePage(context, slide, plan.table, page, top)
@@ -714,22 +695,8 @@ const POOL_TILE_GAP = 0.12
 const POOL_TILE_HEIGHT = 0.84
 const POOL_TILE_ROW_GAP = 0.08
 
-const POOL_PANELS = [
-  {
-    title: POOL1_TITLE,
-    color: 'B45309',
-    description:
-      'Zählt voll beim Personalabbau (§ 111 BetrVG) und für die Weiterbeschäftigung (§ 102 Abs. 3 Nr. 3 BetrVG). ' +
-      'Auch Personen, die dem Übergang widersprochen haben (§ 613a Abs. 6 BGB).',
-  },
-  {
-    title: POOL2_TITLE,
-    color: '4338CA',
-    description:
-      'Kein Personalabbau: Der Übergang ist zur Dokumentation für den Interessenausgleich vorgesehen. Ein Widerspruch ' +
-      '(§ 613a Abs. 6 BGB) verschiebt die Person in Pool 1.',
-  },
-] as const
+/** Farben der beiden Pool-Spalten (die Texte stehen in den Folientexten der Sprache). */
+const POOL_COLORS = ['B45309', '4338CA'] as const
 
 function isPoolFinding(finding: DiffFinding): finding is PoolFinding {
   return finding.kind === 'VERBLEIB_POOL'
@@ -737,6 +704,12 @@ function isPoolFinding(finding: DiffFinding): finding is PoolFinding {
 
 function drawPool(context: Context, pool1: readonly PoolFinding[], pool2: readonly PoolFinding[], diff: DiffResult): void {
   const { font, widthFactor, palette, geometry: geo } = context.style
+  const text = context.t.pool
+  const names = context.t.objects
+  const panels = [
+    { title: text.title1, color: POOL_COLORS[0], description: text.description1 },
+    { title: text.title2, color: POOL_COLORS[1], description: text.description2 },
+  ] as const
   const panelWidth = (geo.width - POOL_GAP) / 2
   const tileWidth = (panelWidth - POOL_TILE_GAP) / POOL_COLUMNS
   const top = inches(geo.contentTop + 0.05)
@@ -747,12 +720,12 @@ function drawPool(context: Context, pool1: readonly PoolFinding[], pool2: readon
   const pages = Math.max(1, Math.ceil(pool1.length / perPage), Math.ceil(pool2.length / perPage))
   for (let page = 0; page < pages; page++) {
     const slide = addSlide(context, {
-      title: 'Mitarbeiter-Pool im SOLL',
-      subtitle: `Pool 1: ${pool1.length} · Pool 2: ${pool2.length} Personen${pages > 1 ? ` · Seite ${page + 1}/${pages}` : ''}`,
+      title: text.title,
+      subtitle: `${text.counts(pool1.length, pool2.length)}${pages > 1 ? text.page(page + 1, pages) : ''}`,
       side: context.subject,
     })
     for (const [panelIndex, people] of [pool1, pool2].entries()) {
-      const panel = POOL_PANELS[panelIndex]
+      const panel = panels[panelIndex]
       const x = geo.left + panelIndex * (panelWidth + POOL_GAP)
       addText(slide, `${panel.title} (${people.length})`, {
         shape: 'rect',
@@ -768,7 +741,7 @@ function drawPool(context: Context, pool1: readonly PoolFinding[], pool2: readon
         margin: [8, 8, 2, 2],
         valign: 'middle',
         fit: 'none',
-        objectName: `Pool ${panelIndex + 1}`,
+        objectName: names.pool(panelIndex + 1),
       })
       addText(slide, fitCell(panel.description, panelWidth - 0.1, 8.5, false, 2, widthFactor).text, {
         x,
@@ -780,11 +753,11 @@ function drawPool(context: Context, pool1: readonly PoolFinding[], pool2: readon
         color: palette.muted,
         margin: 0,
         valign: 'top',
-        objectName: `Pool ${panelIndex + 1} Erläuterung`,
+        objectName: names.poolDescription(panelIndex + 1),
       })
       const shown = people.slice(page * perPage, (page + 1) * perPage)
       if (shown.length === 0) {
-        addText(slide, 'Keine Personen', {
+        addText(slide, text.none, {
           x,
           y: tilesTop,
           w: panelWidth,
@@ -795,7 +768,7 @@ function drawPool(context: Context, pool1: readonly PoolFinding[], pool2: readon
           color: palette.muted,
           margin: 0,
           valign: 'middle',
-          objectName: `Pool ${panelIndex + 1} leer`,
+          objectName: names.poolEmpty(panelIndex + 1),
         })
       }
       for (const [index, finding] of shown.entries()) {
@@ -805,8 +778,15 @@ function drawPool(context: Context, pool1: readonly PoolFinding[], pool2: readon
           width: tileWidth,
           height: POOL_TILE_HEIGHT,
         }
-        const tile = buildPoolTile({ finding, fte: diff.pool[finding.poolIndex]?.fte, width: rect.width, height: rect.height, style: context.style })
-        addTile(context, slide, rect, tile, `Person ${page * perPage + index + 1} Pool ${panelIndex + 1}`)
+        const tile = buildPoolTile({
+          finding,
+          fte: diff.pool[finding.poolIndex]?.fte,
+          width: rect.width,
+          height: rect.height,
+          style: context.style,
+          locale: context.locale,
+        })
+        addTile(context, slide, rect, tile, names.person(page * perPage + index + 1, panelIndex + 1))
       }
     }
   }
@@ -832,28 +812,33 @@ const yieldToBrowser = () => new Promise<void>((resolve) => setTimeout(resolve, 
 /** Erzeugt die PowerPoint-Datei als Blob. */
 export async function createOrgPowerPoint(options: PowerPointOptions): Promise<Blob> {
   const { ist, soll, diff, meta, scope } = options
+  const locale = options.locale ?? 'de'
+  const t = slideTextsFor(locale)
   const createdAt = options.createdAt ?? todayIso()
   const doc = buildMeetingDocument(ist, soll, diff, { meta, createdAt, tom: options.tom })
+  const subject = subjectFor(doc.meta, locale)
 
   const pres = new PptxGenJS()
   pres.layout = 'LAYOUT_WIDE'
-  pres.title = `${doc.subject} – Organigramm`
-  pres.subject = 'Organigramm IST/SOLL'
+  pres.title = t.document.title(subject)
+  pres.subject = t.document.subject
   pres.author = 'BR-OrgBoard'
   pres.company = ''
   const style = resolveStyle(options.design)
   pres.theme = { headFontFace: style.font, bodyFontFace: style.font }
   const context: Context = {
     pres,
-    subject: doc.subject,
-    footer: [options.versionLabel?.trim() || 'BR-OrgBoard', `Stand ${formatDate(createdAt)}`].join(' · '),
+    subject,
+    footer: [options.versionLabel?.trim() || 'BR-OrgBoard', t.document.asOf(formatDateFor(createdAt, locale))].join(' · '),
     style,
+    locale,
+    t,
   }
 
   const withIst = scope !== 'soll'
   const withSoll = scope !== 'ist'
-  const summary = scope === 'both' ? planSummary(doc, style) : null
-  const tom = scope === 'both' ? planTom(doc, style) : null
+  const summary = scope === 'both' ? planSummary(doc, context) : null
+  const tom = scope === 'both' ? planTom(tomSection(doc, locale), context) : null
   const layoutOptions = { area: style.geometry.chart, tileHeight: style.geometry.tileHeight }
   const istSlides = withIst ? layoutOrgSlides(ist, layoutOptions) : []
   const sollSlides = withSoll ? layoutOrgSlides(soll, layoutOptions) : []
@@ -878,23 +863,17 @@ export async function createOrgPowerPoint(options: PowerPointOptions): Promise<B
 
   if (withIst) {
     if (istSlides.length === 0) {
-      drawEmptyOrg(
-        context,
-        'IST-Organigramm',
-        meta.transitionMandate
-          ? 'Kein IST erfasst (Übergangsmandat, § 21a BetrVG): Beim neuen Arbeitgeber liegt noch kein IST-Zustand vor.'
-          : 'Im IST sind keine Stellen erfasst.',
-      )
+      drawEmptyOrg(context, t.org.ist, meta.transitionMandate ? t.org.emptyIstTransition : t.org.emptyIst)
     }
-    const istDeck = deck('IST-Organigramm', 'ist', istFirst, ist)
+    const istDeck = deck(t.org.ist, 'ist', istFirst, ist)
     for (const layout of istSlides) {
       drawOrgSlide(context, istDeck, layout)
       await yieldToBrowser()
     }
   }
   if (withSoll) {
-    if (sollSlides.length === 0) drawEmptyOrg(context, 'SOLL-Organigramm', 'Im SOLL sind keine Stellen erfasst.')
-    const sollDeck = deck('SOLL-Organigramm', 'soll', sollFirst, soll)
+    if (sollSlides.length === 0) drawEmptyOrg(context, t.org.soll, t.org.emptySoll)
+    const sollDeck = deck(t.org.soll, 'soll', sollFirst, soll)
     for (const layout of sollSlides) {
       drawOrgSlide(context, sollDeck, layout)
       await yieldToBrowser()
@@ -915,9 +894,34 @@ export async function createOrgPowerPoint(options: PowerPointOptions): Promise<B
   return new Blob([output], { type: PPTX_MIME_TYPE })
 }
 
-/** Lädt das Organigramm als BR-OrgChart_<Titel>_<Datum>.pptx herunter und gibt den Dateinamen zurück. */
+/**
+ * Lädt das Organigramm als BR-OrgChart_<Titel>_<Datum>.pptx herunter und gibt den Dateinamen zurück. Mit `locale` hängt das
+ * Sprachkürzel am Namen (…_EN.pptx).
+ */
 export async function downloadOrgPowerPoint(options: PowerPointOptions): Promise<string> {
-  const fileName = orgChartFileName(options.meta, options.scope, options.createdAt)
+  const fileName = orgChartFileName(options.meta, options.scope, options.createdAt, options.locale)
   downloadBlob(fileName, await createOrgPowerPoint(options))
   return fileName
+}
+
+/**
+ * Lädt je gewählter Sprache eine eigene Datei herunter (…_DE.pptx, …_EN.pptx, …_FR.pptx), immer in der Reihenfolge Deutsch,
+ * Englisch, Französisch. Zwischen zwei Downloads liegt eine kurze Pause, damit der Browser keine Datei verschluckt. Gibt die
+ * Dateinamen der bereits geladenen Dateien zurück; bei einem Fehler enthält die Ausnahme (`DownloadFailure`), wie viele es waren.
+ */
+export async function downloadOrgPowerPoints(
+  options: Omit<PowerPointOptions, 'locale'> & { locales: readonly Locale[] },
+): Promise<string[]> {
+  const { locales, ...rest } = options
+  const chosen = LOCALES.filter((locale) => locales.includes(locale))
+  const fileNames: string[] = []
+  try {
+    for (const locale of chosen) {
+      if (fileNames.length > 0) await pause(DOWNLOAD_GAP)
+      fileNames.push(await downloadOrgPowerPoint({ ...rest, locale }))
+    }
+  } catch (error) {
+    throw new DownloadFailure(fileNames, error)
+  }
+  return fileNames
 }

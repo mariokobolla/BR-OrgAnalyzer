@@ -1,7 +1,10 @@
 // @vitest-environment jsdom
-import { act } from 'react'
+import { act, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { I18nProvider } from '../i18n/I18nProvider.tsx'
+import type { Locale } from '../i18n/locale.ts'
+import { MESSAGES } from '../i18n/messages.ts'
 import { ExportButtons } from './ExportButtons.tsx'
 
 const POWERPOINT_LABELS = [
@@ -31,42 +34,52 @@ describe('ExportButtons: PowerPoint im Menü „Export / Weitergeben“', () => 
   const onPowerPoint = vi.fn()
   const onPowerPointDesign = vi.fn()
 
-  const show = (overrides: { disabled?: boolean; pptxBusy?: boolean; designActive?: boolean } = {}) =>
+  const show = (overrides: { disabled?: boolean; pptxBusy?: boolean; designActive?: boolean; locale?: Locale } = {}) => {
+    const buttons: ReactNode = (
+      <ExportButtons
+        disabled={overrides.disabled ?? false}
+        wordBusy={false}
+        pptxBusy={overrides.pptxBusy ?? false}
+        onOpenMarkdown={vi.fn()}
+        onOpenXml={vi.fn()}
+        onPreview={vi.fn()}
+        onWord={vi.fn()}
+        onPowerPoint={onPowerPoint}
+        onPowerPointDesign={onPowerPointDesign}
+        powerPointDesignActive={overrides.designActive ?? false}
+        onOutlookDraft={vi.fn()}
+        onCopyMail={vi.fn()}
+        onMarkdown={vi.fn()}
+        onXml={vi.fn()}
+        xmlSavesFocus={false}
+        canSaveFocus={false}
+        onFocusXml={vi.fn()}
+        onSplitXml={vi.fn()}
+        onMergeXml={vi.fn()}
+        onCarveOutXml={vi.fn()}
+        onCsvData={vi.fn()}
+        onCsvTom={vi.fn()}
+        canExportTomCsv={false}
+        onHelp={vi.fn()}
+      />
+    )
     act(() =>
       root.render(
-        <ExportButtons
-          disabled={overrides.disabled ?? false}
-          wordBusy={false}
-          pptxBusy={overrides.pptxBusy ?? false}
-          onOpenMarkdown={vi.fn()}
-          onOpenXml={vi.fn()}
-          onPreview={vi.fn()}
-          onWord={vi.fn()}
-          onPowerPoint={onPowerPoint}
-          onPowerPointDesign={onPowerPointDesign}
-          powerPointDesignActive={overrides.designActive ?? false}
-          onOutlookDraft={vi.fn()}
-          onCopyMail={vi.fn()}
-          onMarkdown={vi.fn()}
-          onXml={vi.fn()}
-          xmlSavesFocus={false}
-          canSaveFocus={false}
-          onFocusXml={vi.fn()}
-          onSplitXml={vi.fn()}
-          onMergeXml={vi.fn()}
-          onCarveOutXml={vi.fn()}
-          onCsvData={vi.fn()}
-          onCsvTom={vi.fn()}
-          canExportTomCsv={false}
-          onHelp={vi.fn()}
-        />,
+        overrides.locale === undefined ? (
+          buttons
+        ) : (
+          <I18nProvider locale={overrides.locale} storage={null}>
+            {buttons}
+          </I18nProvider>
+        ),
       ),
     )
-  const trigger = () =>
+  }
+  const trigger = (name = 'Export / Weitergeben') =>
     [...container.querySelectorAll<HTMLButtonElement>('button[aria-haspopup="menu"]')].find((button) =>
-      button.textContent?.includes('Export / Weitergeben'),
+      button.textContent?.includes(name),
     )!
-  const openMenu = () => act(() => trigger().click())
+  const openMenu = (name?: string) => act(() => trigger(name).click())
   const items = () => [...container.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
   const item = (label: string) => items().find((button) => button.textContent === label)!
 
@@ -145,5 +158,72 @@ describe('ExportButtons: PowerPoint im Menü „Export / Weitergeben“', () => 
     show({ disabled: true })
 
     expect(trigger().disabled).toBe(true)
+  })
+
+  it('sagt im Deutschen nichts über die Sprache der Beschlussvorlagen, denn sie ist dieselbe', () => {
+    show()
+    openMenu()
+
+    expect(item('Word-Beschlussvorlage (.docx)').title).toBe(MESSAGES.de.menu.export.word.title)
+    expect(item('Als Mail kopieren (Strg+V)').title).toBe('')
+    const print = [...container.querySelectorAll('button')].find((button) => button.textContent === 'Druckvorschau / PDF')
+    expect(print?.title).toBe(MESSAGES.de.menu.print.title)
+  })
+
+  describe.each(['en', 'fr'] as const)('bei Oberfläche in %s', (locale) => {
+    const text = MESSAGES[locale]
+    const note = text.document.germanOnlyNote
+
+    it('beschriftet Menüs und Einträge in der Sprache der Oberfläche', () => {
+      show({ locale })
+      expect(trigger(text.menu.file.label)).toBeDefined()
+      openMenu(text.menu.export.label)
+
+      const labels = items().map((button) => button.textContent)
+      expect(labels).toContain(text.menu.export.word.label)
+      expect(labels).toContain(text.menu.export.pptxBoth.label)
+      expect(labels).toContain(text.menu.export.pptxSoll.label)
+      expect(labels).toContain(text.menu.export.pptxIst.label)
+      expect(labels).toContain(text.menu.export.design.label)
+      expect(labels).toContain(text.menu.export.csvData.label)
+      // Keine Beschriftung ist unübersetzt Deutsch geblieben.
+      for (const german of ['Word-Beschlussvorlage (.docx)', 'Outlook-Entwurf (.eml)', 'PowerPoint: IST & SOLL (.pptx)', 'CSV: Alle Daten für HR (.csv)']) {
+        expect(labels).not.toContain(german)
+      }
+    })
+
+    it('weist an den Beschlussvorlagen für den Betriebsrat darauf hin, dass sie immer deutsch entstehen', () => {
+      show({ locale })
+      openMenu(text.menu.export.label)
+
+      expect(item(text.menu.export.word.label).title).toBe(`${text.menu.export.word.title} ${note}`)
+      expect(item(text.menu.export.outlook.label).title).toBe(note)
+      expect(item(text.menu.export.copyMail.label).title).toBe(note)
+      // Folien und CSV folgen der Sprache und tragen den Hinweis nicht.
+      expect(item(text.menu.export.csvData.label).title).not.toContain(note)
+      expect(item(text.menu.export.pptxBoth.label).title).not.toContain(note)
+
+      const print = [...container.querySelectorAll('button')].find((button) => button.textContent === text.menu.print.label)
+      expect(print?.title).toBe(`${text.menu.print.title} ${note}`)
+    })
+
+    it('weist an den PowerPoint-Einträgen auf die Wahl der Sprachen im folgenden Dialog hin', () => {
+      show({ locale })
+      openMenu(text.menu.export.label)
+
+      for (const entry of [text.menu.export.pptxBoth, text.menu.export.pptxSoll, text.menu.export.pptxIst]) {
+        expect(item(entry.label).title).toContain(text.menu.export.pptxLanguagesHint)
+      }
+    })
+
+    it('meldet den Umfang unabhängig von der Sprache und schließt das Menü', () => {
+      show({ locale })
+      openMenu(text.menu.export.label)
+
+      act(() => item(text.menu.export.pptxSoll.label).click())
+
+      expect(onPowerPoint).toHaveBeenCalledExactlyOnceWith('soll')
+      expect(items()).toHaveLength(0)
+    })
   })
 })

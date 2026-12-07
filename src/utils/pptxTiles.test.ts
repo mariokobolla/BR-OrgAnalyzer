@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { LOCALES, type Locale } from '../i18n/locale.ts'
 import { SAMPLE_PART_TIME_BANK } from '../sampleData.ts'
 import type { DiffFinding, EmployeeNode, OrgTree, PoolFinding } from '../types.ts'
 import { analyzeDiff, groupFindingsByNode } from './betrvg.ts'
@@ -182,21 +183,81 @@ describe('buildTile: der Text passt immer in die Kachel', () => {
     },
   ]
 
-  it.each([1.5, 1.65, 1.85, 2.05])('bei Kachelbreite %s Zoll: jede Zeile passt in die Breite, alle Zeilen in die Höhe', (width) => {
+  it.each([1.5, 1.65, 1.85, 2.05])('bei Kachelbreite %s Zoll: jede Zeile passt in die Breite, alle Zeilen in die Höhe (in allen Sprachen)', (width) => {
     const inner = width - (2 * TILE_MARGIN.x) / 72
     const available = TILE_HEIGHT * 72 - 2 * TILE_MARGIN.y
     let checked = 0
-    for (const { tree, mode, findings } of cases) {
-      for (const node of flattenTree(tree)) {
-        const tile = buildTile({ node, mode, findings: findings?.get(node.id), width, detailSlide: 12, department: 'Abteilung mit langem Namen' })
-        for (const line of tile.lines) expect(textWidth(line.text, line.size, line.bold)).toBeLessThanOrEqual(inner)
-        expect(tile.lines.reduce((sum, line) => sum + line.size * LINE_FACTOR, 0)).toBeLessThanOrEqual(available)
-        expect(tile.lines.every((line) => line.size >= 7.5)).toBe(true)
-        expect(tile.lines[tile.lines.length - 1].link).toBe(12)
-        checked++
+    for (const locale of LOCALES) {
+      for (const { tree, mode, findings } of cases) {
+        for (const node of flattenTree(tree)) {
+          const tile = buildTile({ node, mode, findings: findings?.get(node.id), width, detailSlide: 12, department: 'Abteilung mit langem Namen', locale })
+          for (const line of tile.lines) expect(textWidth(line.text, line.size, line.bold)).toBeLessThanOrEqual(inner)
+          expect(tile.lines.reduce((sum, line) => sum + line.size * LINE_FACTOR, 0)).toBeLessThanOrEqual(available)
+          expect(tile.lines.every((line) => line.size >= 7.5)).toBe(true)
+          expect(tile.lines[tile.lines.length - 1].link).toBe(12)
+          checked++
+        }
       }
     }
-    expect(checked).toBeGreaterThan(30)
+    expect(checked).toBeGreaterThan(90)
+  })
+})
+
+describe('buildTile: Sprachen', () => {
+  const soll = sollWithObs()
+  const deck = (locale: Locale, id: string, overrides: Partial<TileInput> = {}) => sollTile(soll, id, { locale, ...overrides })
+
+  it('lässt Deutsch ohne Angabe und mit „de“ gleich', () => {
+    for (const id of ['P001', 'P003', 'P004', 'P006', 'P007', 'P008']) expect(deck('de', id)).toEqual(sollTile(soll, id))
+    expect(istTile(BANK, 'ZV04', { locale: 'de' })).toEqual(istTile(BANK, 'ZV04'))
+  })
+
+  it.each([
+    ['en', 'Higher grading G9→G10', 'Transfer § 99', 'New position § 93', /^OBS conflict/, 'outside BR', 'P007 · Vacant'],
+    ['fr', 'Reclass. à la hausse G9→G10', 'Mutation § 99', 'Nouveau poste § 93', /^Conflit OBS/, 'hors BR', 'P007 · Vacant'],
+  ] as const)('beschriftet die Prüfpunkte im SOLL (%s)', (locale, higher, transfer, vacancy, obs, outside, vacant) => {
+    expect(deck(locale, 'P003').lines[0].text).toBe(higher)
+    expect(deck(locale, 'P004').lines[0].text).toBe(transfer)
+    expect(deck(locale, 'P007').lines[0].text).toBe(vacancy)
+    expect(texts(deck(locale, 'P007'))).toContain(vacant)
+    expect(deck(locale, 'P008').lines[0].text).toMatch(obs)
+    expect(deck(locale, 'P006').lines[0].text).toContain(outside)
+    // Die Art der Kachel und damit ihre Farbe hängt nicht von der Sprache ab.
+    for (const id of ['P003', 'P004', 'P006', 'P007', 'P008']) expect(deck(locale, id).kind).toBe(deck('de', id).kind)
+  })
+
+  it('nennt mehrere Prüfpunkte in der Sprache und kürzt auf einer schmalen Kachel mit „…“', () => {
+    const both = moveNode(updateNode(IST, 'P003', { grade: 10 }), 'P003', 'P001')
+    expect(sollTile(both, 'P003', { width: 3, locale: 'en' }).lines[0].text).toBe('Transfer § 99 · Higher grading G9→G10')
+    expect(sollTile(both, 'P003', { width: 3, locale: 'fr' }).lines[0].text).toBe('Mutation § 99 · Reclass. à la hausse G9→G10')
+    expect(sollTile(both, 'P003', { width: 1.5, locale: 'fr' }).lines[0].text.endsWith('…')).toBe(true)
+  })
+
+  it.each([
+    ['en', 'ZV04 · Shared position', ['Laura Hoffmann (60%)', 'Jonas Richter (40%)'], '60% filled · 40% free', '[0.6 FTE]', '→ Detail: slide 7'],
+    [
+      'fr',
+      'ZV04 · Poste partagé',
+      ['Laura Hoffmann (60\u00A0%)', 'Jonas Richter (40\u00A0%)'],
+      '60\u00A0% occupé · 40\u00A0% libre',
+      '[0,6 ETP]',
+      '→ Détail\u00A0: diapositive 7',
+    ],
+  ] as const)('beschriftet die Besetzung in der Sprache (%s): Anteile, freie Anteile, Einheit und Verweis', (locale, shared, shares, free, unit, link) => {
+    const sharedTile = istTile(BANK, 'ZV04', { locale })
+    expect(sharedTile.lines[0].text).toBe(shared)
+    for (const share of shares) expect(texts(sharedTile).join(' ')).toContain(share)
+
+    const part = setNodeOccupants(BANK, 'ZV04', [{ name: 'Laura Hoffmann', personnelNumber: 'b20004', fte: 0.6, isInternal: true }])
+    const body = texts(istTile(part, 'ZV04', { locale })).join(' ')
+    expect(body).toContain(free)
+    expect(body).toContain(unit)
+
+    const tile = istTile(BANK, 'ZV01', { detailSlide: 7, locale })
+    expect(tile.lines[tile.lines.length - 1]).toMatchObject({ text: link, link: 7 })
+    // Name, Bezeichnung und Merkmale sind Eingaben und bleiben unverändert.
+    expect(texts(istTile(BANK, 'ZV02', { locale })).join(' ')).toContain('Sachbearbeiterin Inlands- & SEPA-Zahlungsverkehr')
+    expect(texts(istTile(BANK, 'ZV02', { locale }))).toContain('[FRA] [INT] [G9]')
   })
 })
 
@@ -210,6 +271,18 @@ describe('legendEntries', () => {
 
   it('ist ohne besondere Kacheln leer', () => {
     expect(legendEntries(['plain', 'plainIst'])).toEqual([])
+  })
+
+  it('nennt die Arten in der Sprache, in derselben Reihenfolge und mit denselben Farben', () => {
+    const kinds = ['vacant', 'HOEHERGRUPPIERUNG', 'VERSETZUNG_99', 'obs'] as const
+    const german = legendEntries(kinds)
+    const english = legendEntries(kinds, undefined, 'en')
+    const french = legendEntries(kinds, undefined, 'fr')
+    expect(english.map((entry) => entry.label)).toEqual(['OBS conflict (Regelungsabrede)', 'Transfer (§ 99 BetrVG)', 'Higher grading (§ 99 BetrVG)', 'Vacant position'])
+    expect(french.map((entry) => entry.label)).toEqual(['Conflit OBS (Regelungsabrede)', 'Mutation (§ 99 BetrVG)', 'Reclassement à la hausse (§ 99 BetrVG)', 'Poste vacant'])
+    for (const entries of [english, french]) {
+      expect(entries.map(({ kind, style }) => [kind, style])).toEqual(german.map(({ kind, style }) => [kind, style]))
+    }
   })
 })
 
@@ -261,6 +334,31 @@ describe('buildPoolTile', () => {
     const low = buildPoolTile({ finding: { ...base, note: 'Hinweis' }, width: 3, height: 0.6 })
     expect(texts(low)).not.toContain('Hinweis')
     expect(texts(low)).toContain('Verbleib ungeklärt')
+  })
+
+  it.each([
+    ['en', 'Retention unresolved', 'formerly ZV05 Sachbearbeiter', '[FRA] [INT] [G8] [0.6 FTE]', 'Objection § 613a para. 6', 'Information / consent pending', 'Consent given · Target position N010'],
+    [
+      'fr',
+      'Maintien non résolu',
+      'précédemment ZV05 Sachbearbeiter',
+      '[FRA] [INT] [G8] [0,6 ETP]',
+      'Opposition § 613a al. 6',
+      'Information / accord en attente',
+      'Accord donné · Poste cible N010',
+    ],
+  ] as const)('beschriftet die Pool-Kacheln in der Sprache (%s)', (locale, open, former, features, objection, pending, planned) => {
+    const tileOf = (finding: PoolFinding, fte?: number) => buildPoolTile({ finding, fte, width: 3, height: 0.84, locale })
+    const pool1 = tileOf(base, 0.6)
+    expect(pool1.kind).toBe('pool1')
+    expect(texts(pool1)).toContain(open)
+    expect(texts(pool1).join(' ')).toContain(former)
+    expect(texts(pool1)).toContain(features)
+    expect(texts(tileOf({ ...base, objected613a: true }))).toContain(objection)
+    expect(texts(tileOf({ ...base, transfer: true }))).toContain(pending)
+    expect(texts(tileOf({ ...base, transfer: true, transferConsent: 'consented', suggestedTargetId: 'N010' }))).toContain(planned)
+    // Der Name ist eine Eingabe und bleibt.
+    expect(pool1.lines[0]).toMatchObject({ text: 'Jan Klein', bold: true })
   })
 })
 

@@ -1,9 +1,13 @@
 import { strFromU8, unzipSync } from 'fflate'
-import { beforeAll, describe, expect, it, vi } from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { LOCALES, type Locale } from '../i18n/locale.ts'
+import { slideTextsFor } from '../i18n/pptx/index.ts'
+import { germanOnlyFragments } from '../i18n/testDictionaries.ts'
 import { SAMPLE_HYBRID_BANK, SAMPLE_PART_TIME_BANK } from '../sampleData.ts'
 import type { MeetingMeta, OrgTree, PoolPerson, TomCapability } from '../types.ts'
 import { analyzeDiff } from './betrvg.ts'
 import { OBS_NOTICE_TITLE } from './governance.ts'
+import { DOWNLOAD_GAP, DownloadFailure } from './multiDownload.ts'
 import {
   OBJECTION_LABEL,
   POOL1_TITLE,
@@ -13,21 +17,30 @@ import {
   releasePerson,
   type PlanState,
 } from './pool.ts'
-import { createOrgPowerPoint, downloadOrgPowerPoint, orgChartFileName, type PowerPointScope } from './pptxExport.ts'
+import { createOrgPowerPoint, downloadOrgPowerPoint, downloadOrgPowerPoints, orgChartFileName, type PowerPointScope } from './pptxExport.ts'
 import { contrast, derivePalette } from './pptxStyle.ts'
 import { DESIGN_FORMAT, DESIGN_VERSION, type PptxDesignProfile } from './pptxTheme.ts'
 import { parseQuickInput } from './quickInput.ts'
 import { IST, META, buildSoll } from './testScenario.ts'
-import { reverseEngineerTom } from './tom.ts'
-import { addNode } from './treeEdit.ts'
+import { applyTomToSoll, reverseEngineerTom } from './tom.ts'
+import { addNode, removeNode, updateNode } from './treeEdit.ts'
 import { extractPartialState } from './xmlMerge.ts'
 import type { XmlBoardState } from './xmlSerialization.ts'
 
 const downloads = vi.hoisted(() => [] as { fileName: string; blob: Blob }[])
+/** Nummer (ab 0) des Downloads, der fehlschlägt; -1 = keiner */
+const failing = vi.hoisted(() => ({ at: -1 }))
 vi.mock('./download.ts', () => ({
   downloadBlob: (fileName: string, blob: Blob) => {
+    if (failing.at === downloads.length) throw new Error('Speichern verweigert')
     downloads.push({ fileName, blob })
   },
+}))
+// Die Pause zwischen zwei Downloads soll die Tests nicht aufhalten; sie wird nur festgehalten.
+const pauses = vi.hoisted(() => vi.fn((_milliseconds: number) => Promise.resolve()))
+vi.mock('./multiDownload.ts', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./multiDownload.ts')>()),
+  pause: pauses,
 }))
 
 const CREATED = '2026-12-05'
@@ -119,11 +132,12 @@ interface Options {
   tom?: readonly TomCapability[]
   versionLabel?: string | null
   design?: PptxDesignProfile | null
+  locale?: Locale
 }
 
 /** Erzeugt die Datei und liefert ihre Folien als XML und als Text. */
 async function readPptx(ist: OrgTree, soll: OrgTree, options: Options = {}) {
-  const { pool = [], meta = META, scope = 'both', tom, versionLabel = VERSION, design } = options
+  const { pool = [], meta = META, scope = 'both', tom, versionLabel = VERSION, design, locale } = options
   const blob = await createOrgPowerPoint({
     ist,
     soll,
@@ -133,6 +147,7 @@ async function readPptx(ist: OrgTree, soll: OrgTree, options: Options = {}) {
     tom,
     createdAt: CREATED,
     ...(design === undefined ? {} : { design }),
+    ...(locale === undefined ? {} : { locale }),
     ...(versionLabel === null ? {} : { versionLabel }),
   })
   const files = unzipSync(new Uint8Array(await blob.arrayBuffer()))
@@ -211,6 +226,15 @@ describe('orgChartFileName', () => {
     const meta = { ...META, title: 'Neuordnung Zahlungsverkehr Süd', meetingDate: '' }
     expect(orgChartFileName(meta, 'soll', CREATED)).toBe('BR-OrgChart_Neuordnung-Zahlungsverkehr-Sued_SOLL_2026-12-05.pptx')
     expect(orgChartFileName(meta, 'ist', CREATED)).toBe('BR-OrgChart_Neuordnung-Zahlungsverkehr-Sued_IST_2026-12-05.pptx')
+  })
+
+  it('hängt mit Sprache das Kürzel hinter das Datum, damit die Fassungen nebeneinander bestehen', () => {
+    expect(LOCALES.map((locale) => orgChartFileName(META, 'both', CREATED, locale))).toEqual([
+      'BR-OrgChart_Reorganisation-PWM_2026-12-09_DE.pptx',
+      'BR-OrgChart_Reorganisation-PWM_2026-12-09_EN.pptx',
+      'BR-OrgChart_Reorganisation-PWM_2026-12-09_FR.pptx',
+    ])
+    expect(orgChartFileName(META, 'soll', CREATED, 'fr')).toBe('BR-OrgChart_Reorganisation-PWM_SOLL_2026-12-09_FR.pptx')
   })
 })
 
@@ -789,5 +813,268 @@ describe('downloadOrgPowerPoint', () => {
     expect(downloads[0].fileName).toBe(fileName)
     expect(downloads[0].blob.size).toBeGreaterThan(10_000)
     expect(downloads[0].blob.type).toBe('application/vnd.openxmlformats-officedocument.presentationml.presentation')
+  }, 60_000)
+})
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Sprachen
+
+/** SOLL mit je einem Fall: Höhergruppierung (P003), Versetzung (P004), neue Stelle (P007), OBS-Konflikt (P008), Änderung außerhalb des BR (P006). */
+const obsSoll = () =>
+  addNode(buildSoll(), 'P002', 'P008', {
+    name: 'Gregor Exempel',
+    title: 'Referent Regulatorik',
+    grade: 10,
+    location: 'SBR',
+    department: '',
+    isInternal: true,
+  })
+
+/** Alle Arten von Prüfpunkten auf einmal: Gruppierungen, Fremdpersonal, Zugang, Wegfall, Führungsspanne und Vakanz. */
+function kindsSoll(): OrgTree {
+  let soll = updateNode(IST, 'P002', { grade: 11 })
+  soll = updateNode(soll, 'P004', { title: 'Referent Strategie' })
+  soll = addNode(soll, 'P001', 'P020', { name: 'Eva Extern', title: 'Berater', grade: 10, location: 'FRA', department: '', isInternal: false })
+  soll = addNode(soll, 'P001', 'P021', { name: 'Neu Eingestellt', title: 'Analyst', grade: 9, location: 'FRA', department: '', isInternal: true })
+  soll = removeNode(soll, 'P003')
+  for (let index = 1; index <= 9; index++) {
+    soll = addNode(soll, 'P002', `P03${index}`, { name: `Mitarbeit ${index}`, title: 'Sachbearbeiter', grade: 9, location: 'FRA', department: '', isInternal: true })
+  }
+  return updateNode(soll, 'P005', { name: '' })
+}
+
+/** Carla in Pool 2 (Unterrichtung offen), David in Pool 1 mit Widerspruch. */
+function poolPlan(): PlanState {
+  let plan: PlanState = { soll: IST, sollPool: [] }
+  plan = releasePerson(plan, 'P003', 'VACATE', IST, undefined, true)
+  plan = releasePerson(plan, 'P004', 'DISSOLVE', IST, undefined, true)
+  return objectToTransfer(plan, plan.sollPool.findIndex((person) => person.name === 'David'))
+}
+
+/** Sprachen der Texte einer Folie (ohne das Feld der Foliennummer, das die Bibliothek fest auf Englisch setzt). */
+function languagesOf(xml: string): string[] {
+  const withoutNumber = xml
+    .split('<p:sp>')
+    .filter((chunk) => !chunk.includes('type="sldNum"'))
+    .join('')
+  return [...new Set([...withoutNumber.matchAll(/\blang="([^"]+)"/g)].map((match) => match[1]))]
+}
+
+/** Namen aller Objekte einer Folie (Formen, Tabellen, Verbindungen) wie in der Auswahlliste von PowerPoint. */
+const objectNamesOf = (xml: string) => [...xml.matchAll(/<p:cNvPr id="\d+" name="([^"]*)"/g)].map((match) => unescapeXml(match[1]))
+
+describe('createOrgPowerPoint: Sprachen', () => {
+  const soll = obsSoll()
+  let plain: Pptx
+  const decks = {} as Record<Locale, Pptx>
+
+  beforeAll(async () => {
+    plain = await readPptx(IST, soll)
+    for (const locale of LOCALES) decks[locale] = await readPptx(IST, soll, { locale })
+  }, 60_000)
+
+  it('liefert mit „de“ dieselben Folien wie ohne Sprachangabe', () => {
+    expect(decks.de.slides).toEqual(plain.slides)
+  })
+
+  it.each([
+    [
+      'en',
+      {
+        ist: 'Current org chart',
+        soll: 'Target org chart',
+        summary: 'Management Summary',
+        consent: 'Measures requiring consent (§ 99 BetrVG)',
+        meta: ['Business area: COO Private Wealth Management', 'Meeting: 09/12/2026', 'Agenda item 4.1'],
+        footer: `${VERSION} · As of 05/12/2026`,
+      },
+    ],
+    [
+      'fr',
+      {
+        ist: 'Organigramme actuel',
+        soll: 'Organigramme cible',
+        summary: 'Synthèse de direction',
+        consent: 'Mesures soumises à accord (§ 99 BetrVG)',
+        meta: ['Domaine\u00A0: COO Private Wealth Management', 'Réunion\u00A0: 09/12/2026', 'Point 4.1'],
+        footer: `${VERSION} · État au 05/12/2026`,
+      },
+    ],
+  ] as const)('übersetzt Titel, Summary, Organigramme und Fußzeile (%s); der Titel aus den Sitzungsdaten bleibt', (locale, expected) => {
+    const deck = decks[locale]
+    expect(deck.slides).toHaveLength(3)
+    expect(deck.texts[0][0]).toBe('Reorganisation PWM')
+    expect(deck.texts[0]).toContain(expected.summary)
+    const summary = deck.texts[0].join('\n')
+    expect(summary).toContain(expected.consent)
+    for (const part of expected.meta) expect(summary).toContain(part)
+    expect(deck.texts[1][0]).toBe(expected.ist)
+    expect(deck.texts[2][0]).toBe(expected.soll)
+    for (const texts of deck.texts) expect(texts).toContain(expected.footer)
+  })
+
+  it.each([
+    [
+      'en',
+      'Position',
+      { higher: 'Higher grading G9→G10', transfer: 'Transfer § 99', vacancy: 'New position § 93', obs: /^OBS conflict/, legend: 'Legend:' },
+      ['OBS conflict (Regelungsabrede)', 'Transfer (§ 99 BetrVG)', 'Higher grading (§ 99 BetrVG)', 'Vacancy / new position (§ 93 BetrVG)'],
+      'Lower grading',
+    ],
+    [
+      'fr',
+      'Poste',
+      { higher: 'Reclass. à la hausse G9→G10', transfer: 'Mutation § 99', vacancy: 'Nouveau poste § 93', obs: /^Conflit OBS/, legend: 'Légende\u00A0:' },
+      ['Conflit OBS (Regelungsabrede)', 'Mutation (§ 99 BetrVG)', 'Reclassement à la hausse (§ 99 BetrVG)', 'Poste vacant / nouveau poste (§ 93 BetrVG)'],
+      'Reclassement à la baisse',
+    ],
+  ] as const)('beschriftet Kacheln, Prüfpunkte und Legende in der Sprache (%s), Namen und Bezeichnungen bleiben', (locale, objectName, badges, legendLabels, absent) => {
+    const shape = (name: string) => decks[locale].shapes[2].find((candidate) => candidate.name === `${objectName} ${name}`)
+    expect(shape('P003')?.text[0]).toBe(badges.higher)
+    expect(shape('P004')?.text[0]).toBe(badges.transfer)
+    expect(shape('P007')?.text[0]).toBe(badges.vacancy)
+    expect(shape('P008')?.text[0]).toMatch(badges.obs)
+    // Namen, Bezeichnungen und Merkmale sind Eingaben und bleiben, wie sie sind.
+    expect(shape('P003')?.text).toContain('P003 · Carla')
+    expect(shape('P003')?.text).toContain('Sachbearbeiterin')
+    expect(shape('P003')?.text).toContain('[FRA] [INT] [G10]')
+    expect(shape('P007')?.xml).toContain('<a:prstDash val="dash"/>')
+
+    const legend = decks[locale].texts[2].join(' | ')
+    expect(legend).toContain(badges.legend)
+    for (const label of legendLabels) expect(legend).toContain(label)
+    expect(legend).not.toContain(absent)
+  })
+
+  it.each([
+    ['en', 'en-GB', '<dc:title>Reorganisation PWM – Org chart</dc:title>', '<dc:subject>Org chart current/target</dc:subject>'],
+    ['fr', 'fr-FR', '<dc:title>Reorganisation PWM – Organigramme</dc:title>', '<dc:subject>Organigramme actuel/cible</dc:subject>'],
+  ] as const)('setzt Sprache und Dokumenteigenschaften der Datei (%s), damit PowerPoint richtig korrigiert', (locale, language, title, subject) => {
+    for (const xml of decks[locale].slides) expect(languagesOf(xml)).toEqual([language])
+    const core = strFromU8(decks[locale].files['docProps/core.xml'])
+    expect(core).toContain(title)
+    expect(core).toContain(subject)
+  })
+
+  it.each(['en', 'fr'] as const)('hat gültiges Format, Formen auf der Folie und keine Kacheln übereinander (%s)', (locale) => {
+    expectCleanGeometry(decks[locale])
+    for (const [name, content] of Object.entries(decks[locale].files)) {
+      if (name.endsWith('.xml') || name.endsWith('.rels')) expectWellFormed(strFromU8(content), `${locale}: ${name}`)
+    }
+  })
+
+  it('behält Abmessungen und Aufbau: Die Sprache ändert nur Texte, nicht die Anordnung der Kacheln', () => {
+    const geometry = (pptx: Pptx) => pptx.shapes.map((shapes) => shapes.filter((shape) => /^(Stelle|Position|Poste) /.test(shape.name)).map(({ x, y, width, height }) => [x, y, width, height]))
+    expect(geometry(decks.en)).toEqual(geometry(decks.de))
+    expect(geometry(decks.fr)).toEqual(geometry(decks.de))
+  })
+})
+
+describe('createOrgPowerPoint: nichts bleibt deutsch', () => {
+  interface Scenario {
+    name: string
+    ist: OrgTree
+    soll: OrgTree
+    options: Options
+  }
+  // Titel, Fachbereich und Hinweise der Pool-Personen sind Eingaben der Nutzer (die Hinweise der TOM-Planung stehen deutsch in
+  // den Daten); die Szenarien setzen neutrale Werte ein, damit nur die festen Texte der Folien geprüft werden.
+  const neutral = (meta: MeetingMeta): MeetingMeta => ({ ...meta, title: 'Alpha', division: 'Beta', agendaItem: '1' })
+  const withoutNotes = (pool: readonly PoolPerson[]): PoolPerson[] => pool.map((person) => ({ ...person, note: '' }))
+  const partTime = applyTomToSoll(SAMPLE_PART_TIME_BANK.ist, SAMPLE_PART_TIME_BANK.tom, { mode: 'preserve' })
+  const hybrid = applyTomToSoll(SAMPLE_HYBRID_BANK.ist, SAMPLE_HYBRID_BANK.tom, { mode: 'preserve' })
+  const pooled = poolPlan()
+  const large = midOrg()
+  // Zusammen berühren die Szenarien jede Folienart und jeden Text des Wörterbuchs.
+  const scenarios: Scenario[] = [
+    { name: 'alle Arten von Prüfpunkten', ist: IST, soll: kindsSoll(), options: { meta: neutral({ ...META, transitionMandate: true }) } },
+    { name: 'Konflikt mit der Regelungsabrede', ist: IST, soll: obsSoll(), options: { meta: neutral(META) } },
+    { name: 'Pool 1 mit Widerspruch, Pool 2', ist: IST, soll: pooled.soll, options: { meta: neutral(META), pool: withoutNotes(pooled.sollPool) } },
+    {
+      name: 'Teilzeit mit TOM und Pool',
+      ist: SAMPLE_PART_TIME_BANK.ist,
+      soll: partTime.soll,
+      options: { meta: neutral(SAMPLE_PART_TIME_BANK.meta), pool: withoutNotes(partTime.sollPool), tom: SAMPLE_PART_TIME_BANK.tom },
+    },
+    {
+      name: 'Teilbetriebsübergang mit TOM',
+      ist: SAMPLE_HYBRID_BANK.ist,
+      soll: hybrid.soll,
+      options: { meta: neutral(SAMPLE_HYBRID_BANK.meta), pool: withoutNotes(hybrid.sollPool), tom: SAMPLE_HYBRID_BANK.tom },
+    },
+    { name: 'große Organisation mit Detail-Folien und TOM', ist: large, soll: large, options: { meta: neutral(META), tom: reverseEngineerTom(large) } },
+    { name: 'Übergangsmandat ohne IST', ist: [], soll: buildSoll(), options: { meta: neutral({ ...META, transitionMandate: true }) } },
+    { name: 'ganz ohne Stellen', ist: [], soll: [], options: { meta: neutral(META) } },
+  ]
+  const visibleText = (pptx: Pptx) => [...pptx.texts.flat(), ...pptx.slides.flatMap(objectNamesOf)].join('\n')
+
+  it.each(['en', 'fr'] as const)('%s: Kein Text und kein Objektname der Folien enthält einen deutschen Textbaustein des Wörterbuchs', async (locale) => {
+    const fragments = germanOnlyFragments((language) => slideTextsFor(language), locale)
+    expect(fragments.length).toBeGreaterThan(100)
+    const found: string[] = []
+    for (const { name, ist, soll, options } of scenarios) {
+      const visible = visibleText(await readPptx(ist, soll, { ...options, locale }))
+      for (const fragment of fragments) if (visible.includes(fragment)) found.push(`${name}: „${fragment}“`)
+    }
+    expect(found).toEqual([])
+  }, 180_000)
+
+  it('der Prüfer erkennt deutschen Text: In der deutschen Datei stehen die Bausteine', async () => {
+    const fragments = germanOnlyFragments((language) => slideTextsFor(language), 'en')
+    const visible = visibleText(await readPptx(IST, obsSoll(), { locale: 'de', meta: neutral(META) }))
+    expect(fragments.filter((fragment) => visible.includes(fragment)).length).toBeGreaterThan(10)
+  })
+})
+
+describe('downloadOrgPowerPoints', () => {
+  const options = { ist: IST, soll: IST, diff: analyzeDiff(IST, IST, []), meta: META, scope: 'soll' as const, createdAt: CREATED }
+  const fileName = (code: string) => `BR-OrgChart_Reorganisation-PWM_SOLL_2026-12-09_${code}.pptx`
+  const titleOf = async (blob: Blob) =>
+    /<dc:title>([^<]*)<\/dc:title>/.exec(strFromU8(unzipSync(new Uint8Array(await blob.arrayBuffer()))['docProps/core.xml']))?.[1]
+
+  beforeEach(() => {
+    downloads.length = 0
+    pauses.mockClear()
+    failing.at = -1
+  })
+
+  it('lädt je gewählter Sprache eine Datei: immer Deutsch, Englisch, Französisch, mit Kürzel im Namen und in der Sprache der Datei', async () => {
+    const fileNames = await downloadOrgPowerPoints({ ...options, locales: ['fr', 'de', 'en'] })
+
+    expect(fileNames).toEqual([fileName('DE'), fileName('EN'), fileName('FR')])
+    expect(downloads.map((download) => download.fileName)).toEqual(fileNames)
+    expect(await Promise.all(downloads.map((download) => titleOf(download.blob)))).toEqual([
+      'Reorganisation PWM – Organigramm',
+      'Reorganisation PWM – Org chart',
+      'Reorganisation PWM – Organigramme',
+    ])
+    for (const download of downloads) {
+      expect(download.blob.type).toBe('application/vnd.openxmlformats-officedocument.presentationml.presentation')
+    }
+  }, 60_000)
+
+  it('wartet zwischen zwei Dateien, aber nicht vor der ersten und nicht bei nur einer Datei', async () => {
+    await downloadOrgPowerPoints({ ...options, locales: ['de', 'en', 'fr'] })
+    expect(pauses.mock.calls).toEqual([[DOWNLOAD_GAP], [DOWNLOAD_GAP]])
+    pauses.mockClear()
+
+    await downloadOrgPowerPoints({ ...options, locales: ['en'] })
+    expect(pauses).not.toHaveBeenCalled()
+  }, 60_000)
+
+  it('erzeugt jede Sprache nur einmal und bei leerer Auswahl nichts', async () => {
+    expect(await downloadOrgPowerPoints({ ...options, locales: ['en', 'en'] })).toEqual([fileName('EN')])
+    expect(await downloadOrgPowerPoints({ ...options, locales: [] })).toEqual([])
+    expect(downloads).toHaveLength(1)
+  }, 60_000)
+
+  it('bricht bei einem Fehler ab und meldet, welche Dateien schon geladen sind', async () => {
+    failing.at = 1
+    const error = await downloadOrgPowerPoints({ ...options, locales: ['de', 'en', 'fr'] }).catch((caught: unknown) => caught)
+
+    expect(error).toBeInstanceOf(DownloadFailure)
+    expect((error as DownloadFailure).done).toEqual([fileName('DE')])
+    expect((error as DownloadFailure).message).toBe('Speichern verweigert')
+    expect(downloads).toHaveLength(1)
   }, 60_000)
 })

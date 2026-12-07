@@ -1,11 +1,12 @@
 import { useRef, type KeyboardEvent, type ReactNode } from 'react'
 import { Blocks, Network, type LucideIcon } from 'lucide-react'
+import { useI18n } from '../i18n/index.ts'
 
 export type ViewTab = 'org' | 'tom'
 
-const TABS: readonly { id: ViewTab; label: string; icon: LucideIcon }[] = [
-  { id: 'org', label: 'Organigramm (IST / SOLL)', icon: Network },
-  { id: 'tom', label: 'TOM-Designer (FTE-Planung)', icon: Blocks },
+const TABS: readonly { id: ViewTab; icon: LucideIcon }[] = [
+  { id: 'org', icon: Network },
+  { id: 'tom', icon: Blocks },
 ]
 
 interface ViewTabsProps {
@@ -19,6 +20,7 @@ interface ViewTabsProps {
 
 /** Zwei Reiter über dem Arbeitsbereich; wie bei Reitern üblich wechseln die Pfeiltasten, Pos1 und Ende den Reiter. */
 export function ViewTabs({ active, onChange, capabilityCount, children }: ViewTabsProps) {
+  const { t } = useI18n()
   const buttons = useRef<Partial<Record<ViewTab, HTMLButtonElement | null>>>({})
 
   const onKeyDown = (event: KeyboardEvent) => {
@@ -41,8 +43,8 @@ export function ViewTabs({ active, onChange, capabilityCount, children }: ViewTa
 
   return (
     <div className="space-y-4">
-      <div role="tablist" aria-label="Ansicht" onKeyDown={onKeyDown} className="flex flex-wrap gap-1 border-b border-slate-300">
-        {TABS.map(({ id, label, icon: Icon }) => {
+      <div role="tablist" aria-label={t.tabs.groupLabel} onKeyDown={onKeyDown} className="flex flex-wrap gap-1 border-b border-slate-300">
+        {TABS.map(({ id, icon: Icon }) => {
           const selected = id === active
           return (
             <button
@@ -64,11 +66,11 @@ export function ViewTabs({ active, onChange, capabilityCount, children }: ViewTa
               }`}
             >
               <Icon size={16} aria-hidden />
-              {label}
+              {t.tabs[id]}
               {id === 'tom' && capabilityCount > 0 && (
                 <span className="rounded-full bg-blue-800 px-1.5 py-px text-[11px] leading-4 font-bold text-white tabular-nums">
                   {capabilityCount}
-                  <span className="sr-only"> Funktionsblöcke</span>
+                  <span className="sr-only">{t.tabs.capabilitiesSuffix}</span>
                 </span>
               )}
             </button>
