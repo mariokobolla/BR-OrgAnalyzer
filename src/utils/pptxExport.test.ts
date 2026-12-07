@@ -1,0 +1,578 @@
+import { strFromU8, unzipSync } from 'fflate'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
+import { SAMPLE_HYBRID_BANK, SAMPLE_PART_TIME_BANK } from '../sampleData.ts'
+import type { MeetingMeta, OrgTree, PoolPerson, TomCapability } from '../types.ts'
+import { analyzeDiff } from './betrvg.ts'
+import { OBS_NOTICE_TITLE } from './governance.ts'
+import {
+  OBJECTION_LABEL,
+  POOL1_TITLE,
+  POOL2_TITLE,
+  TRANSFER_CONSENT_LABELS,
+  objectToTransfer,
+  releasePerson,
+  type PlanState,
+} from './pool.ts'
+import { createOrgPowerPoint, downloadOrgPowerPoint, orgChartFileName, type PowerPointScope } from './pptxExport.ts'
+import { parseQuickInput } from './quickInput.ts'
+import { IST, META, buildSoll } from './testScenario.ts'
+import { reverseEngineerTom } from './tom.ts'
+import { addNode } from './treeEdit.ts'
+import { extractPartialState } from './xmlMerge.ts'
+import type { XmlBoardState } from './xmlSerialization.ts'
+
+const downloads = vi.hoisted(() => [] as { fileName: string; blob: Blob }[])
+vi.mock('./download.ts', () => ({
+  downloadBlob: (fileName: string, blob: Blob) => {
+    downloads.push({ fileName, blob })
+  },
+}))
+
+const CREATED = '2026-12-05'
+const VERSION = 'BR-OrgBoard v1.2.3 (05.12.2026 10:00)'
+/** Foliengröße von LAYOUT_WIDE in EMU (13,333 x 7,5 Zoll) */
+const SLIDE_EMU = { width: 12192000, height: 6858000 }
+
+/** Ein Zeichen, das XML 1.0 nicht zulässt (Steuerzeichen außer Tabulator und Zeilenumbruch, U+FFFE, U+FFFF). */
+function isInvalidXmlCharacter(character: string): boolean {
+  const code = character.codePointAt(0) ?? 0
+  return (code < 0x20 && code !== 0x09 && code !== 0x0a && code !== 0x0d) || code === 0xfffe || code === 0xffff
+}
+
+const BARE_AMPERSAND = /&(?!(?:amp|lt|gt|quot|apos|#\d+|#x[0-9a-fA-F]+);)/
+
+/**
+ * Prüft, dass ein XML-Teil wohlgeformt ist: nur zulässige Zeichen, nur bekannte Entitäten, ausgewogene und gleichnamige Tags,
+ * kein „<“ im Text oder in Attributwerten. Das genügt für die Dateien der Bibliothek (keine Kommentare, kein CDATA).
+ */
+function expectWellFormed(xml: string, label: string) {
+  expect([...xml].some(isInvalidXmlCharacter), `${label}: ungültiges Zeichen`).toBe(false)
+  const body = xml.replace(/^\s*<\?xml[^>]*\?>/, '')
+  const stack: string[] = []
+  let position = 0
+  for (const match of body.matchAll(/<(\/?)([A-Za-z_][^\s/>]*)([^<>]*?)(\/?)>/g)) {
+    const between = body.slice(position, match.index)
+    expect(between.includes('<') || BARE_AMPERSAND.test(between), `${label}: Text vor <${match[2]}>`).toBe(false)
+    expect(BARE_AMPERSAND.test(match[3]) || (match[3].match(/"/g) ?? []).length % 2 === 1, `${label}: Attribute von <${match[2]}>`).toBe(false)
+    if (match[1] === '/') expect(stack.pop(), `${label}: </${match[2]}> ohne Anfang`).toBe(match[2])
+    else if (match[4] !== '/') stack.push(match[2])
+    position = (match.index ?? 0) + match[0].length
+  }
+  expect(stack, `${label}: nicht geschlossene Tags`).toEqual([])
+  expect(/^\s*$/.test(body.slice(position)), `${label}: Text nach dem letzten Tag`).toBe(true)
+}
+
+interface Shape {
+  name: string
+  x: number
+  y: number
+  width: number
+  height: number
+  /** Sichtbarer Text, ein Eintrag je Textlauf */
+  text: string[]
+  xml: string
+}
+
+const unescapeXml = (text: string) =>
+  text.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&')
+
+const textsOf = (xml: string) => [...xml.matchAll(/<a:t>([^<]*)<\/a:t>/g)].map((match) => unescapeXml(match[1]))
+
+/** Zerlegt eine Folie in ihre Formen (Textkästen, Kacheln, Linien). */
+function shapesOf(xml: string): Shape[] {
+  return xml
+    .split('<p:sp>')
+    .slice(1)
+    .map((chunk) => {
+      const off = /<a:off x="(-?\d+)" y="(-?\d+)"\/>/.exec(chunk)
+      const ext = /<a:ext cx="(\d+)" cy="(\d+)"\/>/.exec(chunk)
+      return {
+        name: unescapeXml(/<p:cNvPr id="\d+" name="([^"]*)"/.exec(chunk)?.[1] ?? ''),
+        x: Number(off?.[1]),
+        y: Number(off?.[2]),
+        width: Number(ext?.[1]),
+        height: Number(ext?.[2]),
+        text: textsOf(chunk),
+        xml: chunk,
+      }
+    })
+}
+
+/** Tabellen einer Folie: Oberkante und Höhe in EMU (Summe der Zeilenhöhen, wie PowerPoint sie zeichnet). */
+function tablesOf(xml: string): { y: number; height: number; frameHeight: number }[] {
+  return xml
+    .split('<p:graphicFrame>')
+    .slice(1)
+    .map((chunk) => ({
+      y: Number(/<p:xfrm><a:off x="-?\d+" y="(-?\d+)"\/>/.exec(chunk)?.[1]),
+      frameHeight: Number(/<p:xfrm><a:off x="-?\d+" y="-?\d+"\/><a:ext cx="\d+" cy="(\d+)"\/>/.exec(chunk)?.[1]),
+      height: [...chunk.matchAll(/<a:tr h="(\d+)"/g)].reduce((sum, match) => sum + Number(match[1]), 0),
+    }))
+}
+
+interface Options {
+  pool?: readonly PoolPerson[]
+  meta?: MeetingMeta
+  scope?: PowerPointScope
+  tom?: readonly TomCapability[]
+  versionLabel?: string | null
+}
+
+/** Erzeugt die Datei und liefert ihre Folien als XML und als Text. */
+async function readPptx(ist: OrgTree, soll: OrgTree, options: Options = {}) {
+  const { pool = [], meta = META, scope = 'both', tom, versionLabel = VERSION } = options
+  const blob = await createOrgPowerPoint({
+    ist,
+    soll,
+    diff: analyzeDiff(ist, soll, pool),
+    meta,
+    scope,
+    tom,
+    createdAt: CREATED,
+    ...(versionLabel === null ? {} : { versionLabel }),
+  })
+  const files = unzipSync(new Uint8Array(await blob.arrayBuffer()))
+  const numbers = Object.keys(files)
+    .map((name) => /^ppt\/slides\/slide(\d+)\.xml$/.exec(name)?.[1])
+    .filter((value): value is string => value !== undefined)
+    .map(Number)
+    .sort((a, b) => a - b)
+  const slides = numbers.map((number) => strFromU8(files[`ppt/slides/slide${number}.xml`]))
+  return {
+    files,
+    slides,
+    texts: slides.map(textsOf),
+    shapes: slides.map(shapesOf),
+    /** Index (0-basiert) der Folie mit dem Titel */
+    titled: (title: string) => slides.findIndex((_, index) => textsOf(slides[index])[0] === title),
+  }
+}
+
+type Pptx = Awaited<ReturnType<typeof readPptx>>
+
+/** Mittelgroße Organisation: sechs Abteilungen mit je drei Gruppen, die größte Gruppe mit neun Mitarbeitenden. */
+function midOrg(): OrgTree {
+  const lines: string[] = []
+  let number = 1
+  const id = () => `M${String(number++).padStart(3, '0')}`
+  lines.push(`${id()}; Dr. Anna Beispiel; Bereichsleitung; FRA; 14; Gesamtbereich`)
+  for (const department of ['Zahlungsverkehr', 'Kredit', 'Wertpapiere', 'Marktfolge', 'Compliance', 'Reporting']) {
+    lines.push(`  ${id()}; Leitung ${department}; Abteilungsleitung ${department}; FRA; 13; ${department}`)
+    for (let group = 1; group <= 3; group++) {
+      lines.push(`    ${id()}; Gruppenleitung ${group} ${department}; Gruppenleitung ${group}; FRA; 12; ${department}`)
+      for (let member = 1; member <= (group === 1 ? 9 : 3); member++) {
+        lines.push(`      ${id()}; Mitarbeitende ${department.slice(0, 3)}${group}${member}; Sachbearbeiter ${department}; FRA; 9`)
+      }
+    }
+  }
+  return parseQuickInput(lines.join('\n')).tree
+}
+
+/** Kein Formfehler: Alle Formen liegen auf der Folie, und Kacheln überlappen sich nicht. */
+function expectCleanGeometry(pptx: Pptx) {
+  pptx.shapes.forEach((shapes) => {
+    for (const shape of shapes) {
+      expect(Number.isFinite(shape.x + shape.y + shape.width + shape.height)).toBe(true)
+      expect(shape.x).toBeGreaterThanOrEqual(0)
+      expect(shape.y).toBeGreaterThanOrEqual(0)
+      expect(shape.x + shape.width).toBeLessThanOrEqual(SLIDE_EMU.width)
+      expect(shape.y + shape.height).toBeLessThanOrEqual(SLIDE_EMU.height)
+    }
+    const tiles = shapes.filter((shape) => /^(Stelle|Person) /.test(shape.name))
+    const tolerance = 1000
+    for (const [index, a] of tiles.entries()) {
+      for (const b of tiles.slice(index + 1)) {
+        const overlap =
+          a.x < b.x + b.width - tolerance &&
+          b.x < a.x + a.width - tolerance &&
+          a.y < b.y + b.height - tolerance &&
+          b.y < a.y + a.height - tolerance
+        expect(overlap, `${a.name} überlappt ${b.name}`).toBe(false)
+      }
+    }
+  })
+}
+
+describe('orgChartFileName', () => {
+  it('heißt BR-OrgChart_<Titel>_<Sitzungsdatum>.pptx', () => {
+    expect(orgChartFileName(META, 'both', CREATED)).toBe('BR-OrgChart_Reorganisation-PWM_2026-12-09.pptx')
+  })
+
+  it('nimmt ohne Sitzungsdatum das Erstellungsdatum und ohne Titel „Reorganisation“', () => {
+    const meta = { ...META, title: '', meetingDate: '' }
+    expect(orgChartFileName(meta, 'both', CREATED)).toBe('BR-OrgChart_Reorganisation_2026-12-05.pptx')
+  })
+
+  it('löst Umlaute auf und unterscheidet SOLL und IST im Namen', () => {
+    const meta = { ...META, title: 'Neuordnung Zahlungsverkehr Süd', meetingDate: '' }
+    expect(orgChartFileName(meta, 'soll', CREATED)).toBe('BR-OrgChart_Neuordnung-Zahlungsverkehr-Sued_SOLL_2026-12-05.pptx')
+    expect(orgChartFileName(meta, 'ist', CREATED)).toBe('BR-OrgChart_Neuordnung-Zahlungsverkehr-Sued_IST_2026-12-05.pptx')
+  })
+})
+
+describe('createOrgPowerPoint: Aufbau der Datei', () => {
+  let both: Pptx
+  let sollOnly: Pptx
+  let istOnly: Pptx
+  const soll = addNode(buildSoll(), 'P002', 'P008', {
+    name: 'Gregor Exempel',
+    title: 'Referent Regulatorik',
+    grade: 10,
+    location: 'SBR',
+    department: '',
+    isInternal: true,
+  })
+
+  // Das erste Laden der PowerPoint-Bibliothek kann auf langsamen Rechnern mehrere Sekunden dauern.
+  beforeAll(async () => {
+    both = await readPptx(IST, soll)
+    sollOnly = await readPptx(IST, soll, { scope: 'soll' })
+    istOnly = await readPptx(IST, soll, { scope: 'ist' })
+  }, 60_000)
+
+  it('liefert bei „IST & SOLL“ Management Summary, IST- und SOLL-Organigramm in dieser Reihenfolge', () => {
+    expect(both.slides).toHaveLength(3)
+    expect(both.texts[0][0]).toBe('Reorganisation PWM')
+    expect(both.texts[0]).toContain('Management Summary')
+    expect(both.texts[1][0]).toBe('IST-Organigramm')
+    expect(both.texts[2][0]).toBe('SOLL-Organigramm')
+  })
+
+  it('zeigt auf der Summary die Kennzahlen der Beschlussvorlage und den Warnkasten zur Regelungsabrede', () => {
+    const summary = both.texts[0].join('\n')
+    expect(summary).toContain('Zustimmungspflichtige Maßnahmen (§ 99 BetrVG)')
+    expect(summary).toContain('Neue / unbesetzte Stellen (Ausschreibung § 93 BetrVG prüfen)')
+    expect(summary).toContain('Fachbereich: COO Private Wealth Management')
+    expect(summary).toContain('Sitzung: 09.12.2026')
+    expect(summary).toContain(OBS_NOTICE_TITLE)
+    // Verweise auf Abschnitte nennen die Beschlussvorlage, die Folie hat solche Abschnitte nicht.
+    expect(summary).toContain('3 Hinweise – siehe Beschlussvorlage, Abschnitt 6')
+    expect(summary).not.toMatch(/siehe Abschnitt \d/)
+  })
+
+  it('schreibt Version, Stand und die Foliennummer in die Fußzeile jeder Folie', () => {
+    for (const texts of both.texts) expect(texts).toContain(`${VERSION} · Stand 05.12.2026`)
+    for (const xml of both.slides) expect(xml).toContain('type="slidenum"')
+  })
+
+  it('beschränkt sich bei „Nur SOLL“ und „Nur IST“ auf das jeweilige Organigramm ohne Summary', () => {
+    expect(sollOnly.slides).toHaveLength(1)
+    expect(sollOnly.texts[0][0]).toBe('SOLL-Organigramm')
+    expect(istOnly.slides).toHaveLength(1)
+    expect(istOnly.texts[0][0]).toBe('IST-Organigramm')
+    expect(istOnly.texts[0].join(' ')).not.toContain('Versetzung')
+  })
+
+  it('beschriftet jede Stelle als Kachel: ID · Name, Bezeichnung, Merkmale', () => {
+    const tile = both.shapes[2].find((shape) => shape.name === 'Stelle P003')
+    expect(tile?.text).toContain('P003 · Carla')
+    expect(tile?.text).toContain('Sachbearbeiterin')
+    expect(tile?.text).toContain('[FRA] [INT] [G10]')
+  })
+
+  it('markiert das SOLL: Höhergruppierung, Versetzung, Vakanz gestrichelt und OBS-Konflikt', () => {
+    const shape = (name: string) => both.shapes[2].find((candidate) => candidate.name === name)
+    expect(shape('Stelle P003')?.text[0]).toBe('Höhergruppierung G9→G10')
+    expect(shape('Stelle P004')?.text[0]).toBe('Versetzung § 99')
+    expect(shape('Stelle P007')?.xml).toContain('<a:prstDash val="dash"/>')
+    expect(shape('Stelle P007')?.text[0]).toBe('Neue Stelle § 93')
+    expect(shape('Stelle P008')?.text[0]).toMatch(/^OBS-Konflikt/)
+    expect(shape('Stelle P006')?.xml).toContain('<a:prstDash val="dash"/>')
+    // Das IST bleibt neutral: keine Befunde, keine gestrichelten Kacheln.
+    expect(both.shapes[1].some((candidate) => candidate.xml.includes('<a:prstDash val="dash"/>'))).toBe(false)
+    expect(both.texts[1].join(' ')).not.toContain('Versetzung § 99')
+  })
+
+  it('erklärt die Farben in einer Legende, die nur vorkommende Arten nennt', () => {
+    const legend = both.texts[2].join(' | ')
+    expect(legend).toContain('Legende:')
+    for (const label of ['OBS-Konflikt (Regelungsabrede)', 'Versetzung (§ 99)', 'Höhergruppierung (§ 99)', 'Vakanz / neue Stelle (§ 93)']) {
+      expect(legend).toContain(label)
+    }
+    expect(legend).not.toContain('Rückgruppierung (§ 99)')
+  })
+
+  it('zeichnet nur waagerechte und senkrechte Verbindungslinien', () => {
+    const lines = both.shapes[2].filter((shape) => shape.name === 'Verbindung')
+    expect(lines.length).toBeGreaterThan(3)
+    for (const line of lines) expect(line.width === 0 || line.height === 0).toBe(true)
+  })
+
+  it('hält die Ränder der Kachel-Texte ein: links und rechts breiter als oben und unten', () => {
+    const tile = both.shapes[2].find((shape) => shape.name === 'Stelle P001')
+    const insets = /lIns="(\d+)" tIns="(\d+)" rIns="(\d+)" bIns="(\d+)"/.exec(tile?.xml ?? '')
+    expect(insets?.slice(1).map(Number)).toEqual([57150, 31750, 57150, 31750])
+  })
+
+  it('setzt die Sprache aller Texte auf Deutsch, damit PowerPoint nicht Englisch korrigiert', () => {
+    for (const xml of both.slides) {
+      // Das Feld der Foliennummer setzt die Bibliothek fest auf Englisch; eine Zahl braucht keine Rechtschreibprüfung.
+      const withoutNumber = xml
+        .split('<p:sp>')
+        .filter((chunk) => !chunk.includes('type="sldNum"'))
+        .join('')
+      const languages = new Set([...withoutNumber.matchAll(/\blang="([^"]+)"/g)].map((match) => match[1]))
+      expect([...languages]).toEqual(['de-DE'])
+    }
+  })
+
+  it('setzt Titel, Betreff und Autor der Dokumenteigenschaften', () => {
+    const core = strFromU8(both.files['docProps/core.xml'])
+    expect(core).toContain('<dc:title>Reorganisation PWM – Organigramm</dc:title>')
+    expect(core).toContain('<dc:creator>BR-OrgBoard</dc:creator>')
+  })
+
+  it('hat gültiges Format, Formen auf der Folie und keine Kacheln übereinander', () => {
+    for (const pptx of [both, sollOnly, istOnly]) {
+      expectCleanGeometry(pptx)
+      for (const xml of pptx.slides) expect(xml).not.toMatch(/NaN|undefined|Infinity/)
+    }
+    for (const [name, content] of Object.entries(both.files)) {
+      if (name.endsWith('.xml') || name.endsWith('.rels')) expectWellFormed(strFromU8(content), name)
+    }
+  })
+
+  it('erkennt mit dem Prüfer für wohlgeformtes XML auch Fehler', () => {
+    expect(() => expectWellFormed('<a><b>x</b></a>', 'gut')).not.toThrow()
+    expect(() => expectWellFormed('<a><b>x</a></b>', 'Tags vertauscht')).toThrow()
+    expect(() => expectWellFormed('<a>Tom & Jerry</a>', 'loses &')).toThrow()
+    expect(() => expectWellFormed('<a>Tom &amp; Jerry</a>', 'Entität')).not.toThrow()
+    expect(() => expectWellFormed('<a>x\u0001</a>', 'Steuerzeichen')).toThrow()
+    expect(() => expectWellFormed('<a name="x<y">z</a>', 'Attribut')).toThrow()
+    expect(() => expectWellFormed('<a><b>', 'offen')).toThrow()
+  })
+
+  it('nennt ohne Versionsangabe nur „BR-OrgBoard“ in der Fußzeile', async () => {
+    const plain = await readPptx(IST, soll, { scope: 'soll', versionLabel: null })
+    expect(plain.texts[0]).toContain('BR-OrgBoard · Stand 05.12.2026')
+  })
+})
+
+describe('createOrgPowerPoint: Besonderheiten der Daten', () => {
+  it('zeigt eine geteilte Stelle (n:1) mit den Anteilen der Personen', async () => {
+    const pptx = await readPptx(SAMPLE_PART_TIME_BANK.ist, SAMPLE_PART_TIME_BANK.ist, { scope: 'soll' })
+    const tile = pptx.shapes[0].find((shape) => shape.name === 'Stelle ZV04')
+    expect(tile?.text[0]).toBe('ZV04 · Geteilte Stelle')
+    const shares = (tile?.text ?? []).join(' ')
+    expect(shares).toContain('Laura Hoffmann (60\u00A0%)')
+    expect(shares).toContain('Jonas Richter (40\u00A0%)')
+    expectCleanGeometry(pptx)
+  })
+
+  it('zeigt Pool 1 und Pool 2 als eigene Spalten mit Widerspruch und Stand der Unterrichtung', async () => {
+    // Carla geht in Pool 2 (Übergang § 613a BGB), David hat widersprochen und liegt in Pool 1.
+    let plan: PlanState = { soll: IST, sollPool: [] }
+    plan = releasePerson(plan, 'P003', 'VACATE', IST, undefined, true)
+    plan = releasePerson(plan, 'P004', 'DISSOLVE', IST, undefined, true)
+    plan = objectToTransfer(plan, plan.sollPool.findIndex((person) => person.name === 'David'))
+    const pptx = await readPptx(IST, plan.soll, { pool: plan.sollPool, scope: 'soll' })
+    const index = pptx.titled('Mitarbeiter-Pool im SOLL')
+    expect(index).toBe(pptx.slides.length - 1)
+    const text = pptx.texts[index].join(' | ')
+    expect(text).toContain(`${POOL1_TITLE} (1)`)
+    expect(text).toContain(`${POOL2_TITLE} (1)`)
+    const david = pptx.shapes[index].find((shape) => shape.text[0] === 'David')
+    const carla = pptx.shapes[index].find((shape) => shape.text[0] === 'Carla')
+    expect(david?.text).toContain(OBJECTION_LABEL)
+    expect(carla?.text).toContain(TRANSFER_CONSENT_LABELS.pending)
+    // Pool 1 links, Pool 2 rechts
+    expect(david!.x).toBeLessThan(carla!.x)
+    expectCleanGeometry(pptx)
+  })
+
+  it('führt den Pool nur beim SOLL, nicht beim reinen IST', async () => {
+    let plan: PlanState = { soll: IST, sollPool: [] }
+    plan = releasePerson(plan, 'P003', 'VACATE', IST)
+    const istOnly = await readPptx(IST, plan.soll, { pool: plan.sollPool, scope: 'ist' })
+    expect(istOnly.titled('Mitarbeiter-Pool im SOLL')).toBe(-1)
+    const both = await readPptx(IST, plan.soll, { pool: plan.sollPool, scope: 'both' })
+    expect(both.titled('Mitarbeiter-Pool im SOLL')).toBeGreaterThan(0)
+  })
+
+  it('verteilt viele Personen im Pool auf mehrere Folien, jede Person genau einmal', async () => {
+    const people: PoolPerson[] = Array.from({ length: 23 }, (_, index) => ({
+      oldNodeId: `X${index}`,
+      name: `Person Nummer ${index + 1}`,
+      oldTitle: 'Sachbearbeiter',
+      oldGrade: 9,
+      oldLocation: 'FRA',
+      oldDepartment: 'Abteilung',
+      isInternal: true,
+    }))
+    const pptx = await readPptx(IST, IST, { pool: people, scope: 'soll' })
+    const poolSlides = pptx.texts.filter((texts) => texts[0] === 'Mitarbeiter-Pool im SOLL')
+    expect(poolSlides).toHaveLength(3)
+    const names = poolSlides.flatMap((texts) => texts.filter((text) => text.startsWith('Person Nummer')))
+    expect(names).toHaveLength(23)
+    expect(new Set(names).size).toBe(23)
+    expectCleanGeometry(pptx)
+  })
+
+  it('fügt bei „IST & SOLL“ mit TOM die TOM-Bilanz nach der Summary ein, nicht beim reinen SOLL', async () => {
+    const { ist, tom } = SAMPLE_HYBRID_BANK
+    const both = await readPptx(ist, ist, { tom })
+    expect(both.titled('TOM- und FTE-Bilanz')).toBe(1)
+    const table = both.texts[1].join(' | ')
+    expect(table).toContain('Funktionsblock')
+    expect(table).toContain('Summe')
+    expect(table).toContain('Inlands- & SEPA-Zahlungsverkehr')
+    const soll = await readPptx(ist, ist, { tom, scope: 'soll' })
+    expect(soll.titled('TOM- und FTE-Bilanz')).toBe(-1)
+    expectCleanGeometry(both)
+  })
+
+  it('verteilt eine lange TOM-Bilanz auf mehrere Folien: Kopfzeile auf jeder, Summenzeile nur auf der letzten, nichts ragt über die Folie', async () => {
+    const tom: TomCapability[] = Array.from({ length: 40 }, (_, index) => ({
+      id: `CAP${index + 1}`,
+      name: `Funktionsblock Nummer ${index + 1}`,
+      department: 'Abteilung',
+      location: 'FRA',
+      targetGrade: null,
+      istFte: 4,
+      sollKeepFte: 3,
+      sollTransferFte: 0,
+      sollCutFte: 1,
+      sollNewFte: 0,
+      sourceNodeIds: [],
+      rationale: index === 0 ? 'Sehr lange Begründung der Planung. '.repeat(40) : 'Kurze Begründung',
+    }))
+    const pptx = await readPptx(IST, IST, { tom })
+    const tomSlides = pptx.texts.map((texts, index) => ({ texts, index })).filter(({ texts }) => texts[0] === 'TOM- und FTE-Bilanz')
+    expect(tomSlides.length).toBeGreaterThanOrEqual(2)
+    for (const { texts } of tomSlides) expect(texts).toContain('Funktionsblock')
+    expect(tomSlides.filter(({ texts }) => texts.includes('Summe'))).toHaveLength(1)
+    expect(tomSlides[tomSlides.length - 1].texts).toContain('Summe')
+    expect(tomSlides[1].texts.join(' ')).toContain('Fortsetzung')
+    const names = tomSlides.flatMap(({ texts }) => texts.filter((text) => /^Funktionsblock Nummer \d+ \(/.test(text)))
+    expect(names).toHaveLength(40)
+    // Die sehr lange Begründung ist auf vier Zeilen gekürzt.
+    const rationale = tomSlides.flatMap(({ texts }) => texts).find((text) => text.startsWith('Sehr lange Begründung'))
+    expect(rationale?.endsWith('…')).toBe(true)
+    // Tabelle und Hinweiskasten bleiben über der Fußzeile (Unterkante des Inhalts: 6,95 Zoll).
+    const limit = 6.95 * 914400 + 1000
+    for (const { index } of tomSlides) {
+      const [table] = tablesOf(pptx.slides[index])
+      expect(table.y + table.height).toBeLessThanOrEqual(limit)
+      expect(table.frameHeight).toBeGreaterThan(0.9 * table.height)
+      for (const shape of pptx.shapes[index].filter((candidate) => !['Fußzeile'].includes(candidate.name) && !candidate.xml.includes('type="sldNum"'))) {
+        expect(shape.y + shape.height).toBeLessThanOrEqual(limit)
+      }
+    }
+    expectCleanGeometry(pptx)
+  })
+
+  it('erzeugt für einen Fokus-Ausschnitt nur den Teilbaum; der Titel trägt den Zusatz „Ausschnitt“', async () => {
+    const master: XmlBoardState = { meta: META, ist: IST, soll: buildSoll(), sollPool: [], tom: [] }
+    const { state } = extractPartialState(master, 'P002')
+    const meta = { ...META, title: `${META.title} – Ausschnitt Head of Ordering` }
+    const pptx = await readPptx(state.ist, state.soll, { meta, pool: state.sollPool })
+
+    const tiles = pptx.shapes.flat().filter((shape) => shape.name.startsWith('Stelle '))
+    expect(new Set(tiles.map((shape) => shape.name))).toEqual(new Set(['Stelle P002', 'Stelle P003', 'Stelle P004', 'Stelle P007']))
+    expect(pptx.texts[0][0]).toBe('Reorganisation PWM – Ausschnitt Head of Ordering')
+    expect(orgChartFileName(meta, 'both', CREATED)).toBe('BR-OrgChart_Reorganisation-PWM-Ausschnitt-Head-of-Ordering_2026-12-09.pptx')
+    expectCleanGeometry(pptx)
+  })
+
+  it('zeigt beim Übergangsmandat ohne IST eine Platzhalter-Folie statt eines leeren Organigramms', async () => {
+    const meta = { ...META, transitionMandate: true }
+    const pptx = await readPptx([], buildSoll(), { meta })
+    expect(pptx.texts[0].join(' ')).toContain('Übergangsmandat (§ 21a BetrVG, bis 6 Monate)')
+    expect(pptx.texts[1][0]).toBe('IST-Organigramm')
+    expect(pptx.texts[1].join(' ')).toContain('Kein IST erfasst (Übergangsmandat, § 21a BetrVG)')
+    expect(pptx.texts[2][0]).toBe('SOLL-Organigramm')
+    expect(pptx.shapes[2].some((shape) => shape.name === 'Stelle P001')).toBe(true)
+  })
+
+  it('läuft auch ganz ohne Stellen fehlerfrei', async () => {
+    const pptx = await readPptx([], [])
+    expect(pptx.slides).toHaveLength(3)
+    expect(pptx.texts[2].join(' ')).toContain('Im SOLL sind keine Stellen erfasst.')
+  })
+
+  it('bleibt gültig bei Sonderzeichen, Steuerzeichen und XML-Zeichen in den Daten', async () => {
+    const odd = addNode(IST, 'P001', 'A&B<1>', {
+      name: 'Ünal "Jo" <Test> & Co\u0000',
+      title: 'Leiter\u0001 Reporting\nTeam\t„Süd“',
+      grade: 11,
+      location: 'FRA',
+      department: 'R&D <Labor>',
+      isInternal: true,
+    })
+    const pptx = await readPptx(IST, odd, { scope: 'soll', meta: { ...META, title: 'Titel <mit> "Zeichen" & mehr' } })
+    const tile = pptx.shapes[0].find((shape) => shape.name === 'Stelle A&B<1>')
+    expect(tile?.text).toContain('A&B<1> · Ünal "Jo" <Test> & Co')
+    expect(tile?.text.join(' ')).toContain('Leiter Reporting Team „Süd“')
+    for (const [index, xml] of pptx.slides.entries()) expectWellFormed(xml, `Folie ${index + 1}`)
+    expect(strFromU8(pptx.files['docProps/core.xml'])).toContain('Titel &lt;mit&gt; &quot;Zeichen&quot; &amp; mehr')
+  })
+})
+
+describe('createOrgPowerPoint: große Organisation', () => {
+  let pptx: Pptx
+  const tree = midOrg()
+
+  beforeAll(async () => {
+    pptx = await readPptx(tree, tree, { tom: reverseEngineerTom(tree) })
+  }, 60_000)
+
+  it('verteilt das Organigramm auf Übersicht und Detail-Folien, die Kacheln überlappen nicht', () => {
+    expect(pptx.slides.length).toBeGreaterThan(10)
+    expect(pptx.texts.filter((texts) => texts[0] === 'IST-Organigramm – Übersicht')).toHaveLength(1)
+    expect(pptx.texts.filter((texts) => texts[0] === 'SOLL-Organigramm – Übersicht')).toHaveLength(1)
+    expect(pptx.texts.some((texts) => texts[0] === 'SOLL-Organigramm – Detail')).toBe(true)
+    expectCleanGeometry(pptx)
+  })
+
+  it('verweist von der Übersicht mit „→ Detail: Folie N“ auf die Folie mit dieser Stelle, mit Link', () => {
+    let references = 0
+    pptx.shapes.forEach((shapes, slideIndex) => {
+      const deck = pptx.texts[slideIndex][0].split(' – ')[0]
+      for (const shape of shapes) {
+        const reference = shape.text.map((text) => /^→ Detail: Folie (\d+)$/.exec(text)?.[1]).find(Boolean)
+        if (!reference) continue
+        references++
+        const target = Number(reference)
+        expect(target).toBeGreaterThan(slideIndex + 1)
+        expect(target).toBeLessThanOrEqual(pptx.slides.length)
+        // Die Ziel-Folie gehört zum selben Organigramm und zeigt dieselbe Stelle.
+        expect(pptx.texts[target - 1][0]).toBe(`${deck} – Detail`)
+        expect(pptx.shapes[target - 1].some((candidate) => candidate.name === shape.name)).toBe(true)
+        const relationships = strFromU8(pptx.files[`ppt/slides/_rels/slide${slideIndex + 1}.xml.rels`])
+        expect(relationships).toContain(`Target="slide${target}.xml"`)
+      }
+    })
+    expect(references).toBeGreaterThanOrEqual(12)
+  })
+
+  it('zeigt den Pfad zur Führungskraft in der Kopfzeile einer Detail-Folie', () => {
+    const index = pptx.texts.findIndex((texts) => texts[0] === 'SOLL-Organigramm – Detail')
+    const path = pptx.shapes[index].find((shape) => shape.name === 'Pfad')
+    expect(path?.text[0]).toMatch(/^Gesamte Organisation › M001 Bereichsleitung/)
+  })
+
+  it('führt die TOM-Bilanz vor den Organigrammen, ohne dass die Verweise verrutschen', () => {
+    const tomSlides = pptx.texts.filter((texts) => texts[0] === 'TOM- und FTE-Bilanz')
+    expect(tomSlides.length).toBeGreaterThanOrEqual(1)
+    // Summary + TOM-Folien, danach beginnt das IST-Organigramm
+    expect(pptx.titled('IST-Organigramm – Übersicht')).toBe(1 + tomSlides.length)
+  })
+})
+
+describe('downloadOrgPowerPoint', () => {
+  it('lädt die Datei unter dem Dateinamen herunter und gibt ihn zurück', async () => {
+    const fileName = await downloadOrgPowerPoint({
+      ist: IST,
+      soll: IST,
+      diff: analyzeDiff(IST, IST, []),
+      meta: META,
+      scope: 'soll',
+      createdAt: CREATED,
+    })
+    expect(fileName).toBe('BR-OrgChart_Reorganisation-PWM_SOLL_2026-12-09.pptx')
+    expect(downloads).toHaveLength(1)
+    expect(downloads[0].fileName).toBe(fileName)
+    expect(downloads[0].blob.size).toBeGreaterThan(10_000)
+    expect(downloads[0].blob.type).toBe('application/vnd.openxmlformats-officedocument.presentationml.presentation')
+  }, 60_000)
+})

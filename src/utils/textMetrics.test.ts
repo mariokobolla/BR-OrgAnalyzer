@@ -1,0 +1,99 @@
+import { describe, expect, it } from 'vitest'
+import { cleanText, fitLines, fitsWidth, textWidth, truncateText, wrapText } from './textMetrics.ts'
+
+describe('textWidth', () => {
+  it('summiert die Zeichenbreiten von Calibri (Tausendstel des Schriftgrads)', () => {
+    // H 623 + e 498 + l 229 + l 229 + o 527 = 2106
+    expect(textWidth('Hello', 10)).toBeCloseTo((2.106 * 10) / 72, 6)
+  })
+
+  it('wächst mit dem Schriftgrad und ist in Fett breiter', () => {
+    expect(textWidth('Sachbearbeiter', 12)).toBeCloseTo(textWidth('Sachbearbeiter', 6) * 2, 6)
+    expect(textWidth('Sachbearbeiter', 9, true)).toBeGreaterThan(textWidth('Sachbearbeiter', 9))
+  })
+
+  it('kennt Umlaute, das Paragraphenzeichen und den Pfeil', () => {
+    for (const text of ['äöüÄÖÜß', '§', '→', '…', '60\u00A0%']) {
+      const width = textWidth(text, 10)
+      expect(width).toBeGreaterThan(0)
+      // Ein unbekanntes Zeichen bekäme die Ersatzbreite 0,54 em: Alle diese Zeichen sind tabelliert und schmaler als m und w.
+      expect(width / (text.length * 10 / 72)).toBeLessThan(1.2)
+    }
+    expect(textWidth('§', 10)).toBeCloseTo((0.498 * 10) / 72, 6)
+  })
+})
+
+describe('truncateText', () => {
+  it('lässt einen Text, der passt, unverändert', () => {
+    expect(truncateText('ZV02 Sabine', 3, 9)).toBe('ZV02 Sabine')
+  })
+
+  it('kürzt zu langen Text mit „…“ so, dass er in die Breite passt', () => {
+    const text = 'Sachbearbeiterin Inlands- & SEPA-Zahlungsverkehr'
+    const cut = truncateText(text, 1.2, 8)
+    expect(cut.endsWith('…')).toBe(true)
+    expect(text.startsWith(cut.slice(0, -1).trimEnd())).toBe(true)
+    expect(fitsWidth(cut, 1.2, 8)).toBe(true)
+    // Es wird nicht mehr gekürzt als nötig: ein Zeichen mehr passte nicht mehr.
+    const longer = `${text.slice(0, cut.length)}…`
+    expect(fitsWidth(longer, 1.2, 8)).toBe(false)
+  })
+
+  it('liefert bei fast keiner Breite höchstens „…“', () => {
+    expect(truncateText('Sabine Schulz', 0.05, 9)).toBe('')
+    expect(truncateText('Sabine Schulz', 0.2, 9).length).toBeLessThanOrEqual(2)
+  })
+})
+
+describe('wrapText', () => {
+  it('bricht an Leerzeichen um, jede Zeile passt', () => {
+    const lines = wrapText('Sachbearbeiter Inlands- und SEPA-Zahlungsverkehr der Gruppe', 1.4, 8)
+    expect(lines.length).toBeGreaterThan(1)
+    for (const line of lines) expect(fitsWidth(line, 1.4, 8)).toBe(true)
+    expect(lines.join(' ')).toBe('Sachbearbeiter Inlands- und SEPA-Zahlungsverkehr der Gruppe')
+  })
+
+  it('trennt ein geschütztes Leerzeichen nicht', () => {
+    const lines = wrapText('Laura Hoffmann (60\u00A0%) / Jonas Richter (40\u00A0%)', 1.5, 8)
+    expect(lines.length).toBeGreaterThan(1)
+    expect(lines.join(' ')).toContain('(60\u00A0%)')
+    expect(lines.join(' ')).toContain('(40\u00A0%)')
+    expect(lines.every((line) => !/^%\)/.test(line))).toBe(true)
+  })
+
+  it('zerlegt ein Wort, das allein nicht in eine Zeile passt', () => {
+    const word = 'Donaudampfschifffahrtsgesellschaftskapitän'
+    const lines = wrapText(word, 0.6, 8)
+    expect(lines.length).toBeGreaterThan(1)
+    for (const line of lines) expect(fitsWidth(line, 0.6, 8)).toBe(true)
+    expect(lines.join('')).toBe(word)
+  })
+
+  it('liefert für leeren Text keine Zeile', () => {
+    expect(wrapText('  ', 2, 9)).toEqual([])
+  })
+})
+
+describe('fitLines', () => {
+  it('lässt Text innerhalb der erlaubten Zeilen unverändert', () => {
+    expect(fitLines('Kurzer Text', 2, 9, false, 2)).toEqual(['Kurzer Text'])
+  })
+
+  it('kürzt die letzte erlaubte Zeile mit „…“', () => {
+    const text = 'Spezialist Kredit- & Darlehensabwicklung im Zahlungsverkehr der Bank mit Sitz in Frankfurt am Main'
+    const lines = fitLines(text, 1.4, 8, false, 2)
+    expect(lines).toHaveLength(2)
+    expect(lines[1].endsWith('…')).toBe(true)
+    for (const line of lines) expect(fitsWidth(line, 1.4, 8)).toBe(true)
+  })
+})
+
+describe('cleanText', () => {
+  it('ersetzt Steuerzeichen durch Leerraum und fasst Leerraum zusammen', () => {
+    expect(cleanText('Leiter\u0000 Reporting\n\tTeam\u0085')).toBe('Leiter Reporting Team')
+  })
+
+  it('behält das geschützte Leerzeichen', () => {
+    expect(cleanText(' 60\u00A0% ')).toBe('60\u00A0%')
+  })
+})

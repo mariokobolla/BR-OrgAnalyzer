@@ -13,10 +13,12 @@ import {
   LoaderCircle,
   Mail,
   Merge,
+  Presentation,
   Printer,
   Scissors,
   type LucideIcon,
 } from 'lucide-react'
+import type { PowerPointScope } from '../utils/pptxExport.ts'
 import { BUTTON_PRIMARY, BUTTON_SECONDARY } from './ui.ts'
 
 interface ExportButtonsProps {
@@ -24,10 +26,14 @@ interface ExportButtonsProps {
   disabled: boolean
   /** Die Word-Datei wird gerade erzeugt */
   wordBusy: boolean
+  /** Die PowerPoint-Datei wird gerade erzeugt */
+  pptxBusy: boolean
   onOpenMarkdown: () => void
   onOpenXml: () => void
   onPreview: () => void
   onWord: () => void
+  /** Organigramm als PowerPoint-Datei: IST und SOLL mit Management Summary, nur das SOLL oder nur das IST */
+  onPowerPoint: (scope: PowerPointScope) => void
   onOutlookDraft: () => void
   onCopyMail: () => void
   onMarkdown: () => void
@@ -218,16 +224,18 @@ function MenuButton({ icon: Icon, label, title, disabled = false, busy = false, 
 
 /**
  * Aktionen der Kopfzeile in drei Gruppen, damit sie auch auf einem 14-Zoll-Laptop in einer Zeile stehen: das Menü
- * „Datei / Projekt“ (Öffnen, Sichern, Teil-XML und Übergangs-Export), das Menü „Export / Weitergeben“ (Word, Outlook, CSV),
- * der Hauptbutton „Druckvorschau / PDF“ und das Hilfe-Symbol mit der Kurzanleitung.
+ * „Datei / Projekt“ (Öffnen, Sichern, Teil-XML und Übergangs-Export), das Menü „Export / Weitergeben“ (Word, PowerPoint, Outlook,
+ * CSV), der Hauptbutton „Druckvorschau / PDF“ und das Hilfe-Symbol mit der Kurzanleitung.
  */
 export function ExportButtons({
   disabled,
   wordBusy,
+  pptxBusy,
   onOpenMarkdown,
   onOpenXml,
   onPreview,
   onWord,
+  onPowerPoint,
   onOutlookDraft,
   onCopyMail,
   onMarkdown,
@@ -314,10 +322,10 @@ export function ExportButtons({
       <MenuButton
         icon={FileDown}
         label="Export / Weitergeben"
-        title="Beschlussvorlage als Word-Datei, per Outlook oder als CSV für Human Resources (Excel) weitergeben"
+        title="Beschlussvorlage als Word-Datei, Organigramm als PowerPoint, per Outlook oder als CSV für Human Resources (Excel) weitergeben"
         disabled={disabled}
-        busy={wordBusy}
-        width={320}
+        busy={wordBusy || pptxBusy}
+        width={384}
         items={[
           {
             icon: wordBusy ? LoaderCircle : FileText,
@@ -329,6 +337,33 @@ export function ExportButtons({
           },
           { icon: Mail, label: 'Outlook-Entwurf (.eml)', onSelect: onOutlookDraft },
           { icon: ClipboardCopy, label: 'Als Mail kopieren (Strg+V)', onSelect: onCopyMail },
+          'separator',
+          {
+            icon: pptxBusy ? LoaderCircle : Presentation,
+            iconClassName: pptxBusy ? 'animate-spin text-orange-700' : 'text-orange-700',
+            label: 'PowerPoint: IST & SOLL (.pptx)',
+            onSelect: () => onPowerPoint('both'),
+            disabled: pptxBusy,
+            title:
+              'Management Summary, IST- und SOLL-Organigramm (Top-Down, 16:9) mit BetrVG-Farbmarkierungen sowie Mitarbeiter-Pool als ' +
+              'bearbeitbare PowerPoint-Datei; mit TOM auch die TOM-Bilanz',
+          },
+          {
+            icon: pptxBusy ? LoaderCircle : Presentation,
+            iconClassName: pptxBusy ? 'animate-spin text-orange-700' : 'text-orange-700',
+            label: 'PowerPoint: Nur SOLL-Organigramm (.pptx)',
+            onSelect: () => onPowerPoint('soll'),
+            disabled: pptxBusy,
+            title: 'Nur das SOLL-Organigramm mit BetrVG-Farbmarkierungen und dem Mitarbeiter-Pool',
+          },
+          {
+            icon: pptxBusy ? LoaderCircle : Presentation,
+            iconClassName: pptxBusy ? 'animate-spin text-orange-700' : 'text-orange-700',
+            label: 'PowerPoint: Nur IST-Organigramm (.pptx)',
+            onSelect: () => onPowerPoint('ist'),
+            disabled: pptxBusy,
+            title: 'Nur das IST-Organigramm',
+          },
           'separator',
           {
             icon: FileSpreadsheet,

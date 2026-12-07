@@ -3,7 +3,7 @@ import { Focus, Scissors } from 'lucide-react'
 import type { XmlScope } from '../utils/xmlSerialization.ts'
 import { BUTTON_SMALL } from './ui.ts'
 
-/** Was die Exporte (Druckvorschau, Word, Outlook, Markdown, XML) enthalten: den Gesamtstand oder den Teilbaum im Fokus. */
+/** Was die Exporte (Druckvorschau, Word, PowerPoint, Outlook, Markdown, XML) enthalten: den Gesamtstand oder den Teilbaum im Fokus. */
 export type ExportScope = 'full' | 'focus'
 
 interface FocusNoteProps {

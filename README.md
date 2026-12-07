@@ -2,7 +2,8 @@
 
 Web-App für den Betriebsrat, die vollständig im Browser läuft: IST- und SOLL-Organisation gegenüberstellen,
 mitbestimmungsrelevante Änderungen nach BetrVG sofort erkennen und daraus eine Beschlussvorlage erzeugen –
-zum Drucken, als PDF, als Word-Datei, als Outlook-Mail oder als Markdown-Datei. Für größere Vorhaben wie einen
+zum Drucken, als PDF, als Word-Datei, als [PowerPoint-Organigramm](#powerpoint-organigramm-ist-und-soll), als Outlook-Mail oder
+als Markdown-Datei. Für größere Vorhaben wie einen
 Teilbetriebsübergang plant der zweite Reiter, der [TOM-Designer](#größere-vorhaben-planen-tom-designer-fte), das SOLL
 in FTE je Funktionsblock. Eine Planstelle können sich mehrere Teilzeitkräfte teilen
 ([n:1-Besetzung](#teilzeit-und-job-sharing-mehrere-personen-je-stelle-n1)): Die Prüfungen des Betriebsrats zählen dann
@@ -115,8 +116,9 @@ sobald der lokale gesetzt ist.
    [XML-Datei](#aufbau-der-xml-datei). Große Organisationen lassen sich über die Einträge „Teil-XML: …“ desselben Menüs in
    Teilbäume [zerlegen und wieder zusammenführen](#große-organisationen-1000-stellen-und-mehr-suche-fokus-teil-xml). Für die
    revisionssichere Ablage die Datei in ein eigenes, nicht öffentliches Git-Repository legen und committen – nicht in dieses.
-5. **Weitergeben:** Das Menü **Export / Weitergeben** gibt die Vorlage als Word-Datei oder Outlook-Entwurf aus, „Druckvorschau / PDF“
-   druckt sie, siehe [Exportformate](#exportformate); die Daten für Human Resources gehen als
+5. **Weitergeben:** Das Menü **Export / Weitergeben** gibt die Vorlage als Word-Datei oder Outlook-Entwurf aus und das
+   Organigramm als [PowerPoint-Datei](#powerpoint-organigramm-ist-und-soll), „Druckvorschau / PDF“
+   druckt die Vorlage, siehe [Exportformate](#exportformate); die Daten für Human Resources gehen als
    [CSV für Excel](#csv-für-human-resources-excel) hinaus, die bearbeitete Datei kommt als
    [Rücklauf](#hr-rücklauf-bearbeitete-csv-als-neuer-soll-stand) zurück.
 6. **Wieder öffnen:** „Vorlage öffnen (.md)“ oder „XML öffnen (.xml)“ (Menü **Datei / Projekt**) stellt IST, SOLL, Pool, TOM,
@@ -133,7 +135,7 @@ Die Kopfzeile bündelt die Aktionen in zwei Menüs, einer Druckvorschau und der 
 | Element                 | Inhalt                                                                                                                                                                 |
 | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Datei / Projekt**     | Vorlage öffnen (.md), XML öffnen (.xml), Markdown (.md) sichern, XML speichern (.xml) bzw. „XML speichern: Fokus-Ausschnitt“, „Teil-XML: Fokus-Teilbaum speichern“, „Teil-XML: Nach Bereichen/Abteilungen zerlegen …“, „Teil-XML: Zusammenführen (Merge) …“ und „Übergangs-Export: Gestrichene / Übergangs-Stellen (Neuer AG) …“ |
-| **Export / Weitergeben**| Word-Beschlussvorlage (.docx; während der Erzeugung dreht sich ein Symbol am Menü), Outlook-Entwurf (.eml), „Als Mail kopieren (Strg+V)“, „CSV: Alle Daten für HR (.csv)“ und „CSV: TOM-Bilanz (.csv)“ |
+| **Export / Weitergeben**| Word-Beschlussvorlage (.docx; während der Erzeugung dreht sich ein Symbol am Menü), Outlook-Entwurf (.eml), „Als Mail kopieren (Strg+V)“, „PowerPoint: IST & SOLL (.pptx)“, „PowerPoint: Nur SOLL-Organigramm (.pptx)“, „PowerPoint: Nur IST-Organigramm (.pptx)“ (ebenfalls mit Symbol während der Erzeugung), „CSV: Alle Daten für HR (.csv)“ und „CSV: TOM-Bilanz (.csv)“ |
 | **Druckvorschau / PDF** | Vorschau mit „Drucken / Als PDF speichern“ (blau hervorgehoben)                                                                                                         |
 | **?** (Hilfe)           | „Kurzanleitung & Farblegende“: der Ablauf in drei Schritten, die Bedeutung der Farben (Gelb, Grün, Lila, Rot, Blau und weitere Kennzeichnungen), die Tastenkürzel und der Hinweis auf die lokale Verarbeitung; unten steht die Version samt Kopierknopf |
 | **Version** (neben dem Titel) | Dezentes Etikett wie `v1.0.3 · 07.12.2026 12:15`; der Knopf daneben kopiert `BR-OrgBoard v1.0.3 (07.12.2026 12:15)` in die Zwischenablage, etwa für eine Fehlermeldung. Siehe [Versionsanzeige](#versionsanzeige-und-automatische-versionierung) |
@@ -550,7 +552,7 @@ Teilbaum; darüber steht der Pfad „Gesamtbank › Bereich › Abteilung“, je
 zeigt wieder alles. Unter dem Fokus entfallen die Ablage „oberste Ebene“ und „Neue Stelle“ im Kopf der Bäume (das Plus an den
 Kacheln bleibt). Live-Erkennung, Prüfpunkte, der Schwellenwert nach § 111 BetrVG, Governance und TOM beziehen sich **weiterhin
 auf die gesamte Organisation**; ein Hinweis über Live-Erkennung und TOM-Designer nennt den Fokus. Dort stellt man auch ein, was
-die Exporte enthalten: *Gesamtstand* (Voreinstellung) oder *Fokus-Ausschnitt*. Im Ausschnitt enthalten Druckvorschau, Word,
+die Exporte enthalten: *Gesamtstand* (Voreinstellung) oder *Fokus-Ausschnitt*. Im Ausschnitt enthalten Druckvorschau, Word, PowerPoint,
 Outlook, Markdown und XML nur den Teilbaum samt zugehörigen Funktionsblöcken und Pool-Personen; die Prüfpunkte und Schwellenwerte
 rechnen dann nur über den Teilbaum, und Titel und Dateiname tragen den Zusatz „Ausschnitt“. Das Speichern eines Ausschnitts gilt
 nicht als Sicherung des Gesamtstands. Hebt man den Fokus auf, gilt wieder der Gesamtstand.
@@ -593,7 +595,7 @@ für den Ausschnitt. „XML speichern“ behält den Umfang.
 
 ## Exportformate
 
-Alle Formate entstehen im Browser. Bis auf die XML- und CSV-Dateien zeigen sie dieselbe Beschlussvorlage.
+Alle Formate entstehen im Browser. Bis auf die XML-, CSV- und PowerPoint-Dateien zeigen sie dieselbe Beschlussvorlage.
 
 | Menü / Eintrag                                              | Ergebnis                                                                                        | Gedacht für                           |
 | ----------------------------------------------------------- | ----------------------------------------------------------------------------------------------- | ------------------------------------- |
@@ -601,6 +603,7 @@ Alle Formate entstehen im Browser. Bis auf die XML- und CSV-Dateien zeigen sie d
 | Export / Weitergeben → Word-Beschlussvorlage (.docx)        | Word-Datei mit Kopfzeile („Seite X von Y“), Tabellen und anklickbaren Kontrollkästchen          | Beschlussfassung und Protokoll        |
 | Export / Weitergeben → Outlook-Entwurf (.eml)               | E-Mail-Entwurf mit Betreff und formatierter Vorlage; ein Doppelklick öffnet ihn im Mailprogramm | Einladung an das Gremium              |
 | Export / Weitergeben → Als Mail kopieren (Strg+V)           | Formatierte Vorlage in der Zwischenablage, mit Strg+V in eine geöffnete Nachricht einfügen      | Antwort oder vorhandene Nachricht     |
+| Export / Weitergeben → PowerPoint: IST & SOLL / Nur SOLL / Nur IST (.pptx) | Top-Down-Organigramm als bearbeitbare PowerPoint-Formen (16:9), siehe [PowerPoint-Organigramm](#powerpoint-organigramm-ist-und-soll) | Präsentation vor dem Gremium, Abstimmung mit HR |
 | Export / Weitergeben → CSV: Alle Daten für HR / TOM-Bilanz  | CSV-Dateien, siehe [CSV für Human Resources](#csv-für-human-resources-excel)                    | Weiterverarbeitung durch HR in Excel  |
 | Datei / Projekt → Markdown (.md) sichern                    | Vorlage mit vollständigem Datenstand                                                            | Ablage in Git, späteres Bearbeiten    |
 | Datei / Projekt → XML speichern (.xml)                      | Gesamter Datenstand (IST, SOLL, Pool, TOM, Beschlüsse) ohne Vorlagentext, siehe [Aufbau der XML-Datei](#aufbau-der-xml-datei) | Sicherung, Austausch zwischen Rechnern |
@@ -617,6 +620,45 @@ Formate (Druckvorschau, Word, Markdown, Outlook).
   für Windows öffnet solche Dateien als neue, bearbeitbare Nachricht. Zeigt ein anderes Mailprogramm sie nur
   zum Lesen an, stattdessen „Als Mail kopieren“ verwenden.
 - **Als Mail kopieren** braucht die Erlaubnis des Browsers, in die Zwischenablage zu schreiben.
+
+### PowerPoint-Organigramm (IST und SOLL)
+
+Das Menü **Export / Weitergeben** erzeugt das Organigramm als PowerPoint-Datei im Format 16:9
+([pptxExport.ts](./src/utils/pptxExport.ts)). Die Datei entsteht im Browser; die Bibliothek (`pptxgenjs`) wird wie die der
+Word-Datei erst beim ersten Export nachgeladen. Drei Einträge stehen zur Wahl; unter einem Fokus mit „Fokus-Ausschnitt“ enthalten
+sie nur den Teilbaum:
+
+- **PowerPoint: IST & SOLL (.pptx)** → `BR-OrgChart_<Titel>_<Datum>.pptx`: Folie 1 mit dem Titel und der Management Summary
+  (Kennzahlen der Beschlussvorlage, bei einem Konflikt mit der Regelungsabrede der rote Warnkasten), mit TOM die TOM-Bilanz, dann
+  das IST-Organigramm (neutrales Blaugrau), das SOLL-Organigramm mit den Farbmarkierungen und – wenn Personen im Pool liegen –
+  die Pool-Folie(n) mit Pool 1 (Verbleib ungeklärt, auch Widerspruch nach § 613a Abs. 6 BGB) und Pool 2 (Übergang nach § 613a BGB).
+- **PowerPoint: Nur SOLL-Organigramm (.pptx)** → `BR-OrgChart_<Titel>_SOLL_<Datum>.pptx`: das SOLL mit Pool, ohne Summary.
+- **PowerPoint: Nur IST-Organigramm (.pptx)** → `BR-OrgChart_<Titel>_IST_<Datum>.pptx`: nur das IST. Ohne IST (z. B. beim
+  Übergangsmandat des neuen Arbeitgebers) steht an dieser Stelle eine Hinweisfolie.
+
+**Kacheln:** Jede Stelle ist eine echte PowerPoint-Form mit Text, die sich nachträglich verschieben und beschriften lässt. Sie zeigt
+*ID · Name* (bei Vakanz „Vakant“, bei einer geteilten Stelle „Geteilte Stelle“ mit den Anteilen der Personen), die
+Stellenbezeichnung (mit der Abteilung, wo diese wechselt) und `[Standort] [INT/EXT] [Grade]`, bei Teilzeit mit `[0,6 FTE]`.
+Personalnummern stehen nicht auf den Folien, außer ein Name fehlt. Im SOLL färben die Prüfpunkte die Kachel und stehen als
+Kurzbadge darüber, wie in der App: Gelb = Versetzung (§ 99), Lila bzw. Rosé = Höher- bzw. Rückgruppierung, Grün gestrichelt =
+Vakanz (§ 93), Rot dick = Konflikt mit der Regelungsabrede (OBS), Grau gestrichelt = Änderung außerhalb der BR-Zuständigkeit. Eine
+Legende am Fuß der Folie nennt nur die Farben, die auf ihr vorkommen.
+
+**Anordnung:** [orgLayout.ts](./src/utils/orgLayout.ts) berechnet das Layout ohne PowerPoint:
+
+- Die Führungskraft steht mittig über den Unterstellten, jede Ebene bildet eine Zeile, die Verbindungen sind rechtwinklige Linien.
+- Ab sechs Stellen ohne eigene Unterstellte stapeln sich diese zweispaltig an einer senkrechten Linie unter der Führungskraft;
+  wird es auch so zu breit, verdichtet das Layout schrittweise (schmalere Kacheln, Listen). Die Schrift bleibt dabei bei mindestens 7,5 pt.
+- Passt der Baum nicht auf eine Folie (mehr als 24 Kacheln, zu breit oder zu tief), zeigt die erste Folie die oberen Ebenen als
+  „Übersicht“, und die Stellen am unteren Rand verweisen mit „→ Detail: Folie N“ (im Präsentationsmodus anklickbar) auf eine
+  Detail-Folie, deren Kopfzeile den Pfad nennt („Gesamte Organisation › Bereich › Abteilung“). Sehr breite Reihen verteilt das
+  Layout als „Teil i/n“ auf mehrere Folien. Keine zwei Kacheln einer Folie überlappen sich.
+- Texte kürzt der Export vorab mit „…“ auf die Breite der Kachel (Zeichenbreiten von Calibri, [textMetrics.ts](./src/utils/textMetrics.ts)),
+  denn PowerPoint verkleinert Text in Formen erst nach einer Bearbeitung. Die vollständigen Angaben stehen in Word, CSV und XML.
+
+**Grenzen:** Die Verbindungslinien sind einfache Linien, keine an die Kacheln geklebten Verbinder: Wer in PowerPoint eine Kachel
+verschiebt, zieht die Linien nach. Im SOLL-Organigramm fehlen entfallene Stellen (sie stehen im IST-Organigramm und im Abschnitt
+„Weitere Prüfhinweise“ der Vorlage). Die Datei enthält Namen und Stellen, siehe [Datenschutz](#datenschutz).
 
 ### CSV für Human Resources (Excel)
 
@@ -1004,6 +1046,10 @@ und mit Attributnamen statt Werten:
 | Formulierungen der Prüfhinweise            | [findingText.ts](./src/utils/findingText.ts)                            |
 | Inhalt und Texte der Beschlussvorlage      | [meetingDocument.ts](./src/utils/meetingDocument.ts), gilt für alle Formate |
 | Gestaltung der Word-Datei                  | [wordExport.ts](./src/utils/wordExport.ts)                              |
+| PowerPoint-Organigramm: Folien, Kopf- und Fußzeile, Summary, Pool-Folien, Dateiname | [pptxExport.ts](./src/utils/pptxExport.ts) |
+| PowerPoint: Inhalt, Farben und Legende der Kacheln | [pptxTiles.ts](./src/utils/pptxTiles.ts), Rangfolge `TILE_PRIORITY` in [findingText.ts](./src/utils/findingText.ts) |
+| PowerPoint: Anordnung (Zeilen, Stapel, Übersicht und Detail-Folien) | [orgLayout.ts](./src/utils/orgLayout.ts)                |
+| PowerPoint: Textbreiten und Kürzen          | [textMetrics.ts](./src/utils/textMetrics.ts)                            |
 | Gestaltung von Vorschau und Druck          | `.br-document` in [index.css](./src/index.css)                          |
 | Gestaltung der E-Mail                      | `EMAIL_STYLES` in [markdownHtml.ts](./src/utils/markdownHtml.ts)        |
 | Aufbau der Markdown-Datei                  | [markdownExport.ts](./src/utils/markdownExport.ts)                      |
@@ -1018,11 +1064,12 @@ Beim Aufruf über GitHub Pages protokolliert GitHub die IP-Adresse des Aufrufs.
 Exportierte Vorlagen und HR-Exporte enthalten Personaldaten, in jedem Format:
 
 - **Nicht in dieses Repository:** Sobald es auf GitHub liegt, wären die Dateien dort einsehbar. `.gitignore`
-  schließt deshalb `BR-Vorlage_*` (Markdown, Word, Outlook-Entwurf, PDF), `BR-OrgBoard_*.xml` (XML-Datenstand) und `*.csv`
-  aus. Umbenannte Dateien erfasst diese Regel nicht.
+  schließt deshalb `BR-Vorlage_*` (Markdown, Word, Outlook-Entwurf, PDF), `BR-OrgBoard_*.xml` (XML-Datenstand),
+  `BR-OrgChart_*.pptx` (PowerPoint-Organigramm) und `*.csv` aus. Umbenannte Dateien erfasst diese Regel nicht.
 - **Personalnummern:** Sie sind personenbezogene Kennungen. Die Markdown- und die XML-Datei enthalten sie im Datenstand
   (Frontmatter, auch im Mitarbeiter-Pool `soll_pool` und in Besetzungsvorschlägen); die App zeigt sie an den Kacheln und in
-  Tooltips an. Auf Wunsch lassen sich Namen weglassen und nur Personalnummern verwenden.
+  Tooltips an. Die PowerPoint-Folien zeigen den Namen, eine Personalnummer nur, wenn kein Name erfasst ist. Auf Wunsch lassen
+  sich Namen weglassen und nur Personalnummern verwenden.
 - **Beschlüsse:** Die Beschlüsse zu den § 99-Maßnahmen samt Anmerkungen stehen in der Vorlage und im Datenstand (`beschluesse`
   bzw. `<decisions>`); ihr Schlüssel enthält den Namen der betroffenen Person (klein geschrieben). Anmerkungen daher knapp und
   sachlich halten. Ein Fokus-Ausschnitt trägt nur die Beschlüsse zu seinen eigenen Maßnahmen, Teil-XML und Übergangs-Export keine.
@@ -1030,6 +1077,8 @@ Exportierte Vorlagen und HR-Exporte enthalten Personaldaten, in jedem Format:
   enthalten Namen, Personalnummern und Arbeitszeitanteile. Sie nur auf einer datenschutzrechtlichen Grundlage (z. B. dem
   Betriebsübergang nach § 613a BGB bzw. der Beteiligung des Betriebsrats) und an berechtigte Stellen weitergeben; die Variante
   „Nur unbesetzte Planstellen“ enthält keine Namen.
+- **PowerPoint:** Die Folien nennen Namen, Stellen, Grades und Teilzeitanteile, auch der Personen im Pool; die Dateieigenschaften
+  enthalten nur den Titel des Vorhabens. Wie bei Word vor dem Weitergeben prüfen, wer die Datei sehen darf.
 - **Ablage:** nur dort speichern, wo Personaldaten liegen dürfen. Liegt der Zielordner in einem Cloud-Sync
   (z. B. OneDrive), werden die Dateien dorthin übertragen.
 - **E-Mail:** Outlook-Entwurf und kopierte Mail enthalten die vollständige Vorlage mit Namen. Nur an

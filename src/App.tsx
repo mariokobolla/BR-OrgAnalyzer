@@ -70,6 +70,7 @@ import {
   undoBoard,
   type Board,
 } from './utils/board.ts'
+import { buildCopyText } from './utils/buildInfo.ts'
 import { extractCarveOutXml, type CarveOutOptions } from './utils/carveOut.ts'
 import { csvFileName, exportOrgToCsv, exportTomToCsv } from './utils/csvExport.ts'
 import { NO_DECISIONS, decisionsFor, hasDecisions, withDecision, type DecisionMap } from './utils/decisions.ts'
@@ -101,6 +102,7 @@ import { EMPTY_META, TRANSITION_MANDATE_LABEL, listConsentCases, meetingFileName
 import { getNodeOccupants, occupancyOf, occupantName, sameOccupants } from './utils/occupancy.ts'
 import { copyFormattedEmailToClipboard, downloadOutlookDraft } from './utils/outlookExport.ts'
 import type { ReleaseMode } from './utils/pool.ts'
+import type { PowerPointScope } from './utils/pptxExport.ts'
 import { parseQuickInput, parseSollReturnInput, summarizeWarnings, type QuickInputIssue } from './utils/quickInput.ts'
 import { isTextEntryTarget, shortcutAction } from './utils/shortcuts.ts'
 import {
@@ -148,6 +150,7 @@ import {
   type XmlMergePlan,
 } from './utils/xmlMerge.ts'
 import { exportToXml, importFromXml, xmlFileName, type XmlBoardState, type XmlScope } from './utils/xmlSerialization.ts'
+import { APP_BUILD_INFO } from './version.ts'
 
 /** Welcher Baum bearbeitet wird: die Ausgangslage (IST) oder der geplante Stand (SOLL). */
 type Side = 'ist' | 'soll'
@@ -217,6 +220,7 @@ export default function App() {
   /** Markdown der Beschlussvorlage, solange die Druckvorschau geöffnet ist */
   const [preview, setPreview] = useState<string | null>(null)
   const [wordBusy, setWordBusy] = useState(false)
+  const [pptxBusy, setPptxBusy] = useState(false)
   /** Aktiver Reiter: Organigramm (IST / SOLL) oder TOM-Designer */
   const [tab, setTab] = useState<ViewTab>('org')
   /** Ergebnis der letzten Überführung des TOM ins SOLL; gilt nur, solange das Board unverändert ist */
@@ -978,6 +982,35 @@ export default function App() {
     }
   }
 
+  /** Organigramm als PowerPoint-Datei; unter einem Fokus mit „Fokus-Ausschnitt“ nur der Teilbaum (siehe `exportData`). */
+  const exportPowerPoint = async (scope: PowerPointScope) => {
+    const data = exportData()
+    if (!data || pptxBusy) return
+    setPptxBusy(true)
+    try {
+      // Die PowerPoint-Bibliothek ist groß und wird erst beim ersten Export nachgeladen.
+      const { downloadOrgPowerPoint } = await import('./utils/pptxExport.ts')
+      const fileName = await downloadOrgPowerPoint({
+        ist: data.ist,
+        soll: data.soll,
+        diff: data.diff,
+        meta: data.meta,
+        tom: data.tom,
+        scope,
+        versionLabel: buildCopyText(APP_BUILD_INFO),
+      })
+      setNotice({ kind: 'success', text: `PowerPoint-Datei „${fileName}“ erzeugt (Download-Ordner des Browsers).` })
+    } catch (error) {
+      console.error(error)
+      setNotice({
+        kind: 'error',
+        text: 'Die PowerPoint-Datei konnte nicht erzeugt werden. Bitte den Stand als Markdown (.md) sichern und die Seite neu laden.',
+      })
+    } finally {
+      setPptxBusy(false)
+    }
+  }
+
   const exportOutlookDraft = () => {
     const doc = currentDocument()
     if (doc === null) return
@@ -1594,10 +1627,12 @@ export default function App() {
             <ExportButtons
               disabled={!board}
               wordBusy={wordBusy}
+              pptxBusy={pptxBusy}
               onOpenMarkdown={() => fileInputRef.current?.click()}
               onOpenXml={() => xmlInputRef.current?.click()}
               onPreview={() => setPreview(currentDocument()?.markdown ?? null)}
               onWord={exportWord}
+              onPowerPoint={exportPowerPoint}
               onOutlookDraft={exportOutlookDraft}
               onCopyMail={copyMail}
               onMarkdown={exportMarkdown}
@@ -1680,9 +1715,10 @@ export default function App() {
               </li>
               <li>
                 <strong>3. Exportieren:</strong> Die Beschlussvorlage drucken oder als PDF speichern, als Word-Datei
-                herunterladen oder per Outlook weitergeben. Die Markdown-Datei enthält zusätzlich den vollständigen
-                Datenstand; in der Folgesitzung wird sie geöffnet und der SOLL-Stand zum neuen IST übernommen.
-                Alternativ sichert „XML speichern“ denselben Datenstand samt TOM.
+                herunterladen oder per Outlook weitergeben; das Organigramm gibt es zusätzlich als PowerPoint-Datei.
+                Die Markdown-Datei enthält zusätzlich den vollständigen Datenstand; in der Folgesitzung wird sie
+                geöffnet und der SOLL-Stand zum neuen IST übernommen. Alternativ sichert „XML speichern“ denselben
+                Datenstand samt TOM.
               </li>
             </ol>
             <p className="mt-3 text-xs text-slate-500">

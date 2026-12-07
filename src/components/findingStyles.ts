@@ -13,6 +13,7 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import type { DiffFinding, FindingKind } from '../types.ts'
+import { TILE_PRIORITY } from '../utils/findingText.ts'
 
 interface FindingStyle {
   /** Farben des Badges */
@@ -83,20 +84,6 @@ export const FINDING_STYLES: Record<FindingKind, FindingStyle> = {
 
 /** Badge für Änderungen außerhalb der BR-Zuständigkeit. */
 export const OUTSIDE_BADGE = 'bg-slate-100 text-slate-600 ring-slate-400/60'
-
-/** Bestimmt bei mehreren Prüfpunkten, welcher die Kachelfarbe vorgibt. */
-const TILE_PRIORITY: readonly FindingKind[] = [
-  'NEUE_STELLE_93',
-  'ZUGANG_99',
-  'VERSETZUNG_99',
-  'HOEHERGRUPPIERUNG',
-  'RUECKGRUPPIERUNG',
-  'EINGRUPPIERUNG',
-  'FREMDPERSONAL_92',
-  'WEGFALL',
-  'STELLENAENDERUNG',
-  'FUEHRUNGSSPANNE',
-]
 
 export function tileStyle(findings: readonly DiffFinding[], isBrRelevant: boolean): string {
   const relevant = findings.filter((finding) => finding.brRelevant)

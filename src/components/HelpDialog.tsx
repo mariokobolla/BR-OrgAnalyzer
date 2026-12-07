@@ -76,7 +76,7 @@ const STEPS: readonly { title: string; text: string }[] = [
   },
   {
     title: 'Prüfen, beschließen und weitergeben',
-    text: 'Bei den zustimmungspflichtigen Maßnahmen die Frist (§ 99 Abs. 3 BetrVG) im Blick behalten und die Beschlüsse erfassen. Dann Druckvorschau / PDF, Word, Outlook oder CSV; als Markdown (.md) oder XML sichern, um in der Folgesitzung weiterzuarbeiten.',
+    text: 'Bei den zustimmungspflichtigen Maßnahmen die Frist (§ 99 Abs. 3 BetrVG) im Blick behalten und die Beschlüsse erfassen. Dann Druckvorschau / PDF, Word, Outlook oder CSV, das Organigramm als PowerPoint; als Markdown (.md) oder XML sichern, um in der Folgesitzung weiterzuarbeiten.',
   },
 ]
 

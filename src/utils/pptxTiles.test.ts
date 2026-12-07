@@ -1,0 +1,264 @@
+import { describe, expect, it } from 'vitest'
+import { SAMPLE_PART_TIME_BANK } from '../sampleData.ts'
+import type { DiffFinding, EmployeeNode, OrgTree, PoolFinding } from '../types.ts'
+import { analyzeDiff, groupFindingsByNode } from './betrvg.ts'
+import { analyzeObsConflicts } from './governance.ts'
+import { TILE_HEIGHT } from './orgLayout.ts'
+import { OBJECTION_LABEL, TRANSFER_CONSENT_LABELS } from './pool.ts'
+import {
+  LINE_FACTOR,
+  TILE_MARGIN,
+  buildPoolTile,
+  buildTile,
+  legendEntries,
+  type Tile,
+  type TileInput,
+} from './pptxTiles.ts'
+import { IST, buildSoll } from './testScenario.ts'
+import { textWidth } from './textMetrics.ts'
+import { addNode, moveNode, setNodeOccupants, updateNode } from './treeEdit.ts'
+import { effectiveDepartments, flattenTree, indexTree } from './tree.ts'
+
+const BANK = SAMPLE_PART_TIME_BANK.ist
+
+/** SOLL des Testszenarios mit einer Stelle der Service-Gesellschaft (OBS) unter P002: ein Konflikt mit der Regelungsabrede. */
+function sollWithObs(): OrgTree {
+  return addNode(buildSoll(), 'P002', 'P008', {
+    name: 'Gregor Exempel',
+    title: 'Referent Regulatorik',
+    grade: 10,
+    location: 'SBR',
+    department: '',
+    isInternal: true,
+  })
+}
+
+/** Kachel einer Stelle des SOLL mit ihren Prüfpunkten und Konflikten, wie der Export sie baut. */
+function sollTile(soll: OrgTree, id: string, overrides: Partial<TileInput> = {}, ist: OrgTree = IST): Tile {
+  const diff = analyzeDiff(ist, soll, [])
+  const obs = new Set(analyzeObsConflicts(soll).flatMap((conflict) => conflict.nodeIds))
+  const node = indexTree(soll).get(id) as EmployeeNode
+  return buildTile({
+    node,
+    mode: 'soll',
+    findings: groupFindingsByNode(diff.findings).get(id),
+    obsConflict: obs.has(id),
+    width: 1.85,
+    ...overrides,
+  })
+}
+
+const istTile = (tree: OrgTree, id: string, overrides: Partial<TileInput> = {}): Tile =>
+  buildTile({ node: indexTree(tree).get(id) as EmployeeNode, mode: 'ist', width: 1.85, ...overrides })
+
+const texts = (tile: Tile) => tile.lines.map((line) => line.text)
+
+describe('buildTile: Besetzung', () => {
+  it('zeigt ID und Person fett, darunter die Bezeichnung und die Merkmale', () => {
+    const tile = istTile(BANK, 'ZV02')
+    expect(tile.lines[0]).toMatchObject({ text: 'ZV02 · Sabine Schulz', bold: true })
+    expect(texts(tile).join(' ')).toContain('Sachbearbeiterin Inlands- & SEPA-Zahlungsverkehr')
+    expect(texts(tile)).toContain('[FRA] [INT] [G9]')
+    expect(tile.kind).toBe('plainIst')
+  })
+
+  it('kennzeichnet eine vakante Stelle: „Vakant“ kursiv, Rahmen gestrichelt', () => {
+    const vacant = updateNode(BANK, 'ZV05', { name: '', personnelNumber: '' })
+    const tile = istTile(vacant, 'ZV05')
+    expect(tile.lines[0]).toMatchObject({ text: 'ZV05 · Vakant', italic: true })
+    expect(tile.kind).toBe('vacant')
+    expect(tile.style.dashed).toBe(true)
+  })
+
+  it('zeigt bei geteilter Stelle (n:1) „Geteilte Stelle“ und die Anteile der Personen', () => {
+    const tile = istTile(BANK, 'ZV04')
+    expect(tile.lines[0].text).toBe('ZV04 · Geteilte Stelle')
+    const body = texts(tile).join(' ')
+    expect(body).toContain('Laura Hoffmann (60\u00A0%)')
+    expect(body).toContain('Jonas Richter (40\u00A0%)')
+  })
+
+  it('zeigt bei freiem Stellenanteil den besetzten und den freien Anteil', () => {
+    const part = setNodeOccupants(BANK, 'ZV04', [{ name: 'Laura Hoffmann', personnelNumber: 'b20004', fte: 0.6, isInternal: true }])
+    const body = texts(istTile(part, 'ZV04')).join(' ')
+    expect(body).toContain('60\u00A0% besetzt · 40\u00A0% frei')
+    expect(body).toContain('[0,6 FTE]')
+  })
+
+  it('nennt die Abteilung nur, wenn die Kachel sie zeigen soll, und nicht doppelt zur Bezeichnung', () => {
+    const departments = effectiveDepartments(BANK)
+    const department = departments.get('ZV02') ?? ''
+    expect(department).toBe('Zahlungsverkehr')
+    expect(texts(istTile(BANK, 'ZV02', { department })).join(' ')).toContain('Zahlungsverkehr')
+    expect(texts(istTile(BANK, 'ZV02', { department: '' })).join(' ')).not.toContain('· Zahlungsverkehr')
+    // „Gruppenleitung Zahlungsverkehr“ nennt die Abteilung schon.
+    expect(texts(istTile(BANK, 'ZV01', { department })).join(' ')).not.toContain('Zahlungsverkehr · Zahlungsverkehr')
+  })
+
+  it('bricht eine lange Bezeichnung auf zwei Zeilen um, wenn Platz ist', () => {
+    const lines = texts(istTile(BANK, 'ZV02')).filter((text) => /Inlands|SEPA/.test(text))
+    expect(lines.length).toBe(2)
+    expect(lines.some((text) => text.endsWith('…'))).toBe(false)
+  })
+
+  it('verweist an einer Stelle mit Unterstellten auf der Detail-Folie auf diese Folie', () => {
+    const tile = istTile(BANK, 'ZV01', { detailSlide: 7 })
+    expect(tile.lines[tile.lines.length - 1]).toMatchObject({ text: '→ Detail: Folie 7', link: 7 })
+  })
+})
+
+describe('buildTile: Prüfpunkte im SOLL', () => {
+  const soll = sollWithObs()
+
+  it('färbt eine Höhergruppierung und nennt die Grades im Badge', () => {
+    const tile = sollTile(soll, 'P003')
+    expect(tile.kind).toBe('HOEHERGRUPPIERUNG')
+    expect(tile.lines[0].text).toBe('Höhergruppierung G9→G10')
+  })
+
+  it('färbt eine Versetzung gelb und eine neue vakante Stelle grün gestrichelt', () => {
+    const transfer = sollTile(soll, 'P004')
+    expect(transfer.kind).toBe('VERSETZUNG_99')
+    expect(transfer.lines[0].text).toBe('Versetzung § 99')
+    const vacancy = sollTile(soll, 'P007')
+    expect(vacancy.kind).toBe('NEUE_STELLE_93')
+    expect(vacancy.style.dashed).toBe(true)
+    expect(texts(vacancy)).toContain('P007 · Vakant')
+    expect(vacancy.lines[0].text).toBe('Neue Stelle § 93')
+  })
+
+  it('zeigt Änderungen außerhalb der BR-Zuständigkeit grau gestrichelt', () => {
+    const tile = sollTile(soll, 'P006')
+    expect(tile.kind).toBe('outside')
+    expect(tile.style.dashed).toBe(true)
+    expect(tile.lines[0].text).toContain('außerhalb BR')
+  })
+
+  it('hebt einen Konflikt mit der Regelungsabrede (OBS) rot und dick hervor, auch an der Führungskraft', () => {
+    for (const id of ['P008', 'P002']) {
+      const tile = sollTile(soll, id)
+      expect(tile.kind).toBe('obs')
+      expect(tile.lines[0].text).toMatch(/^OBS-Konflikt/)
+      expect(tile.style.borderWidth).toBeGreaterThanOrEqual(3)
+    }
+  })
+
+  it('lässt bei mehreren Prüfpunkten den ranghöchsten die Farbe bestimmen und nennt alle im Badge', () => {
+    const both = moveNode(updateNode(IST, 'P003', { grade: 10 }), 'P003', 'P001')
+    const tile = sollTile(both, 'P003', { width: 3 })
+    expect(tile.kind).toBe('VERSETZUNG_99')
+    expect(tile.lines[0].text).toBe('Versetzung § 99 · Höhergruppierung G9→G10')
+    // Auf einer schmalen Kachel wird das Badge gekürzt.
+    expect(sollTile(both, 'P003', { width: 1.5 }).lines[0].text.endsWith('…')).toBe(true)
+  })
+
+  it('bleibt ohne Prüfpunkt weiß; außerhalb der BR-Zuständigkeit hellgrau', () => {
+    expect(sollTile(soll, 'P001').kind).toBe('plain')
+    const unchanged = buildTile({ node: indexTree(IST).get('P006') as EmployeeNode, mode: 'soll', findings: [], width: 1.85 })
+    expect(unchanged.kind).toBe('notBr')
+  })
+
+  it('färbt das IST nie nach Prüfpunkten', () => {
+    expect(istTile(soll, 'P003').kind).toBe('plainIst')
+    expect(istTile(soll, 'P007').kind).toBe('vacant')
+  })
+})
+
+describe('buildTile: der Text passt immer in die Kachel', () => {
+  const soll = sollWithObs()
+  const shared = setNodeOccupants(BANK, 'ZV08', [
+    { name: 'Nina Neumann-Langenscheidt', personnelNumber: 'b1', fte: 0.5, isInternal: true },
+    { name: 'Mia Weber-Hohenzollern', personnelNumber: 'b2', fte: 0.3, isInternal: true },
+  ])
+  const cases: { tree: OrgTree; mode: 'ist' | 'soll'; findings?: Map<string, DiffFinding[]> }[] = [
+    { tree: BANK, mode: 'ist' },
+    { tree: shared, mode: 'ist' },
+    { tree: soll, mode: 'soll', findings: groupFindingsByNode(analyzeDiff(IST, soll, []).findings) },
+    {
+      tree: shared,
+      mode: 'soll',
+      findings: groupFindingsByNode(analyzeDiff(BANK, shared, []).findings),
+    },
+  ]
+
+  it.each([1.5, 1.65, 1.85, 2.05])('bei Kachelbreite %s Zoll: jede Zeile passt in die Breite, alle Zeilen in die Höhe', (width) => {
+    const inner = width - (2 * TILE_MARGIN.x) / 72
+    const available = TILE_HEIGHT * 72 - 2 * TILE_MARGIN.y
+    let checked = 0
+    for (const { tree, mode, findings } of cases) {
+      for (const node of flattenTree(tree)) {
+        const tile = buildTile({ node, mode, findings: findings?.get(node.id), width, detailSlide: 12, department: 'Abteilung mit langem Namen' })
+        for (const line of tile.lines) expect(textWidth(line.text, line.size, line.bold)).toBeLessThanOrEqual(inner)
+        expect(tile.lines.reduce((sum, line) => sum + line.size * LINE_FACTOR, 0)).toBeLessThanOrEqual(available)
+        expect(tile.lines.every((line) => line.size >= 7.5)).toBe(true)
+        expect(tile.lines[tile.lines.length - 1].link).toBe(12)
+        checked++
+      }
+    }
+    expect(checked).toBeGreaterThan(30)
+  })
+})
+
+describe('legendEntries', () => {
+  it('führt nur vorkommende Arten auf, Alarme zuerst und dann nach Rang', () => {
+    const entries = legendEntries(['vacant', 'HOEHERGRUPPIERUNG', 'plain', 'VERSETZUNG_99', 'obs', 'plainIst'])
+    expect(entries.map((entry) => entry.kind)).toEqual(['obs', 'VERSETZUNG_99', 'HOEHERGRUPPIERUNG', 'vacant'])
+    expect(entries[0].label).toContain('OBS')
+    expect(entries[3].style.dashed).toBe(true)
+  })
+
+  it('ist ohne besondere Kacheln leer', () => {
+    expect(legendEntries(['plain', 'plainIst'])).toEqual([])
+  })
+})
+
+describe('buildPoolTile', () => {
+  const base: PoolFinding = {
+    kind: 'VERBLEIB_POOL',
+    nodeId: 'ZV05',
+    brRelevant: true,
+    poolIndex: 0,
+    personName: 'Jan Klein',
+    personnelNumber: 'b20005',
+    oldTitle: 'Sachbearbeiter Inlands- & SEPA-Zahlungsverkehr',
+    oldGrade: 8,
+    oldLocation: 'FRA',
+    oldDepartment: 'Zahlungsverkehr',
+    isInternal: true,
+  }
+  const build = (finding: PoolFinding, fte?: number) => buildPoolTile({ finding, fte, width: 3, height: 0.84 })
+
+  it('zeigt Pool 1 bernsteinfarben mit „Verbleib ungeklärt“ und der bisherigen Stelle', () => {
+    const tile = build(base, 0.6)
+    expect(tile.kind).toBe('pool1')
+    expect(tile.lines[0]).toMatchObject({ text: 'Jan Klein', bold: true })
+    expect(texts(tile).join(' ')).toContain('bisher ZV05 Sachbearbeiter')
+    expect(texts(tile)).toContain('[FRA] [INT] [G8] [0,6 FTE]')
+    expect(texts(tile)).toContain('Verbleib ungeklärt')
+  })
+
+  it('kennzeichnet den Widerspruch nach § 613a Abs. 6 BGB in Pool 1', () => {
+    const tile = build({ ...base, objected613a: true })
+    expect(tile.kind).toBe('pool1Objection')
+    expect(texts(tile)).toContain(OBJECTION_LABEL)
+  })
+
+  it('zeigt Pool 2 mit Stand der Zustimmung und Zielstelle', () => {
+    const open = build({ ...base, transfer: true })
+    expect(open.kind).toBe('pool2')
+    expect(texts(open)).toContain(TRANSFER_CONSENT_LABELS.pending)
+    const planned = build({ ...base, transfer: true, transferConsent: 'consented', suggestedTargetId: 'N010' })
+    expect(texts(planned)).toContain(`${TRANSFER_CONSENT_LABELS.consented} · Zielstelle N010`)
+  })
+
+  it('stellt Personen außerhalb der BR-Zuständigkeit grau gestrichelt dar und kürzt Hinweise zuerst', () => {
+    expect(build({ ...base, brRelevant: false }).kind).toBe('outside')
+    const noted = build({ ...base, note: 'Netto-Abbau laut SOLL-TOM, Funktionsblock „Inlands- & SEPA-Zahlungsverkehr“' })
+    expect(noted.lines[noted.lines.length - 1].italic).toBe(true)
+    expect(noted.lines.reduce((sum, line) => sum + line.size * LINE_FACTOR, 0)).toBeLessThanOrEqual(0.84 * 72 - 2 * TILE_MARGIN.y)
+    // Auf einer niedrigeren Kachel fällt zuerst der Hinweis weg.
+    const low = buildPoolTile({ finding: { ...base, note: 'Hinweis' }, width: 3, height: 0.6 })
+    expect(texts(low)).not.toContain('Hinweis')
+    expect(texts(low)).toContain('Verbleib ungeklärt')
+  })
+})

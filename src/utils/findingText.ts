@@ -1,4 +1,4 @@
-import type { DiffFinding, EmployeeNode, PoolFinding, PoolPerson } from '../types.ts'
+import type { DiffFinding, EmployeeNode, FindingKind, PoolFinding, PoolPerson } from '../types.ts'
 import { LOCATION_LABELS, MAX_DIRECT_REPORTS, displayName, isStaffReduction, isVacant } from './betrvg.ts'
 import { formatFte, formatPercent } from './fte.ts'
 import { occupancyOf } from './occupancy.ts'
@@ -87,9 +87,23 @@ export function formatGrade(grade: number | null): string {
   return grade === null ? 'ohne Eingruppierung' : `Grade ${grade}`
 }
 
-function shortGrade(grade: number | null): string {
+export function shortGrade(grade: number | null): string {
   return grade === null ? 'ohne' : `G${grade}`
 }
+
+/** Bestimmt bei mehreren Prüfpunkten einer Stelle, welcher die Kachelfarbe vorgibt (Oberfläche und PowerPoint-Export). */
+export const TILE_PRIORITY: readonly FindingKind[] = [
+  'NEUE_STELLE_93',
+  'ZUGANG_99',
+  'VERSETZUNG_99',
+  'HOEHERGRUPPIERUNG',
+  'RUECKGRUPPIERUNG',
+  'EINGRUPPIERUNG',
+  'FREMDPERSONAL_92',
+  'WEGFALL',
+  'STELLENAENDERUNG',
+  'FUEHRUNGSSPANNE',
+]
 
 function formatStatus(isInternal: boolean): string {
   return isInternal ? 'intern' : 'extern'

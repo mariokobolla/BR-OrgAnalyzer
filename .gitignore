@@ -16,6 +16,7 @@ dist-ssr
 # Personaldaten gehören nicht in dieses Repository: exportierte Vorlagen, XML-Datenstände und HR-Exporte
 BR-Vorlage_*
 BR-OrgBoard_*.xml
+BR-OrgChart_*.pptx
 *.csv
 
 # Editor directories and files
