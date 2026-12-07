@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { parseQuickInput, summarizeWarnings } from './quickInput.ts'
+import { parseQuickInput, parseSollReturnInput, summarizeWarnings } from './quickInput.ts'
 import { flattenTree } from './tree.ts'
 
 describe('parseQuickInput', () => {
@@ -590,5 +590,294 @@ describe('parseQuickInput: mehrere Besetzungen je Stelle (n:1)', () => {
     expect(invalid.warnings.map(({ message }) => message)).toEqual([
       'Stellenkapazität „2“ in Zeile 2 ist ungültig (zulässig: 0,1 bis 1,0) und wird ignoriert.',
     ])
+  })
+})
+
+describe('parseQuickInput: CSV „Alle Daten für HR“ mit Spalte Zustand', () => {
+  const HEADER = 'Zustand;Stellen-ID;Personalnummer;Name;Stellenbezeichnung;Grade;Standort'
+
+  it('meldet statt einer Fehlerflut einen Hinweis: Jede fortgeführte Stelle steht als IST und als SOLL darin', () => {
+    const { tree, issues } = parseQuickInput(
+      [HEADER, 'IST;P001;b1;Anna;Bereichsleitung;14;FRA', 'SOLL;P001;b1;Anna;Bereichsleitung;14;FRA'].join('\n'),
+    )
+    expect(tree).toEqual([])
+    expect(issues).toHaveLength(1)
+    expect(issues[0].message).toContain('Spalte „Zustand“')
+    expect(issues[0].message).toContain('HR-Rücklauf')
+  })
+
+  it('hält eine Spalte „Stand“ oder „Status“ ohne Zustände für etwas anderes: Datum bzw. Intern/Extern', () => {
+    const stand = parseQuickInput(['ID;Name;Titel;Standort;Stand', 'P001;Anna;Bereichsleitung;FRA;01.12.2026'].join('\n'))
+    expect(stand.issues).toEqual([])
+    const status = parseQuickInput(['ID;Name;Titel;Standort;Status', 'P001;Anna;Bereichsleitung;FRA;Extern'].join('\n'))
+    expect(status.issues).toEqual([])
+    expect(flattenTree(status.tree)[0].isInternal).toBe(false)
+  })
+})
+
+describe('parseSollReturnInput: Rücklauf von Human Resources', () => {
+  const HEADER =
+    'Zustand;Stellen-ID;Personalnummer;Name;Stellenbezeichnung;OHB-Strukturrolle;Grade;Standort;Abteilung;Intern/Extern;' +
+    'Stellenkapazität (FTE);Personen-Anteil (FTE);Anteil (%);Führungskraft-ID;Führungskraft-Name;Vorgeschlagene Besetzung (§ 613a);' +
+    'Status § 613a / Widerspruch;BR-Zuständig;BetrVG-Befunde;Governance-Hinweise'
+  /** Zeile des Exports: nur die Spalten, auf die es ankommt; alle übrigen bleiben leer. */
+  const row = (cells: {
+    state: string
+    id: string
+    pn?: string
+    name?: string
+    title?: string
+    grade?: string
+    location?: string
+    capacity?: string
+    share?: string
+    manager?: string
+    proposal?: string
+    status?: string
+    findings?: string
+  }) =>
+    [
+      cells.state,
+      cells.id,
+      cells.pn ?? '',
+      cells.name ?? '',
+      cells.title ?? 'Sachbearbeitung',
+      '',
+      cells.grade ?? '9',
+      cells.location ?? 'FRA',
+      '',
+      'Intern',
+      cells.capacity ?? '1,0',
+      cells.share ?? '1,0',
+      '',
+      cells.manager ?? '',
+      '',
+      cells.proposal ?? '',
+      cells.status ?? '',
+      'Ja',
+      cells.findings ?? '',
+      '',
+    ].join(';')
+  const csv = (...rows: string[]) => [HEADER, ...rows].join('\r\n')
+  const node = (tree: ReturnType<typeof parseQuickInput>['tree'], id: string) => flattenTree(tree).find((entry) => entry.id === id)!
+
+  it('überspringt die Zeilen IST und Entfallen und baut aus den Zeilen SOLL den neuen SOLL-Stand', () => {
+    const result = parseSollReturnInput(
+      csv(
+        row({ state: 'IST', id: 'P001', name: 'Anna', title: 'Bereichsleitung', grade: '14' }),
+        row({ state: 'IST', id: 'P002', name: 'Bernd', manager: 'P001' }),
+        row({ state: 'SOLL', id: 'P001', name: 'Anna', title: 'Bereichsleitung', grade: '14' }),
+        row({ state: 'SOLL', id: 'P002', name: 'Bernd', manager: 'P001', grade: '10' }),
+        row({ state: 'Entfallen', id: 'P003', name: 'Carla', manager: 'P001' }),
+      ),
+    )
+
+    expect(result.issues).toEqual([])
+    expect(result.counts).toEqual({ soll: 2, pool1: 0, pool2: 0, ist: 2, removed: 1 })
+    expect(flattenTree(result.soll).map((entry) => [entry.id, entry.name, entry.grade, entry.managerId])).toEqual([
+      ['P001', 'Anna', 14, null],
+      ['P002', 'Bernd', 10, 'P001'],
+    ])
+    expect(result.pool).toEqual([])
+  })
+
+  it('erkennt die Spalte „Zustand“ auch unter „Stand“ und „Status“, wenn die Zellen Zustände nennen', () => {
+    const lines = (header: string) => [
+      header,
+      'IST;P001;Anna;Bereichsleitung;FRA',
+      'SOLL;P001;Anna;Bereichsleitung;FRA',
+    ]
+    for (const name of ['Zustand', 'Stand', 'Status']) {
+      const result = parseSollReturnInput(lines(`${name};ID;Name;Titel;Standort`).join('\n'))
+      expect(result.issues).toEqual([])
+      expect(result.counts?.soll).toBe(1)
+      expect(flattenTree(result.soll)).toHaveLength(1)
+    }
+  })
+
+  it('liest ohne Spalte „Zustand“ die gesamte Eingabe als neuen SOLL-Stand; der Pool bleibt (keine Angabe)', () => {
+    const result = parseSollReturnInput('ID;Name;Titel;Standort\nP001;Anna;Bereichsleitung;FRA\nP002;Bernd;Teamleitung;FRA')
+    expect(result.issues).toEqual([])
+    expect(flattenTree(result.soll).map((entry) => entry.id)).toEqual(['P001', 'P002'])
+    expect(result.pool).toBeUndefined()
+    expect(result.counts).toBeUndefined()
+  })
+
+  it('fasst mehrere SOLL-Zeilen einer Stelle zu Besetzungen (n:1) zusammen und überspringt die Zeile „Teilvakanz“', () => {
+    const result = parseSollReturnInput(
+      csv(
+        row({ state: 'SOLL', id: 'P001', name: 'Anna', title: 'Bereichsleitung', grade: '14' }),
+        row({ state: 'SOLL', id: 'P003', pn: 'b1', name: 'Laura Hoffmann', manager: 'P001', share: '0,6' }),
+        row({ state: 'SOLL', id: 'P003', pn: 'b2', name: 'Jonas Richter', manager: 'P001', share: '0,4' }),
+        row({ state: 'SOLL', id: 'P004', pn: 'b3', name: 'Carla', manager: 'P001', share: '0,6' }),
+        row({ state: 'SOLL', id: 'P004', name: 'Teilvakanz', manager: 'P001', share: '0,4', proposal: 'Dora Neu · 40 %' }),
+      ),
+    )
+
+    expect(result.issues).toEqual([])
+    expect(result.counts?.soll).toBe(4)
+    expect(node(result.soll, 'P003').occupants?.map((person) => [person.name, person.fte])).toEqual([
+      ['Laura Hoffmann', 0.6],
+      ['Jonas Richter', 0.4],
+    ])
+    // Carla hat 60 % auf einer Stelle mit Kapazität 1,0: Der Rest ist Teilvakanz, nicht eine Person namens „Teilvakanz“.
+    expect(node(result.soll, 'P004')).toMatchObject({ name: 'Carla', fte: 0.6, positionCapacity: 1 })
+    expect(node(result.soll, 'P004').suggestedOccupants).toEqual([{ name: 'Dora Neu', fte: 0.4, isInternal: true }])
+  })
+
+  it('übernimmt Besetzungsvorschläge (§ 613a) von vakanten Stellen mit Personalnummer und Anteil', () => {
+    const result = parseSollReturnInput(
+      csv(
+        row({ state: 'SOLL', id: 'P001', name: 'Anna', title: 'Bereichsleitung', grade: '14' }),
+        row({
+          state: 'SOLL',
+          id: 'P002',
+          name: 'vakant',
+          manager: 'P001',
+          capacity: '1,0',
+          share: '1,0',
+          proposal: 'Anna Beispiel [b20001] · 60 % / Berta Muster · 40 %',
+        }),
+      ),
+    )
+
+    expect(result.issues).toEqual([])
+    expect(node(result.soll, 'P002').name).toBe('')
+    expect(node(result.soll, 'P002').suggestedOccupants).toEqual([
+      { name: 'Anna Beispiel', personnelNumber: 'b20001', fte: 0.6, isInternal: true },
+      { name: 'Berta Muster', fte: 0.4, isInternal: true },
+    ])
+  })
+
+  it('weist einen nicht lesbaren Besetzungsvorschlag mit Zeile als Hinweis ab, ohne die Datei abzulehnen', () => {
+    const result = parseSollReturnInput(
+      csv(
+        row({ state: 'SOLL', id: 'P001', name: 'Anna', title: 'Bereichsleitung', grade: '14' }),
+        row({ state: 'SOLL', id: 'P002', name: 'vakant', manager: 'P001', proposal: 'Max Neu · 150 %' }),
+      ),
+    )
+    expect(result.issues).toEqual([])
+    expect(node(result.soll, 'P002')).not.toHaveProperty('suggestedOccupants')
+    expect(result.warnings).toEqual([
+      { line: 3, message: 'Besetzungsvorschlag „Max Neu · 150 %“ ist nicht lesbar und wird ignoriert (Form: Name [Personalnummer] · 60 %).' },
+    ])
+  })
+
+  it('baut den Pool wieder auf: Pool 1 mit Widerspruch, Pool 2 mit Stand der Unterrichtung und Zielstelle', () => {
+    const result = parseSollReturnInput(
+      csv(
+        row({ state: 'SOLL', id: 'P001', name: 'Anna', title: 'Bereichsleitung', grade: '14' }),
+        row({ state: 'Pool 1 (Verbleib)', id: 'P010', pn: 'b10', name: 'Gerd', status: 'Widerspruch § 613a Abs. 6' }),
+        row({ state: 'Pool 1 (Verbleib)', id: 'P011', pn: 'b11', name: 'b11', share: '0,5', status: 'Verbleib ungeklärt' }),
+        row({
+          state: 'Pool 2 (Übergang § 613a)',
+          id: 'P012',
+          pn: 'b12',
+          name: 'Hanna',
+          status: 'Kein Widerspruch',
+          proposal: 'Zielstelle ZV05 / Vorschlag für Stelle ZV07',
+        }),
+        row({ state: 'Pool 2 (Übergang § 613a)', id: 'P013', pn: 'b13', name: 'Ida', status: 'Unterrichtung / Zustimmung offen' }),
+        row({ state: 'Pool 2 (Übergang § 613a)', id: 'P014', pn: 'b14', name: 'Jan', status: 'Zustimmung erteilt' }),
+      ),
+    )
+
+    expect(result.issues).toEqual([])
+    expect(result.counts).toMatchObject({ pool1: 2, pool2: 3 })
+    const [gerd, noName, hanna, ida, jan] = result.pool!
+    expect(gerd).toMatchObject({ name: 'Gerd', personnelNumber: 'b10', oldNodeId: 'P010', objected613a: true })
+    expect(gerd).not.toHaveProperty('transfer')
+    // Ohne Namen nennt der Export die Personalnummer im Namensfeld: Sie ist die Kennung, nicht der Name.
+    expect(noName).toMatchObject({ name: '', personnelNumber: 'b11', fte: 0.5 })
+    expect(noName).not.toHaveProperty('objected613a')
+    expect(hanna).toMatchObject({ name: 'Hanna', transfer: true, transferConsent: 'no_objection', suggestedTargetId: 'ZV05' })
+    expect(ida).toMatchObject({ transfer: true })
+    expect(ida).not.toHaveProperty('transferConsent')
+    expect(jan).toMatchObject({ transfer: true, transferConsent: 'consented' })
+  })
+
+  it('übernimmt Hinweise zu Personen aus dem bisherigen Pool und meldet mehrfach genannte Personen', () => {
+    const existing = [
+      {
+        oldNodeId: 'P010', name: 'Gerd', personnelNumber: 'b10', oldTitle: 'x', oldGrade: 9, oldLocation: 'FRA', oldDepartment: '',
+        isInternal: true, note: 'Abbau laut TOM',
+      },
+    ]
+    const result = parseSollReturnInput(
+      csv(
+        row({ state: 'SOLL', id: 'P001', name: 'Anna', title: 'Bereichsleitung', grade: '14' }),
+        row({ state: 'Pool 1', id: 'P010', pn: 'b10', name: 'Gerd' }),
+        row({ state: 'Pool 2', id: 'P010', pn: 'b10', name: 'Gerd' }),
+      ),
+      { existingPool: existing },
+    )
+
+    expect(result.issues).toEqual([])
+    expect(result.pool).toHaveLength(1)
+    expect(result.pool?.[0]).toMatchObject({ name: 'Gerd', note: 'Abbau laut TOM' })
+    expect(result.pool?.[0]).not.toHaveProperty('transfer')
+    expect(result.warnings.map((warning) => warning.message)).toEqual(['Gerd steht mehrfach im Pool; die erste Zeile gilt.'])
+  })
+
+  it('wertet Zeilen ohne Zustand als SOLL (mit Hinweis) und meldet unbekannte Zustände mit Zeile als Fehler', () => {
+    const blank = parseSollReturnInput(
+      csv(row({ state: 'SOLL', id: 'P001', name: 'Anna', title: 'Bereichsleitung', grade: '14' }), row({ state: '', id: 'P002', name: 'Bernd', manager: 'P001' })),
+    )
+    expect(blank.issues).toEqual([])
+    expect(flattenTree(blank.soll).map((entry) => entry.id)).toEqual(['P001', 'P002'])
+    expect(blank.warnings).toEqual([{ line: 3, message: 'Der Zustand fehlt in Zeile 3; die Zeilen gelten als SOLL.' }])
+
+    const unknown = parseSollReturnInput(
+      csv(row({ state: 'SOLL', id: 'P001', name: 'Anna' }), row({ state: 'Geplant', id: 'P002', name: 'Bernd' })),
+    )
+    expect(unknown.soll).toEqual([])
+    expect(unknown.issues).toEqual([
+      { line: 3, message: 'Zustand „Geplant“ in Zeile 3 ist unbekannt (erlaubt: IST, SOLL, Entfallen, Pool 1 oder Pool 2).' },
+    ])
+  })
+
+  it('lehnt eine Datei ohne Zeile „SOLL“ ab', () => {
+    const result = parseSollReturnInput(csv(row({ state: 'IST', id: 'P001', name: 'Anna' }), row({ state: 'Pool 1', id: 'P002', pn: 'b2', name: 'Bernd' })))
+    expect(result.soll).toEqual([])
+    expect(result.issues).toEqual([
+      { line: 0, message: 'Die Eingabe enthält keine Zeile mit dem Zustand „SOLL“: Es gibt keinen neuen SOLL-Stand zu laden.' },
+    ])
+  })
+
+  it('meldet Fehler im SOLL mit der Zeilennummer der Datei, auch wenn leere Zeilen und IST-Zeilen davor stehen', () => {
+    const result = parseSollReturnInput(
+      [
+        HEADER,
+        row({ state: 'IST', id: 'P001', name: 'Anna', title: 'Bereichsleitung', grade: '14' }),
+        ';;;;;;;;;;;;;;;;;;;',
+        row({ state: 'SOLL', id: 'P001', name: 'Anna', title: 'Bereichsleitung', grade: 'viel' }),
+      ].join('\r\n'),
+    )
+    expect(result.soll).toEqual([])
+    expect(result.issues).toEqual([{ line: 4, message: 'Grade „viel“ ist keine Zahl.' }])
+  })
+
+  it('ignoriert Zeilen aus lauter Semikolons am Ende (Excel) und nimmt das Hochkomma des Formelschutzes zurück', () => {
+    const result = parseSollReturnInput(
+      csv(
+        row({ state: 'SOLL', id: 'P001', name: 'Anna', title: 'Bereichsleitung', grade: '14' }),
+        row({ state: 'SOLL', id: 'P002', name: "'-Fall", title: "'=Sonderfall", manager: 'P001' }),
+        ';;;;;;;;;;;;;;;;;;;',
+        ';;;;;;;;;;;;;;;;;;;',
+      ),
+    )
+    expect(result.issues).toEqual([])
+    expect(node(result.soll, 'P002')).toMatchObject({ name: '-Fall', title: '=Sonderfall' })
+  })
+
+  it('ignoriert die Spalten mit Befunden und Hinweisen', () => {
+    const result = parseSollReturnInput(
+      csv(
+        row({ state: 'SOLL', id: 'P001', name: 'Anna', title: 'Bereichsleitung', grade: '14', findings: 'Höhergruppierung: Grade 9 → Grade 10 | ...' }),
+      ),
+    )
+    expect(result.issues).toEqual([])
+    expect(result.warnings).toEqual([])
+    expect(node(result.soll, 'P001')).toMatchObject({ title: 'Bereichsleitung', grade: 14 })
   })
 })

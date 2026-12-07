@@ -73,16 +73,17 @@ export function FillVacancyDialog({
     : candidates.find((candidate) => candidate.key === presetKey)
   const filling = picking || action === 'fill'
 
+  const confirm = (candidate: FillCandidate) =>
+    onConfirm({
+      sourceId: candidate.id,
+      ...(candidate.occupantIndex === undefined ? {} : { occupantIndex: candidate.occupantIndex }),
+      action: filling ? 'fill' : 'subordinate',
+      backfill,
+    })
+
   const submit = (event: FormEvent) => {
     event.preventDefault()
-    if (source) {
-      onConfirm({
-        sourceId: source.id,
-        ...(source.occupantIndex === undefined ? {} : { occupantIndex: source.occupantIndex }),
-        action: filling ? 'fill' : 'subordinate',
-        backfill,
-      })
-    }
+    if (source) confirm(source)
   }
 
   return (
@@ -90,7 +91,9 @@ export function FillVacancyDialog({
       ref={dialogRef}
       onClose={onClose}
       aria-labelledby={`${id}-heading`}
-      className="m-auto w-[min(36rem,calc(100vw-2rem))] rounded-xl border border-slate-200 bg-white p-0 text-slate-900 shadow-2xl backdrop:bg-slate-900/50"
+      // Oben verankert statt zentriert: Wählt man eine Person, erscheint die Frage zur Nachbesetzung, und der Dialog wächst.
+      // Zentriert spränge dabei die Liste nach oben, und ein Doppelklick träfe eine andere Person.
+      className="mx-auto mt-[8vh] mb-auto max-h-[calc(100dvh-8vh-1rem)] w-[min(36rem,calc(100vw-2rem))] rounded-xl border border-slate-200 bg-white p-0 text-slate-900 shadow-2xl backdrop:bg-slate-900/50"
     >
       <form onSubmit={submit}>
         <h2 id={`${id}-heading`} className="border-b border-slate-200 px-5 py-3 text-base font-bold">
@@ -132,6 +135,13 @@ export function FillVacancyDialog({
                 size={Math.min(8, Math.max(3, visible.length))}
                 value={source?.key ?? ''}
                 onChange={(event) => setPickedKey(event.target.value)}
+                // Ein Doppelklick auf eine Person der Liste übernimmt sie sofort (mit der vorgewählten Nachbesetzung). Nur die
+                // gewählte Person zählt: Springt die Liste nach dem ersten Klick, trifft der zweite eine andere – dann nichts tun.
+                onDoubleClick={(event) => {
+                  const option = event.target
+                  if (!(option instanceof HTMLOptionElement) || option.value !== source?.key) return
+                  if (source) confirm(source)
+                }}
                 aria-describedby={`${id}-count`}
               >
                 {visible.map((candidate) => (

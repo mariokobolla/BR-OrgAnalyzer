@@ -1,4 +1,5 @@
 import type { OrgTree, PoolPerson, TomCapability, TransferConsent } from '../types.ts'
+import { NO_DECISIONS, hasDecisions, type DecisionMap } from './decisions.ts'
 import {
   acceptSuggestedOccupant,
   assignPoolPerson,
@@ -17,7 +18,7 @@ import { sameOccupants } from './occupancy.ts'
 import { applyTomToSoll, type TomApplyOptions, type TomApplyResult } from './tom.ts'
 import { buildTree, clearAllSuggestions, toRecords, type BuildIssue, type BuildResult, type NodeRecord } from './treeEdit.ts'
 
-/** Ein Stand von IST, SOLL, Mitarbeiter-Pool und TOM, zu dem „Rückgängig“ zurückkehren kann. */
+/** Ein Stand von IST, SOLL, Mitarbeiter-Pool, TOM und Beschlüssen, zu dem „Rückgängig“ zurückkehren kann. */
 export interface Snapshot {
   ist: OrgTree
   soll: OrgTree
@@ -25,11 +26,18 @@ export interface Snapshot {
   sollPool: readonly PoolPerson[]
   /** Funktionsblöcke des Target Operating Model (FTE-Planung); siehe tom.ts */
   tom: readonly TomCapability[]
+  /** Beschlüsse des Betriebsrats zu den § 99-Maßnahmen; fehlt, solange keine gefasst sind (siehe decisions.ts) */
+  decisions?: DecisionMap
 }
 
 export interface Board extends Snapshot {
-  /** Frühere Stände von IST, SOLL, Pool und TOM für „Rückgängig“ */
+  /** Frühere Stände von IST, SOLL, Pool, TOM und Beschlüssen für „Rückgängig“ */
   past: Snapshot[]
+  /**
+   * Rückgängig gemachte Stände für „Wiederholen“ (der zuletzt rückgängig gemachte steht hinten). Jede neue Änderung leert
+   * die Liste: Wer nach „Rückgängig“ etwas anderes tut, kann das Verworfene nicht mehr wiederholen.
+   */
+  future: Snapshot[]
   /**
    * Letzte zusammengefasste Änderung am TOM: Mehrere Eingaben in dasselbe Feld (jede Ziffer ändert den Wert) bilden einen
    * Schritt für „Rückgängig“. Gilt nur, solange `past` unverändert ist, d. h. keine andere Änderung dazwischenkam.
@@ -71,12 +79,21 @@ export function createBoard(
   soll: OrgTree = ist,
   sollPool: readonly PoolPerson[] = [],
   tom: readonly TomCapability[] = [],
+  decisions?: DecisionMap,
 ): Board {
-  return { ist, soll, sollPool, tom, past: [] }
+  return { ist, soll, sollPool, tom, ...(hasDecisions(decisions) ? { decisions } : {}), past: [], future: [] }
 }
 
-function snapshot({ ist, soll, sollPool, tom }: Board): Snapshot {
-  return { ist, soll, sollPool, tom }
+function snapshot({ ist, soll, sollPool, tom, decisions }: Board): Snapshot {
+  return { ist, soll, sollPool, tom, ...(decisions === undefined ? {} : { decisions }) }
+}
+
+/**
+ * Der Stand nach einer Änderung: der bisherige kommt auf `past` (oder `past` ist bereits fortgeschrieben, siehe `editTom`),
+ * und `future` ist leer, denn eine neue Änderung beendet „Wiederholen“.
+ */
+function advance(board: Board, changes: Partial<Snapshot>, past: Snapshot[] = [...board.past, snapshot(board)]): Board {
+  return { ...board, ...changes, past, future: [] }
 }
 
 function sameField(a: NodeRecord, b: NodeRecord, field: (typeof COMPARED_FIELDS)[number]): boolean {
@@ -190,7 +207,7 @@ export function mergeBaseline(base: OrgTree, next: OrgTree, soll: OrgTree): Buil
 export function editSoll(board: Board, update: (soll: OrgTree) => OrgTree): Board {
   const soll = update(board.soll)
   if (soll === board.soll) return board
-  return { ...board, soll, sollPool: reconcilePool(soll, board.sollPool), past: [...board.past, snapshot(board)] }
+  return advance(board, { soll, sollPool: reconcilePool(soll, board.sollPool) })
 }
 
 /**
@@ -213,22 +230,27 @@ export function editIst(board: Board, update: (ist: OrgTree) => OrgTree): IstEdi
   const ist = update(board.ist)
   if (ist === board.ist) return { board, sync: 'unchanged', issues: [] }
 
-  const past = [...board.past, snapshot(board)]
   if (sameTree(board.ist, board.soll)) {
     const sollPool = reconcilePool(ist, board.sollPool)
-    return { board: { ...board, ist, soll: ist, sollPool, past }, sync: 'followed', issues: [] }
+    return { board: advance(board, { ist, soll: ist, sollPool }), sync: 'followed', issues: [] }
   }
 
   const merged = mergeBaseline(board.ist, ist, board.soll)
-  if (merged.issues.length > 0) return { board: { ...board, ist, past }, sync: 'conflict', issues: merged.issues }
+  if (merged.issues.length > 0) return { board: advance(board, { ist }), sync: 'conflict', issues: merged.issues }
   const sollPool = reconcilePool(merged.tree, board.sollPool)
-  return { board: { ...board, ist, soll: merged.tree, sollPool, past }, sync: 'merged', issues: [] }
+  return { board: advance(board, { ist, soll: merged.tree, sollPool }), sync: 'merged', issues: [] }
 }
 
-/** Macht die letzte Änderung an IST, SOLL, Mitarbeiter-Pool oder TOM rückgängig. */
+/** Macht die letzte Änderung an IST, SOLL, Mitarbeiter-Pool oder TOM rückgängig; sie lässt sich mit `redoBoard` wiederholen. */
 export function undoBoard(board: Board): Board {
   const last = board.past[board.past.length - 1]
-  return last ? { ...last, past: board.past.slice(0, -1) } : board
+  return last ? { ...last, past: board.past.slice(0, -1), future: [...board.future, snapshot(board)] } : board
+}
+
+/** „Wiederholen“: stellt die zuletzt rückgängig gemachte Änderung wieder her; ohne solche bleibt das Board unverändert. */
+export function redoBoard(board: Board): Board {
+  const next = board.future[board.future.length - 1]
+  return next ? { ...next, past: [...board.past, snapshot(board)], future: board.future.slice(0, -1) } : board
 }
 
 /**
@@ -246,12 +268,7 @@ export function applyMerge(board: Board, merged: Snapshot): Board {
     return board
   }
   return {
-    ...board,
-    ist: merged.ist,
-    soll: merged.soll,
-    sollPool: merged.sollPool,
-    tom: merged.tom,
-    past: [...board.past, snapshot(board)],
+    ...advance(board, { ist: merged.ist, soll: merged.soll, sollPool: merged.sollPool, tom: merged.tom }),
     coalesce: undefined,
   }
 }
@@ -270,7 +287,28 @@ export function editTom(
   if (tom === board.tom) return board
   const merge = coalesceKey !== undefined && board.coalesce?.key === coalesceKey && board.coalesce.past === board.past
   const past = merge ? board.past : [...board.past, snapshot(board)]
-  return { ...board, tom, past, coalesce: coalesceKey === undefined ? undefined : { key: coalesceKey, past } }
+  return { ...advance(board, { tom }, past), coalesce: coalesceKey === undefined ? undefined : { key: coalesceKey, past } }
+}
+
+/**
+ * Ändert die Beschlüsse des Betriebsrats zu den § 99-Maßnahmen und merkt den bisherigen Stand für „Rückgängig“; ohne Änderung
+ * bleibt das Board unverändert. Mit `coalesceKey` (z. B. `<Schlüssel>:note`) bilden aufeinanderfolgende Änderungen mit
+ * demselben Schlüssel einen einzigen Schritt, solange nichts anderes dazwischen geändert wurde (Eingabe einer Anmerkung).
+ */
+export function editDecisions(
+  board: Board,
+  update: (decisions: DecisionMap) => DecisionMap,
+  coalesceKey?: string,
+): Board {
+  const current = board.decisions ?? NO_DECISIONS
+  const next = update(current)
+  if (next === current) return board
+  const merge = coalesceKey !== undefined && board.coalesce?.key === coalesceKey && board.coalesce.past === board.past
+  const past = merge ? board.past : [...board.past, snapshot(board)]
+  return {
+    ...advance(board, { decisions: hasDecisions(next) ? next : undefined }, past),
+    coalesce: coalesceKey === undefined ? undefined : { key: coalesceKey, past },
+  }
 }
 
 /**
@@ -279,37 +317,48 @@ export function editTom(
  */
 export function applyTom(board: Board, options: TomApplyOptions): { board: Board; result: TomApplyResult } {
   const result = applyTomToSoll(board.ist, board.tom, options)
-  return {
-    board: { ...board, soll: result.soll, sollPool: result.sollPool, past: [...board.past, snapshot(board)] },
-    result,
-  }
+  return { board: advance(board, { soll: result.soll, sollPool: result.sollPool }), result }
+}
+
+/**
+ * „Als neuen SOLL-Stand laden (HR-Rücklauf)“: Das SOLL (und, wenn übergeben, der Mitarbeiter-Pool) wird durch den Stand aus
+ * der Datei von Human Resources ersetzt; das IST bleibt unverändert, und „Rückgängig“ stellt den bisherigen Stand wieder
+ * her. Wer im neuen SOLL eine Stelle hat, liegt nicht mehr im Pool (siehe `reconcilePool`). Ändert sich nichts, bleibt das
+ * Board unverändert.
+ * @param sollPool Pool aus dem Rücklauf; ohne Angabe bleibt der bisherige Pool (soweit niemand im neuen SOLL eine Stelle hat)
+ */
+export function replaceSoll(board: Board, soll: OrgTree, sollPool?: readonly PoolPerson[]): Board {
+  const pool = reconcilePool(soll, sollPool ?? board.sollPool)
+  if (sameTree(soll, board.soll) && sameData(pool, board.sollPool)) return board
+  return advance(board, { soll, sollPool: pool })
 }
 
 /**
  * „IST nach SOLL übertragen“: verwirft die geplanten Änderungen, das SOLL entspricht wieder dem IST. Der Mitarbeiter-Pool
- * gehört zur Planung und wird geleert.
+ * gehört zur Planung und wird geleert, ebenso die Beschlüsse zu den verworfenen Maßnahmen.
  */
 export function copyIstToSoll(board: Board): Board {
   if (sameTree(board.ist, board.soll) && board.sollPool.length === 0) return board
-  return { ...board, soll: board.ist, sollPool: [], past: [...board.past, snapshot(board)] }
+  return advance(board, { soll: board.ist, sollPool: [], decisions: undefined })
 }
 
 /**
  * „SOLL als neues IST übernehmen“: der geplante Stand wird zur Ausgangslage der nächsten Reorganisation. Der
  * Mitarbeiter-Pool bleibt bestehen: Wer ohne Planstelle ist, bleibt ein ungeklärter Fall, bis er eine Stelle erhält oder
  * als ausgeschieden entfernt wird. Offene Besetzungsvorschläge (§ 613a) bleiben im SOLL; die Ausgangslage kennt nur die
- * tatsächliche Besetzung.
+ * tatsächliche Besetzung. Die Beschlüsse gehörten zu den bisherigen Maßnahmen, die nun Teil der Ausgangslage sind; sie
+ * entfallen.
  */
 export function adoptSollAsIst(board: Board): Board {
   const ist = clearAllSuggestions(board.soll)
   if (sameTree(board.ist, ist)) return board
-  return { ...board, ist, past: [...board.past, snapshot(board)] }
+  return advance(board, { ist, decisions: undefined })
 }
 
 /** Übernimmt das Ergebnis einer Aktion am Mitarbeiter-Pool und merkt den bisherigen Stand; ohne Änderung bleibt das Board. */
 function applyPlan(board: Board, next: PlanState): Board {
   if (next.soll === board.soll && next.sollPool === board.sollPool) return board
-  return { ...board, soll: next.soll, sollPool: next.sollPool, past: [...board.past, snapshot(board)] }
+  return advance(board, { soll: next.soll, sollPool: next.sollPool })
 }
 
 /**

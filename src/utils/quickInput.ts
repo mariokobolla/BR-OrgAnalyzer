@@ -1,8 +1,9 @@
-import type { OrgTree, PositionOccupant } from '../types.ts'
+import type { OrgTree, PoolPerson, PositionOccupant, TransferConsent } from '../types.ts'
 import { isKnownLocation, isSamePerson, isVacancyMarker, normalizeLocation, normalizePersonnelNumber } from './betrvg.ts'
-import { FTE_MAX, FTE_MIN, formatFte, parseFteText, sumFte } from './fte.ts'
-import { getNodeOccupants, hasOccupantIdentity } from './occupancy.ts'
-import { parseStructureRole } from './structureRole.ts'
+import { FTE_MAX, FTE_MIN, formatFte, isValidFte, normalizeFte, parseFteText, roundFte, sumFte } from './fte.ts'
+import { getNodeOccupants, hasOccupantIdentity, sameOccupantPerson } from './occupancy.ts'
+import { OBJECTION_LABEL, TRANSFER_CONSENT_LABELS, TRANSFER_CONSENT_VALUES } from './pool.ts'
+import { detectStructureRole, parseStructureRole } from './structureRole.ts'
 import { buildTree, type NodeRecord } from './treeEdit.ts'
 
 export interface QuickInputIssue {
@@ -33,6 +34,10 @@ type Column =
   | 'structureRole'
   | 'fte'
   | 'positionCapacity'
+  // Nur im CSV „Alle Daten für HR“ (siehe csvExport.ts) und im HR-Rücklauf (`parseSollReturnInput`)
+  | 'state'
+  | 'poolStatus'
+  | 'proposal'
 
 /** Spaltenreihenfolge, wenn die Eingabe keine Kopfzeile hat. */
 const DEFAULT_COLUMNS: Column[] = [
@@ -75,6 +80,8 @@ const HEADER_ALIASES: Record<Column, string[]> = {
     'disziplinarischefuehrungskraft',
     'führungskraft',
     'fuehrungskraft',
+    'führungskraftid',
+    'fuehrungskraftid',
     'reportsto',
     'reportstoid',
     'linemanager',
@@ -109,6 +116,9 @@ const HEADER_ALIASES: Record<Column, string[]> = {
     'teilzeitquote',
     'arbeitszeitanteil',
     'prozent',
+    // Spalte „Personen-Anteil (FTE)“ des CSV „Alle Daten für HR“
+    'personenanteilfte',
+    'personenanteil',
   ],
   // Kapazität der Planstelle (höchstens 1,0), nur nötig, wenn sie vom Standard abweicht; siehe utils/occupancy.ts
   positionCapacity: [
@@ -118,7 +128,16 @@ const HEADER_ALIASES: Record<Column, string[]> = {
     'planstellenkapazitaet',
     'stellenvolumen',
     'positioncapacity',
+    // Spalte „Stellenkapazität (FTE)“ des CSV „Alle Daten für HR“
+    'stellenkapazitätfte',
+    'stellenkapazitaetfte',
   ],
+  // „Zustand“ des CSV „Alle Daten für HR“ (IST, SOLL, Pool 1, Pool 2, Entfallen); „Status“ gilt nur, wenn die Zellen es hergeben
+  state: ['zustand', 'stand'],
+  // Spalte „Status § 613a / Widerspruch“: Stand der Unterrichtung in Pool 2 bzw. Widerspruch in Pool 1
+  poolStatus: ['status613awiderspruch', 'status613a'],
+  // Spalte „Vorgeschlagene Besetzung (§ 613a)“: Besetzungsvorschlag einer Vakanz bzw. Zielstelle einer Person in Pool 2
+  proposal: ['vorgeschlagenebesetzung613a', 'vorgeschlagenebesetzung', 'besetzungsvorschlag'],
 }
 
 /** Tabulatoren (Excel-Kopie per Strg+C) haben Vorrang vor Semikolon und Komma, weil Zellen diese enthalten können. */
@@ -255,6 +274,64 @@ function peekIndentManager(stack: readonly { indent: number; id: string }[], ind
  * Titel unerheblich); in dieser Reihenfolge wird sie aufgelöst.
  */
 export function parseQuickInput(text: string): QuickInputResult {
+  const table = readTable(text)
+  if (!('rows' in table)) return table
+  // Jede fortgeführte Stelle steht im CSV „Alle Daten für HR“ zweimal (IST und SOLL): Statt einer Fehlerflut ein klarer Hinweis.
+  if (table.columns.includes('state')) {
+    return { tree: [], issues: [{ line: 0, message: STATE_COLUMN_NOTICE }], warnings: [] }
+  }
+  return buildFromRows(table.rows)
+}
+
+const STATE_COLUMN_NOTICE =
+  'Die Eingabe hat eine Spalte „Zustand“ (CSV „Alle Daten für HR“): Jede fortgeführte Stelle steht darin zweimal, als IST ' +
+  'und als SOLL. Als IST-Zustand lässt sich nur eine Datei ohne diese Spalte laden. Eine von HR zurückgegebene Datei lädt ' +
+  '„Als neuen SOLL-Stand laden (HR-Rücklauf)“, sobald eine Organisation geladen ist.'
+
+/** Eine Datenzeile der Eingabe mit Zugriff auf ihre Zellen nach Spalte. */
+interface TableRow {
+  /** 1-basierte Zeilennummer der Eingabe */
+  line: number
+  indent: number
+  cell: (column: Column) => string
+  /** Alle Zellen leer (z. B. Zeilen aus Semikolons am Ende einer Excel-Datei) */
+  blank: boolean
+}
+
+interface Table {
+  rows: TableRow[]
+  /** Spalten der Kopfzeile in ihrer Reihenfolge bzw. die Standardreihenfolge; `undefined` = unbekannte Spalte */
+  columns: (Column | undefined)[]
+}
+
+/** Zustand einer Zeile im CSV „Alle Daten für HR“. */
+type RowState = 'ist' | 'soll' | 'removed' | 'pool1' | 'pool2'
+
+/** @returns undefined, wenn die Angabe keiner der Zustände IST, SOLL, Entfallen, Pool 1 oder Pool 2 entspricht */
+function parseState(raw: string): RowState | undefined {
+  const value = raw.trim().toLowerCase().replace(/\s+/g, ' ')
+  if (value === 'ist') return 'ist'
+  if (value === 'soll') return 'soll'
+  if (value === 'entfallen') return 'removed'
+  if (/^pool ?1\b/.test(value)) return 'pool1'
+  if (/^pool ?2\b/.test(value)) return 'pool2'
+  return undefined
+}
+
+/** Excel-Schutz des CSV-Exports rückgängig machen: Das Hochkomma vor „=“, „+“, „-“, „@“ gehört nicht zum Text. */
+const FORMULA_GUARD = /^'(?=[=+\-@\t\r])/
+
+interface ReadOptions {
+  /** Zeilen aus lauter leeren Zellen überspringen und das Hochkomma des Formelschutzes entfernen (HR-Rücklauf) */
+  fromExport?: boolean
+}
+
+/**
+ * Teilt die Eingabe in Kopfzeile und Zeilen (siehe `parseQuickInput` zu den Regeln). Eine Spalte „Zustand“ (auch „Stand“,
+ * oder „Status“, wenn die Zellen Zustände nennen) gilt nur, wenn mindestens eine Zelle einer der Zustände ist.
+ * @returns die Tabelle, bei leerer Eingabe das Ergebnis mit Fehler
+ */
+function readTable(text: string, options: ReadOptions = {}): Table | QuickInputResult {
   const lines = text.replace(/^\uFEFF/, '').split(/\r?\n/)
   const content = lines
     .map((raw, index) => ({ raw, line: index + 1 }))
@@ -267,10 +344,11 @@ export function parseQuickInput(text: string): QuickInputResult {
   // Bei Tabulator-Trennung sind führende Tabulatoren leere Zellen und keine Einrückung.
   const leadingWhitespace = delimiter === '\t' ? /^ */ : /^[ \t]*/
 
-  let columns: (Column | undefined)[] = DEFAULT_COLUMNS
+  let columns: (Column | undefined)[] = [...DEFAULT_COLUMNS]
   // Bei Tabulator-Trennung gehören führende und nachgestellte Tabulatoren zu leeren Spalten der Kopfzeile.
   const headerLine = delimiter === '\t' ? content[0].raw.replace(/^ +| +$/g, '') : content[0].raw.trim()
-  const headerCells = splitCells(headerLine, delimiter).map(headerColumn)
+  const headerTexts = splitCells(headerLine, delimiter)
+  const headerCells = headerTexts.map(headerColumn)
   const recognized = headerCells.filter((column) => column !== undefined).length
   const hasHeader =
     headerCells.includes('id') ||
@@ -278,19 +356,53 @@ export function parseQuickInput(text: string): QuickInputResult {
     (headerCells.includes('name') && recognized >= 2)
   if (hasHeader) columns = headerCells
 
-  const issues: QuickInputIssue[] = []
-  const warnings: QuickInputIssue[] = []
-
-  const rows = (hasHeader ? content.slice(1) : content).map(({ raw, line }) => {
+  const rows = (hasHeader ? content.slice(1) : content).map(({ raw, line }): TableRow => {
     const indentText = leadingWhitespace.exec(raw)![0]
     const indent = [...indentText].reduce((width, char) => width + (char === '\t' ? 4 : 1), 0)
     const cells = splitCells(raw.slice(indentText.length), delimiter)
     const cell = (column: Column) => {
       const index = columns.indexOf(column)
-      return index >= 0 ? (cells[index] ?? '') : ''
+      const value = index >= 0 ? (cells[index] ?? '') : ''
+      return options.fromExport ? value.replace(FORMULA_GUARD, '') : value
     }
-    return { line, indent, cell }
+    return { line, indent, cell, blank: cells.every((value) => value === '') }
   })
+
+  if (hasHeader) {
+    // „Status“ heißt sonst Intern/Extern (siehe HEADER_ALIASES); nur wenn die Zellen Zustände nennen, ist es der Zustand.
+    const statusIndex = headerTexts.findIndex(
+      (header, index) => columns[index] === 'type' && header.toLowerCase().replace(/[^a-z]/g, '') === 'status',
+    )
+    if (!columns.includes('state') && statusIndex >= 0 && rows.some((row) => parseState(row.cell('type')) !== undefined)) {
+      columns[statusIndex] = 'state'
+    }
+    // Eine Spalte „Zustand“ ohne einen einzigen bekannten Zustand ist etwas anderes (z. B. ein Stand-Datum).
+    const stateIndex = columns.indexOf('state')
+    if (stateIndex >= 0 && !rows.some((row) => parseState(row.cell('state')) !== undefined)) columns[stateIndex] = undefined
+  }
+
+  return { rows: options.fromExport ? rows.filter((row) => !row.blank) : rows, columns }
+}
+
+/** Zusätze für den Aufbau der Stellen aus einem HR-Rücklauf. */
+interface BuildExtras {
+  /** Besetzungsvorschläge (§ 613a) je Stellen-ID, die an die Stelle kommen */
+  proposals?: ReadonlyMap<string, PositionOccupant[]>
+  /**
+   * Die Spalte „OHB-Strukturrolle“ des Exports nennt auch die aus der Stellenbezeichnung erkannte Rolle. Eine Rolle, die
+   * die Bezeichnung ohnehin ergibt, gilt als nicht ausdrücklich gesetzt (sie wird weiter aus dem Titel abgeleitet).
+   */
+  dropDerivedRoles?: boolean
+}
+
+/**
+ * Baut aus den Zeilen die Stellen: Spalten lesen, Besetzungen derselben Stelle zusammenfassen, Führungskräfte auflösen und
+ * den Baum aufbauen (siehe `parseQuickInput`).
+ */
+function buildFromRows(rows: readonly TableRow[], extras: BuildExtras = {}): QuickInputResult {
+  const { proposals, dropDerivedRoles = false } = extras
+  const issues: QuickInputIssue[] = []
+  const warnings: QuickInputIssue[] = []
 
   // Fortlaufende IDs für Zeilen ohne ID; vorhandene IDs bleiben unberührt, auch wenn sie später in der Eingabe stehen.
   const explicitIds = new Set(rows.map((row) => row.cell('id')).filter((id) => id !== ''))
@@ -337,12 +449,13 @@ export function parseQuickInput(text: string): QuickInputResult {
     if (isInternal === undefined) issues.push({ line, message: `„${cell('type')}“ ist weder INT noch EXT.` })
 
     const rawRole = cell('structureRole')
-    const structureRole = parseStructureRole(rawRole)
-    if (structureRole === undefined) {
+    const parsedRole = parseStructureRole(rawRole)
+    if (parsedRole === undefined) {
       const entry = unknownRoles.get(rawRole.toLowerCase()) ?? { label: rawRole, lines: [] }
       entry.lines.push(line)
       unknownRoles.set(rawRole.toLowerCase(), entry)
     }
+    const structureRole = dropDerivedRoles && parsedRole && detectStructureRole(cell('title')) === parsedRole ? null : parsedRole
 
     const rawFte = cell('fte')
     const fte = parseFteText(rawFte)
@@ -511,11 +624,213 @@ export function parseQuickInput(text: string): QuickInputResult {
     }
   })
 
+  if (proposals) {
+    for (const record of records) {
+      const suggested = proposals.get(record.id)
+      if (suggested && suggested.length > 0) record.suggestedOccupants = suggested.map((person) => ({ ...person }))
+    }
+  }
+
   // Doppelte IDs und Personalnummern sowie fehlerhafte Unterstellungen werden zusammen mit den Zellfehlern gemeldet.
   const built = buildTree(records)
   for (const issue of built.issues) issues.push({ line: recordLines[issue.index], message: issue.message })
   issues.sort((a, b) => a.line - b.line)
   return { tree: issues.length > 0 ? [] : built.tree, issues, warnings }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// HR-Rücklauf
+
+/** Ergebnis von `parseSollReturnInput`. */
+export interface SollReturnResult {
+  /** Neuer SOLL-Baum; leer, wenn `issues` Einträge enthält */
+  soll: OrgTree
+  /**
+   * Mitarbeiter-Pool aus den Zeilen „Pool 1“ und „Pool 2“. Fehlt die Spalte „Zustand“, gibt es keine Angabe zum Pool
+   * (`undefined`): Der bisherige Pool bleibt.
+   */
+  pool?: PoolPerson[]
+  /** Fehler: Der Rücklauf wird nicht geladen */
+  issues: QuickInputIssue[]
+  warnings: QuickInputIssue[]
+  /** Zeilen je Zustand; nur mit Spalte „Zustand“ */
+  counts?: { soll: number; pool1: number; pool2: number; ist: number; removed: number }
+}
+
+const STATE_NAMES = 'IST, SOLL, Entfallen, Pool 1 oder Pool 2'
+
+/** Zielstelle einer Person in Pool 2, z. B. „Zielstelle ZV05“ in „Zielstelle ZV05 / Vorschlag für Stelle ZV07“. */
+const TARGET_PATTERN = /Zielstelle\s+([^\s/]+)/i
+
+/**
+ * Besetzungsvorschläge aus der Spalte „Vorgeschlagene Besetzung (§ 613a)“: „Anna Beispiel [b20001] · 60 % / Berta Muster ·
+ * 40 %“. Ohne Anteil gilt 1,0. Unlesbare Teile erscheinen als Hinweis und entfallen.
+ */
+function parseProposals(raw: string, line: number, warnings: QuickInputIssue[]): PositionOccupant[] {
+  const result: PositionOccupant[] = []
+  for (const part of raw.split(/\s+\/\s+/).map((entry) => entry.trim()).filter((entry) => entry !== '')) {
+    const match = /^(.*?)(?:\s*\[([^\]]+)\])?(?:\s*·\s*(\d+(?:[.,]\d+)?)\s*%)?$/.exec(part)
+    const name = match?.[1].trim() ?? ''
+    const personnelNumber = match?.[2]?.trim() ?? ''
+    const share = match?.[3] === undefined ? FTE_MAX : roundFte(Number(match[3].replace(',', '.')) / 100)
+    const person: PositionOccupant = {
+      name,
+      ...(personnelNumber === '' ? {} : { personnelNumber }),
+      fte: share,
+      isInternal: true,
+    }
+    if (!hasOccupantIdentity(person) || !isValidFte(share)) {
+      warnings.push({
+        line,
+        message: `Besetzungsvorschlag „${part}“ ist nicht lesbar und wird ignoriert (Form: Name [Personalnummer] · 60 %).`,
+      })
+      continue
+    }
+    result.push(person)
+  }
+  return result
+}
+
+/** Stand der Unterrichtung bzw. Widerspruch aus der Spalte „Status § 613a / Widerspruch“ (Texte aus pool.ts, sonst sinngemäß). */
+function parsePoolStatus(raw: string): { consent: TransferConsent; objected: boolean } {
+  const value = raw.trim().toLowerCase()
+  if (value === '') return { consent: 'pending', objected: false }
+  const exact = TRANSFER_CONSENT_VALUES.find((consent) => TRANSFER_CONSENT_LABELS[consent].toLowerCase() === value)
+  if (exact) return { consent: exact, objected: false }
+  if (value === OBJECTION_LABEL.toLowerCase()) return { consent: 'pending', objected: true }
+  if (/\bkein\w*\s+widerspruch/.test(value)) return { consent: 'no_objection', objected: false }
+  if (value.includes('widerspruch')) return { consent: 'pending', objected: true }
+  if (/\boffen\b/.test(value)) return { consent: 'pending', objected: false }
+  if (value.includes('zustimm')) return { consent: 'consented', objected: false }
+  return { consent: 'pending', objected: false }
+}
+
+/**
+ * Liest den Rücklauf von Human Resources: das CSV „Alle Daten für HR“ (siehe csvExport.ts), in Excel bearbeitet, als neuen
+ * SOLL-Stand. Mit Spalte „Zustand“ (auch „Stand“, „Status“) gilt:
+ * - Zeilen „IST“ und „Entfallen“ werden übersprungen (das IST bleibt, wie es ist), es gibt keine Fehler für doppelte IDs;
+ * - Zeilen „SOLL“ bauen das SOLL, mehrere Zeilen derselben Stelle ergeben eine Stelle mit mehreren Besetzungen (n:1); Zeilen
+ *   „Teilvakanz“ sind keine Person (ihr Besetzungsvorschlag gehört an die Stelle);
+ * - Zeilen „Pool 1“ und „Pool 2“ bauen den Mitarbeiter-Pool wieder auf (Stand der Unterrichtung, Widerspruch nach § 613a
+ *   Abs. 6 BGB, Zielstelle); die Hinweise zu Personen im bisherigen Pool (`existingPool`) bleiben erhalten;
+ * - Spalten wie „BetrVG-Befunde“ und „Governance-Hinweise“ bleiben unbeachtet; ein Hochkomma, das der Export vor „=“, „+“,
+ *   „-“ und „@“ gesetzt hat, entfällt.
+ * Ohne Spalte „Zustand“ wird die gesamte Eingabe wie die Schnelleingabe gelesen und ist der neue SOLL-Stand; der Pool bleibt.
+ */
+export function parseSollReturnInput(text: string, options: { existingPool?: readonly PoolPerson[] } = {}): SollReturnResult {
+  const table = readTable(text, { fromExport: true })
+  if (!('rows' in table)) return { soll: [], issues: table.issues, warnings: table.warnings }
+  if (!table.columns.includes('state')) {
+    const result = buildFromRows(table.rows, { dropDerivedRoles: true })
+    return { soll: result.tree, issues: result.issues, warnings: result.warnings }
+  }
+
+  const issues: QuickInputIssue[] = []
+  const warnings: QuickInputIssue[] = []
+  const counts = { soll: 0, pool1: 0, pool2: 0, ist: 0, removed: 0 }
+  const sollRows: TableRow[] = []
+  const poolRows: { row: TableRow; transfer: boolean }[] = []
+  const proposals = new Map<string, PositionOccupant[]>()
+  const unknownStates = new Map<string, { label: string; lines: number[] }>()
+  const missingStates: number[] = []
+
+  for (const row of table.rows) {
+    const raw = row.cell('state').trim()
+    if (raw === '') missingStates.push(row.line)
+    const state = raw === '' ? 'soll' : parseState(raw)
+    if (state === undefined) {
+      const entry = unknownStates.get(raw.toLowerCase()) ?? { label: raw, lines: [] }
+      entry.lines.push(row.line)
+      unknownStates.set(raw.toLowerCase(), entry)
+      continue
+    }
+    if (state !== 'soll') counts[state] += 1
+    if (state === 'pool1' || state === 'pool2') poolRows.push({ row, transfer: state === 'pool2' })
+    if (state !== 'soll') continue
+
+    // Die Zeile „Teilvakanz“ ist keine Person; ihr Besetzungsvorschlag gehört an die Stelle. Dasselbe gilt für eine Vakanz.
+    const name = row.cell('name').trim()
+    const partial = /^teilvakanz$/i.test(name)
+    if (partial || name === '' || isVacancyMarker(name)) {
+      const suggested = parseProposals(row.cell('proposal'), row.line, warnings)
+      if (suggested.length > 0) proposals.set(row.cell('id'), [...(proposals.get(row.cell('id')) ?? []), ...suggested])
+    }
+    if (!partial) sollRows.push(row)
+  }
+  counts.soll = sollRows.length
+
+  for (const { label, lines } of unknownStates.values()) {
+    issues.push({ line: lines[0], message: `Zustand „${label}“ in ${describeLines(lines)} ist unbekannt (erlaubt: ${STATE_NAMES}).` })
+  }
+  if (missingStates.length > 0) {
+    warnings.push({
+      line: missingStates[0],
+      message: `Der Zustand fehlt in ${describeLines(missingStates)}; die Zeilen gelten als SOLL.`,
+    })
+  }
+  if (sollRows.length === 0 && issues.length === 0) {
+    issues.push({ line: 0, message: 'Die Eingabe enthält keine Zeile mit dem Zustand „SOLL“: Es gibt keinen neuen SOLL-Stand zu laden.' })
+  }
+
+  const built: QuickInputResult =
+    sollRows.length > 0 ? buildFromRows(sollRows, { proposals, dropDerivedRoles: true }) : { tree: [], issues: [], warnings: [] }
+  issues.push(...built.issues)
+  warnings.push(...built.warnings)
+
+  const pool: PoolPerson[] = []
+  for (const { row, transfer } of poolRows) {
+    const person = poolPersonFromRow(row, transfer, issues)
+    if (person === undefined) continue
+    if (pool.some((other) => sameOccupantPerson(other, person))) {
+      warnings.push({ line: row.line, message: `${person.name || person.personnelNumber} steht mehrfach im Pool; die erste Zeile gilt.` })
+      continue
+    }
+    const known = options.existingPool?.find((other) => sameOccupantPerson(other, person))
+    pool.push(known?.note ? { ...person, note: known.note } : person)
+  }
+
+  issues.sort((a, b) => a.line - b.line)
+  return { soll: issues.length > 0 ? [] : built.tree, pool, issues, warnings, counts }
+}
+
+/** Person im Pool aus einer Zeile „Pool 1“ bzw. „Pool 2“; `undefined` (mit Fehler in `issues`), wenn sie nicht erkennbar ist. */
+function poolPersonFromRow(row: TableRow, transfer: boolean, issues: QuickInputIssue[]): PoolPerson | undefined {
+  const line = row.line
+  const rawNumber = row.cell('personnelNumber')
+  const personnelNumber = isVacancyMarker(rawNumber) ? '' : rawNumber
+  const rawName = row.cell('name')
+  // Ohne Namen nennt der Export die Personalnummer im Namensfeld.
+  const name = isVacancyMarker(rawName) || (personnelNumber !== '' && rawName.toUpperCase() === personnelNumber.toUpperCase()) ? '' : rawName
+  if (name === '' && personnelNumber === '') {
+    issues.push({ line, message: 'Person im Pool: Name oder Personalnummer fehlt.' })
+    return undefined
+  }
+  const location = normalizeLocation(row.cell('location'))
+  const grade = parseGrade(row.cell('grade'))
+  const isInternal = parseInternal(row.cell('type'), location)
+  if (grade === undefined) issues.push({ line, message: `Grade „${row.cell('grade')}“ ist keine Zahl.` })
+  if (isInternal === undefined) issues.push({ line, message: `„${row.cell('type')}“ ist weder INT noch EXT.` })
+
+  const share = parseFteText(row.cell('fte'))
+  const fte = typeof share === 'number' ? normalizeFte(share) : undefined
+  const { consent, objected } = parsePoolStatus(row.cell('poolStatus'))
+  const target = TARGET_PATTERN.exec(row.cell('proposal'))?.[1]
+  return {
+    oldNodeId: row.cell('id'),
+    name,
+    ...(personnelNumber === '' ? {} : { personnelNumber }),
+    oldTitle: row.cell('title'),
+    oldGrade: grade ?? null,
+    oldLocation: location,
+    oldDepartment: row.cell('department'),
+    isInternal: isInternal ?? true,
+    ...(fte === undefined ? {} : { fte }),
+    // Zustimmung und Zielstelle gehören zu Pool 2, ein Widerspruch (§ 613a Abs. 6 BGB) zu Pool 1.
+    ...(transfer ? { transfer: true } : {}),
+    ...(transfer && consent !== 'pending' ? { transferConsent: consent } : {}),
+    ...(!transfer && objected ? { objected613a: true } : {}),
+    ...(transfer && target ? { suggestedTargetId: target } : {}),
+  }
 }
 
 /** Fasst Import-Warnungen für eine Meldung zusammen: die ersten drei im Wortlaut, der Rest als Anzahl. */

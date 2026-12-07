@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest'
-import type { EmployeeNode, GovernanceFinding, MeetingMeta, OrgTree, PoolPerson, TomCapability } from '../types.ts'
+import type { DiffFinding, EmployeeNode, GovernanceFinding, MeetingMeta, OrgTree, PoolPerson, TomCapability } from '../types.ts'
 import { SAMPLE_HYBRID_BANK, SAMPLE_PART_TIME_BANK } from '../sampleData.ts'
 import { analyzeDiff } from './betrvg.ts'
 import { DEFAULT_CARVE_OUT_OPTIONS, extractCarveOutState } from './carveOut.ts'
@@ -8,6 +8,8 @@ import { CSV_COLUMNS, CSV_STATES, TOM_CSV_COLUMNS, csvFileName, exportOrgToCsv, 
 import { checkGovernance } from './governanceCheck.ts'
 import { buildLargeOrg } from './largeOrg.ts'
 import { moveToTransferPool, objectToTransfer, type PlanState } from './pool.ts'
+import { parseQuickInput, parseSollReturnInput } from './quickInput.ts'
+import { structureRoleOf } from './structureRole.ts'
 import { applyTomToSoll, capabilityHeads, summarizeTom } from './tom.ts'
 import { flattenTree } from './tree.ts'
 import { buildTree, toRecords, updateNode, type NodeRecord } from './treeEdit.ts'
@@ -283,6 +285,18 @@ describe('exportOrgToCsv: Zeilen', () => {
     expect(lines[1]['Governance-Hinweise']).toBe('')
   })
 
+  it('kennzeichnet Governance-Hinweise außerhalb der BR-Zuständigkeit wie die Befunde zum Gesetz', () => {
+    const governance: GovernanceFinding[] = [
+      { rule: 'GRADING_COMMITTEE', severity: 'info', nodeIds: ['ZV01'], brRelevant: true, text: 'Im Bereich: Grading-Committee [Ziff. 5.1]', source: 'Ziff. 5.1' },
+      { rule: 'MARISK', severity: 'warning', nodeIds: ['ZV01'], brRelevant: false, text: 'Ausland: MaRisk-Prüfung [Ziff. 7]', source: 'Ziff. 7' },
+    ]
+    const first = table(csvOf(plan, ist, governance)).find((row) => row.Zustand === 'SOLL' && row['Stellen-ID'] === 'ZV01')!
+
+    expect(first['Governance-Hinweise']).toBe(
+      'Hinweis: Im Bereich: Grading-Committee [Ziff. 5.1] | Warnung: Ausland: MaRisk-Prüfung [Ziff. 7] (außerhalb BR-Zuständigkeit)',
+    )
+  })
+
   it('lässt die IST-Zeilen auf Wunsch weg; entfallene Stellen stehen immer da', () => {
     const diff = analyzeDiff(ist, plan.soll, plan.sollPool)
     const without = table(
@@ -535,5 +549,61 @@ describe('Zeilen je Besetzung', () => {
     expect(positions.size).toBe(10)
     expect(rows).toHaveLength(12)
     expect(flattenTree(ist).reduce((sum, node) => sum + persons(node), 0)).toBe(12)
+  })
+})
+
+describe('HR-Rücklauf: das exportierte CSV als neuer SOLL-Stand', () => {
+  const plan = planned()
+  const csv = csvOf(plan)
+  // Die Hinweise der Personen im Pool stehen nicht im CSV; der bisherige Pool des Boards liefert sie.
+  const result = parseSollReturnInput(csv, { existingPool: plan.sollPool })
+  const node = (tree: OrgTree, id: string) => flattenTree(tree).find((entry) => entry.id === id)!
+  /** Das CSV nennt Pool 1 vor Pool 2: Die Reihenfolge im Pool ist dort eine andere. */
+  const byNumber = (pool: readonly PoolPerson[] = []) =>
+    [...pool].sort((a, b) => (a.personnelNumber ?? '').localeCompare(b.personnelNumber ?? ''))
+
+  it('liest die Datei ohne Fehler, auch wenn jede fortgeführte Stelle als IST und als SOLL darin steht', () => {
+    expect(result.issues).toEqual([])
+    expect(result.warnings).toEqual([])
+    const rows = table(csv)
+    expect(result.counts).toEqual({
+      soll: flattenTree(plan.soll).length,
+      pool1: rows.filter((row) => row.Zustand === CSV_STATES.pool1).length,
+      pool2: rows.filter((row) => row.Zustand === CSV_STATES.pool2).length,
+      ist: rows.filter((row) => row.Zustand === CSV_STATES.ist).length,
+      removed: rows.filter((row) => row.Zustand === CSV_STATES.removed).length,
+    })
+    expect(parseQuickInput(csv).issues).toHaveLength(1)
+  })
+
+  it('stellt das SOLL einschließlich Job-Sharing (n:1), Vakanzen, Teilvakanz und Besetzungsvorschlag wieder her', () => {
+    // Die Spalte „OHB-Strukturrolle“ nennt auch aus dem Titel erkannte Rollen: Eine ausdrückliche Rolle, die der Titel ohnehin
+    // ergibt, bleibt danach ungesetzt; wirksam ist dieselbe Rolle.
+    const withoutRole = (tree: OrgTree) => toRecords(tree).map(({ structureRole: _role, ...rest }) => rest)
+    const roles = (tree: OrgTree) => flattenTree(tree).map((entry) => structureRoleOf(entry))
+    expect(flattenTree(result.soll).map((entry) => entry.id)).toEqual(flattenTree(plan.soll).map((entry) => entry.id))
+    expect(withoutRole(result.soll)).toEqual(withoutRole(plan.soll))
+    expect(roles(result.soll)).toEqual(roles(plan.soll))
+    expect(node(result.soll, 'ZV02').suggestedOccupants).toEqual([
+      { name: 'Sabine Schulz', personnelNumber: 'b20002', fte: 1, isInternal: true },
+    ])
+    // Job-Sharing: ZV04 hat zwei Besetzungen (60 % und 40 %), ZV08 zwei mit freier Teilkapazität bzw. Teilvakanz.
+    expect(node(result.soll, 'ZV04')).toEqual(node(plan.soll, 'ZV04'))
+  })
+
+  it('stellt den Mitarbeiter-Pool mit Pool 1, Pool 2, Stand der Unterrichtung und Widerspruch wieder her', () => {
+    expect(result.pool).toHaveLength(plan.sollPool.length)
+    expect(byNumber(result.pool)).toEqual(byNumber(plan.sollPool))
+    expect(result.pool?.some((person) => person.transfer)).toBe(true)
+    expect(result.pool?.some((person) => !person.transfer && person.objected613a)).toBe(true)
+  })
+
+  it('führt zu keinem Befund, wenn HR nichts ändert: SOLL und Pool entsprechen dem Stand vor dem Export', () => {
+    // Die Position im Pool (poolIndex) ist eine andere, weil das CSV Pool 1 vor Pool 2 nennt.
+    const keys = (findings: readonly DiffFinding[]) =>
+      findings.map((finding) => JSON.stringify({ ...finding, poolIndex: undefined })).sort()
+    const before = analyzeDiff(ist, plan.soll, plan.sollPool).findings
+    const after = analyzeDiff(ist, result.soll, result.pool ?? []).findings
+    expect(keys(after)).toEqual(keys(before))
   })
 })

@@ -1,5 +1,6 @@
 import { Document, isMap, isSeq, parse } from 'yaml'
 import type {
+  BrDecision,
   DiffResult,
   EmployeeNode,
   MeetingMeta,
@@ -9,7 +10,8 @@ import type {
   TomCapability,
   TransferConsent,
 } from '../types.ts'
-import { displayName, isVacant, normalizeLocation } from './betrvg.ts'
+import { displayName, isValidIsoDate, isVacant, normalizeLocation } from './betrvg.ts'
+import { readDecision, type DecidedStatus, type DecisionMap } from './decisions.ts'
 import { managerLabel, type NodeIndex } from './findingText.ts'
 import { FTE_MAX, FTE_MIN, formatFte, isValidFte, normalizeFte, roundFte } from './fte.ts'
 import { SEVERITY_LABELS } from './governanceCheck.ts'
@@ -42,6 +44,8 @@ export interface ImportedBoard {
   sollPool: PoolPerson[]
   /** Funktionsblöcke des TOM; leer, wenn die Datei kein `tom` enthält */
   tom: TomCapability[]
+  /** Beschlüsse des Betriebsrats zu den § 99-Maßnahmen; fehlt, wenn die Datei keine `beschluesse` enthält */
+  decisions?: DecisionMap
 }
 
 /** Maskiert Zeichen, die Markdown als Formatierung, Tabellenspalte oder HTML deuten würde. */
@@ -115,6 +119,28 @@ const CONSENT_YAML: Readonly<Record<Exclude<TransferConsent, 'pending'>, string>
   consented: 'zugestimmt',
 }
 
+/** Schreibweise des Stands eines Beschlusses im Frontmatter (`beschluesse`); „offen“ steht nicht in der Datei. */
+const DECISION_YAML: Readonly<Record<DecidedStatus, string>> = {
+  approved: 'zugestimmt',
+  rejected: 'verweigert',
+  postponed: 'vertagt',
+}
+
+const DECISION_FROM_YAML = new Map<string, DecidedStatus>(
+  (Object.entries(DECISION_YAML) as [DecidedStatus, string][]).map(([status, word]) => [word, status]),
+)
+
+function decisionToYaml(key: string, decision: BrDecision) {
+  const note = decision.note?.trim() ?? ''
+  return {
+    schluessel: key,
+    status: DECISION_YAML[decision.status as DecidedStatus],
+    ...(decision.reasonNos && decision.reasonNos.length > 0 ? { gruende: decision.reasonNos } : {}),
+    ...(decision.extensionUntil ? { frist: decision.extensionUntil } : {}),
+    ...(note === '' ? {} : { notiz: note }),
+  }
+}
+
 function poolToYaml(person: PoolPerson) {
   return {
     // „stelle“ ist die bisherige Stelle der Person; alle Angaben sind eine Momentaufnahme.
@@ -143,6 +169,9 @@ function renderFrontmatter(document: MeetingDocument): string {
   const manager = (node: EmployeeNode | undefined, index: NodeIndex) =>
     node && node.managerId !== null ? managerLabel(node.managerId, index) : null
   const pool = document.diff.pool
+  const decided = Object.entries(document.decisions)
+    .filter(([, decision]) => decision.status !== 'open')
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
 
   const frontmatter = new Document({
     titel: meta.title,
@@ -151,6 +180,11 @@ function renderFrontmatter(document: MeetingDocument): string {
     top: meta.agendaItem,
     // Nur beim Übergangsmandat (§ 21a BetrVG): Dateien ohne die Angabe bleiben unverändert.
     ...(meta.transitionMandate ? { uebergangsmandat: true } : {}),
+    // Ebenso die Angaben zur Frist nach § 99 Abs. 3 BetrVG: nur mit Eingang bzw. bei unvollständiger Unterrichtung.
+    ...(meta.hearingReceivedDate && isValidIsoDate(meta.hearingReceivedDate)
+      ? { unterrichtung_am: meta.hearingReceivedDate }
+      : {}),
+    ...(meta.hearingComplete === false ? { unterrichtung_vollstaendig: false } : {}),
     datum: document.createdAt,
     format_version: 1,
     anzahl_gesamt: document.diff.summary.positionsNew,
@@ -172,10 +206,12 @@ function renderFrontmatter(document: MeetingDocument): string {
     ...(pool.length > 0 ? { soll_pool: pool.map(poolToYaml) } : {}),
     // Ebenso das TOM: Ohne Funktionsblöcke bleibt das Frontmatter unverändert.
     ...(document.tom ? { tom: document.tom.capabilities.map(capabilityToYaml) } : {}),
+    // Ebenso die Beschlüsse zu den § 99-Maßnahmen: Ohne gefasste Beschlüsse bleibt das Frontmatter unverändert.
+    ...(decided.length > 0 ? { beschluesse: decided.map(([key, decision]) => decisionToYaml(key, decision)) } : {}),
   })
 
   // Eine Zeile je Stelle bzw. Person hält das Frontmatter kompakt und Git-Diffs lesbar.
-  for (const key of ['ist', 'soll', 'soll_pool', 'tom']) {
+  for (const key of ['ist', 'soll', 'soll_pool', 'tom', 'beschluesse']) {
     const list = frontmatter.get(key)
     if (isSeq(list)) {
       for (const item of list.items) if (isMap(item)) item.flow = true
@@ -214,6 +250,8 @@ function renderConsent(document: MeetingDocument): string[] {
 
   lines.push(tableRow(CONSENT_COLUMNS), tableRow(['---:', '---', '---', '---', '---', '---', ':---:', ':---:', ':---:']))
   for (const item of document.consent) {
+    // Ein gefasster Beschluss kreuzt sein Feld an; ohne Beschluss bleiben alle leer.
+    const mark = (status: DecidedStatus) => (item.decision?.status === status ? '[x]' : '[ ]')
     lines.push(
       tableRow([
         item.number,
@@ -222,9 +260,9 @@ function renderConsent(document: MeetingDocument): string[] {
         item.measure,
         esc(item.before),
         esc(item.after),
-        '[ ]',
-        '[ ]',
-        '[ ]',
+        mark('approved'),
+        mark('rejected'),
+        mark('postponed'),
       ]),
     )
   }
@@ -233,7 +271,9 @@ function renderConsent(document: MeetingDocument): string[] {
     `${DOCUMENT_TEXT.consentSeparate}; das Ergebnis der Beschlussfassung mit \`[x]\` kennzeichnen. ${DOCUMENT_TEXT.consentDeadline}`,
   )
 
+  const field = (label: string, value: string) => `- **${label}:**${value === '' ? '' : ` ${value}`}`
   for (const item of document.consent) {
+    const { decision } = item
     lines.push(
       '',
       `### Fall ${item.number}: ${esc(item.label)}`,
@@ -243,8 +283,9 @@ function renderConsent(document: MeetingDocument): string[] {
       `- **${CASE_FIELDS.before}:** ${esc(item.before)}`,
       `- **${CASE_FIELDS.after}:** ${esc(item.after)}`,
       `- **${CASE_FIELDS.preliminary}:** ${esc(item.reason)}. ${item.assessment}`,
-      `- **${CASE_FIELDS.refusal}:**`,
-      `- **${CASE_FIELDS.deadline}:** __________`,
+      ...(decision ? [field(CASE_FIELDS.outcome, esc(decision.outcome))] : []),
+      field(decision?.refusalLabel ?? CASE_FIELDS.refusal, esc(decision?.refusal ?? '')),
+      field(CASE_FIELDS.deadline, decision?.deadline ? esc(decision.deadline) : '__________'),
       `- **${CASE_FIELDS.vote}:** ${CASE_FIELDS.voteBlank}`,
     )
   }
@@ -576,6 +617,37 @@ function readPool(value: unknown): PoolPerson[] {
   })
 }
 
+/** Liest die optionalen Beschlüsse; ältere Dateien ohne `beschluesse` haben keine (`undefined`). */
+function readDecisions(value: unknown): DecisionMap | undefined {
+  if (value === undefined || value === null) return undefined
+  if (!Array.isArray(value)) throw new Error('Im Frontmatter ist „beschluesse“ keine Liste.')
+  const decisions = new Map<string, BrDecision>()
+  value.forEach((item, index) => {
+    const where = `Abschnitt „beschluesse“, Eintrag ${index + 1}`
+    if (!isRecord(item)) throw new Error(`${where}: kein gültiger Datensatz.`)
+    const key = readString(item.schluessel).trim()
+    if (key === '') throw new Error(`${where}: „schluessel“ fehlt.`)
+    if (decisions.has(key)) throw new Error(`${where}: Schlüssel „${key}“ ist doppelt vergeben.`)
+    const reasons = item.gruende ?? []
+    if (!Array.isArray(reasons)) throw new Error(`${where}: „gruende“ muss eine Liste sein.`)
+    decisions.set(
+      key,
+      readDecision(
+        {
+          status: readString(item.status).trim(),
+          reasons,
+          extensionUntil: readString(item.frist).trim(),
+          note: readString(item.notiz),
+        },
+        where,
+        (word) => DECISION_FROM_YAML.get(word),
+        'zugestimmt, verweigert oder vertagt',
+      ),
+    )
+  })
+  return decisions.size > 0 ? Object.fromEntries(decisions) : undefined
+}
+
 /** Liest eine Menge in FTE aus dem Frontmatter: 0 oder mehr, auf zwei Nachkommastellen gerundet; fehlend = 0. */
 function readAmount(value: unknown, where: string, key: string): number {
   if (value === undefined || value === null || value === '') return 0
@@ -635,6 +707,8 @@ export function importFromMeetingMarkdown(markdown: string): ImportedBoard {
   if (!isRecord(data)) throw new Error('Das YAML-Frontmatter enthält keine Daten.')
 
   const meetingDate = readString(data.sitzungsdatum)
+  const hearingReceived = readString(data.unterrichtung_am)
+  const decisions = readDecisions(data.beschluesse)
   return {
     meta: {
       title: readString(data.titel),
@@ -642,10 +716,13 @@ export function importFromMeetingMarkdown(markdown: string): ImportedBoard {
       meetingDate: ISO_DATE.test(meetingDate) ? meetingDate : '',
       agendaItem: readString(data.top),
       ...(data.uebergangsmandat === true ? { transitionMandate: true } : {}),
+      ...(isValidIsoDate(hearingReceived) ? { hearingReceivedDate: hearingReceived } : {}),
+      ...(data.unterrichtung_vollstaendig === false ? { hearingComplete: false } : {}),
     },
     ist: readTree(data.ist, 'ist'),
     soll: readTree(data.soll, 'soll'),
     sollPool: readPool(data.soll_pool),
     tom: readTom(data.tom),
+    ...(decisions === undefined ? {} : { decisions }),
   }
 }

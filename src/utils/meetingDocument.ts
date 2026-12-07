@@ -1,4 +1,5 @@
 import type {
+  BrDecision,
   DiffFinding,
   DiffResult,
   EmployeeNode,
@@ -14,6 +15,7 @@ import {
   CONSENT_KINDS,
   CONTINUED_EMPLOYMENT_TITLE,
   MAX_DIRECT_REPORTS,
+  SECTION_99_REASONS,
   STAFF_REDUCTION_THRESHOLD,
   checkContinuedEmployment,
   countStaffReduction,
@@ -23,6 +25,15 @@ import {
   isVacant,
   type ContinuedEmployment,
 } from './betrvg.ts'
+import {
+  DECISION_OUTCOMES,
+  NO_DECISIONS,
+  decisionKey,
+  listNumbers,
+  normalizeDecision,
+  type DecidedStatus,
+  type DecisionMap,
+} from './decisions.ts'
 import {
   describeFinding,
   findingPerson,
@@ -42,6 +53,7 @@ import {
 } from './governance.ts'
 import { checkGovernance, countSeverities } from './governanceCheck.ts'
 import { formatFte, formatPercent } from './fte.ts'
+import { hearingHeaderLines } from './hearing.ts'
 import { occupancyOf, occupantName } from './occupancy.ts'
 import { POOL_TITLE } from './pool.ts'
 import { capabilityDifference, capabilityHeads, summarizeTom, tomAlert, type CapabilityHeads } from './tom.ts'
@@ -53,6 +65,11 @@ export interface DocumentOptions {
   createdAt?: string
   /** Funktionsblöcke des TOM: Mit mindestens einem erscheint der Abschnitt „TOM- und FTE-Bilanz“ und steht im Frontmatter */
   tom?: readonly TomCapability[]
+  /**
+   * Beschlüsse des Betriebsrats zu den § 99-Maßnahmen: Gefasste Beschlüsse füllen Tabelle und Einzelfälle des Abschnitts 2
+   * vor und stehen im Frontmatter (`beschluesse`). Beschlüsse zu Maßnahmen, die es im Stand nicht gibt, bleiben unbeachtet.
+   */
+  decisions?: DecisionMap
 }
 
 export interface DocumentEntry {
@@ -73,9 +90,27 @@ export interface PositionRef {
   description: string
 }
 
+/**
+ * Beschluss des Betriebsrats zu einer Maßnahme in der Darstellung der Vorlage: Die Felder ersetzen die leeren
+ * Schreiblinien des Einzelfalls. Ohne Beschluss bleiben sie wie bisher leer.
+ */
+export interface ConsentDecision {
+  status: DecidedStatus
+  /** Zeile „Beschluss“, z. B. „Zustimmung verweigert“; bei Zustimmung und Vertagung mit der Anmerkung */
+  outcome: string
+  /** Bezeichnung des Feldes „Verweigerungsgrund“; bei Verweigerung mit den gewählten Nummern */
+  refusalLabel: string
+  /** Inhalt des Feldes „Verweigerungsgrund“: Wortlaut der Gründe und Begründung; sonst leer */
+  refusal: string
+  /** Inhalt des Feldes „Frist bis“ (TT.MM.JJJJ); leer ohne Datum */
+  deadline: string
+}
+
 /** Eine zustimmungspflichtige Einzelmaßnahme (§ 99 BetrVG). */
 export interface ConsentCase {
   number: number
+  /** Schlüssel der Maßnahme für den Beschluss, siehe `decisionKey` */
+  key: string
   position: PositionRef
   /** Stelle für die Überschrift des Einzelfalls, z. B. „P003 Carla Test (Sachbearbeiterin)“ */
   label: string
@@ -88,6 +123,8 @@ export interface ConsentCase {
   after: string
   reason: string
   assessment: string
+  /** Beschluss des Betriebsrats; fehlt, solange die Maßnahme offen ist */
+  decision?: ConsentDecision
 }
 
 export interface VacancyRow {
@@ -166,6 +203,8 @@ export interface MeetingDocument {
   header: LabeledValue[]
   summary: LabeledValue[]
   consent: ConsentCase[]
+  /** Beschlüsse des Betriebsrats, wie übergeben (auch zu Maßnahmen, die der Stand nicht kennt); leer, wenn keine vorliegen */
+  decisions: DecisionMap
   vacancies: VacancyRow[]
   spans: SpanRow[]
   hints: Hint[]
@@ -297,6 +336,7 @@ export const CASE_FIELDS = {
   before: 'Bisher',
   after: 'Neu',
   preliminary: 'Automatische Vorprüfung',
+  outcome: 'Beschluss des Betriebsrats',
   refusal: 'Verweigerungsgrund (§ 99 Abs. 2 Nr. ___ BetrVG)',
   deadline: 'Fristverlängerung / nachgeforderte Unterlagen – Frist bis',
   vote: 'Abstimmung',
@@ -442,6 +482,97 @@ function jurisdictionText(node: EmployeeNode, oldById: NodeIndex): string {
 function entryLabel({ finding, node }: DocumentEntry): string {
   const person = findingPerson(finding)
   return person === '' ? nodeLabel(node) : `${node.id} ${person} (${node.title.trim() || 'ohne Bezeichnung'})`
+}
+
+/** Prüfpunkte und Pool-Befunde des Vergleichs mit ihrem Text; Prüfpunkte zu unbekannten Stellen entfallen. */
+function collectEntries(
+  diff: DiffResult,
+  oldById: NodeIndex,
+  newById: NodeIndex,
+): { entries: DocumentEntry[]; poolFindings: PoolFinding[] } {
+  const entries: DocumentEntry[] = []
+  const poolFindings: PoolFinding[] = []
+  for (const finding of diff.findings) {
+    if (finding.kind === 'VERBLEIB_POOL') {
+      poolFindings.push(finding)
+      continue
+    }
+    const node = newById.get(finding.nodeId) ?? oldById.get(finding.nodeId)
+    if (node) entries.push({ finding, node, text: describeFinding(finding, oldById, newById) })
+  }
+  return { entries, poolFindings }
+}
+
+/** Zustimmungspflichtige Maßnahme (§ 99 BetrVG) im Zuständigkeitsbereich des Betriebsrats: ein Fall in Abschnitt 2. */
+function isConsentEntry({ finding }: DocumentEntry): boolean {
+  return finding.brRelevant && CONSENT_KINDS.includes(finding.kind)
+}
+
+/** Wortlaut der Gründe einer Verweigerung samt Begründung, z. B. „Nr. 5: Unterbliebene … – Begründung: …“. */
+function refusalText(decision: BrDecision): string {
+  const reasons = (decision.reasonNos ?? []).map((no) => {
+    const reason = SECTION_99_REASONS.find((item) => item.no === no)
+    return reason ? `Nr. ${no}: ${reason.text}` : `Nr. ${no}`
+  })
+  const note = decision.note?.trim() ?? ''
+  return [reasons.join('; '), note === '' ? '' : `Begründung: ${note}`].filter(Boolean).join(' – ')
+}
+
+/** Beschluss in der Darstellung der Vorlage; `undefined` bei einer offenen Maßnahme. */
+function describeDecision(decision: BrDecision | undefined): ConsentDecision | undefined {
+  const normalized = decision === undefined ? undefined : normalizeDecision(decision)
+  if (normalized === undefined || normalized.status === 'open') return undefined
+  const { status } = normalized
+  const reasonNos = normalized.reasonNos ?? []
+  const note = status === 'rejected' ? '' : (normalized.note?.trim() ?? '')
+  return {
+    status,
+    outcome: note === '' ? DECISION_OUTCOMES[status] : `${DECISION_OUTCOMES[status]} – ${note}`,
+    refusalLabel:
+      reasonNos.length > 0 ? `Verweigerungsgrund (§ 99 Abs. 2 Nr. ${listNumbers(reasonNos)} BetrVG)` : CASE_FIELDS.refusal,
+    refusal: status === 'rejected' ? refusalText(normalized) : '',
+    deadline: status === 'postponed' && normalized.extensionUntil ? formatDate(normalized.extensionUntil) : '',
+  }
+}
+
+function toConsentCase(
+  entry: DocumentEntry,
+  index: number,
+  oldById: NodeIndex,
+  decisions: DecisionMap | undefined,
+): ConsentCase {
+  const key = decisionKey(entry.finding, entry.node)
+  const decision = describeDecision(decisions?.[key])
+  return {
+    number: index + 1,
+    key,
+    position: positionRef(entry.node, findingPerson(entry.finding)),
+    label: entryLabel(entry),
+    location: locationCell(entry),
+    jurisdiction: jurisdictionText(entry.node, oldById),
+    measure: entry.text.measure,
+    before: entry.text.before,
+    after: entry.text.after,
+    reason: entry.text.reason,
+    assessment: entry.text.assessment,
+    ...(decision ? { decision } : {}),
+  }
+}
+
+/**
+ * Die zustimmungspflichtigen Einzelmaßnahmen (§ 99 BetrVG) im Zuständigkeitsbereich des Betriebsrats in der Reihenfolge
+ * und Nummerierung des Abschnitts 2 der Beschlussvorlage (dieselbe Liste wie `MeetingDocument.consent`), mit dem
+ * gefassten Beschluss aus `decisions`.
+ */
+export function listConsentCases(
+  oldTree: OrgTree,
+  newTree: OrgTree,
+  diff: DiffResult,
+  decisions?: DecisionMap,
+): ConsentCase[] {
+  const oldById = indexTree(oldTree)
+  const { entries } = collectEntries(diff, oldById, indexTree(newTree))
+  return entries.filter(isConsentEntry).map((entry, index) => toConsentCase(entry, index, oldById, decisions))
 }
 
 function toHint(entry: DocumentEntry, oldById: NodeIndex): Hint {
@@ -763,18 +894,9 @@ export function buildMeetingDocument(
   const newById = indexTree(newTree)
   const newDepartments = effectiveDepartments(newTree)
 
-  const entries: DocumentEntry[] = []
-  const poolFindings: PoolFinding[] = []
-  for (const finding of diff.findings) {
-    if (finding.kind === 'VERBLEIB_POOL') {
-      poolFindings.push(finding)
-      continue
-    }
-    const node = newById.get(finding.nodeId) ?? oldById.get(finding.nodeId)
-    if (node) entries.push({ finding, node, text: describeFinding(finding, oldById, newById) })
-  }
+  const { entries, poolFindings } = collectEntries(diff, oldById, newById)
   const relevant = entries.filter((entry) => entry.finding.brRelevant)
-  const consent = relevant.filter((entry) => CONSENT_KINDS.includes(entry.finding.kind))
+  const consent = entries.filter(isConsentEntry)
   const vacancies = relevant.filter((entry) => entry.finding.kind === 'NEUE_STELLE_93')
   const hints = relevant.filter(
     (entry) =>
@@ -822,8 +944,9 @@ export function buildMeetingDocument(
       { label: 'Fachbereich', value: meta.division || '–' },
       { label: 'Sitzungsdatum', value: meta.meetingDate ? formatDate(meta.meetingDate) : '–' },
       { label: 'TOP', value: meta.agendaItem || '–' },
-      // Nur beim Übergangsmandat: Vorlagen ohne die Angabe behalten ihre Kopfzeilen.
+      // Nur beim Übergangsmandat: Vorlagen ohne die Angabe behalten ihre Kopfzeilen; ebenso ohne Eingang der Unterrichtung.
       ...(meta.transitionMandate ? [{ label: TRANSITION_MANDATE_LABEL, value: 'Ja' }] : []),
+      ...hearingHeaderLines(meta),
       { label: 'Verfahren', value: PROCEDURE },
       { label: 'Stand der Vorlage', value: `${formatDate(createdAt)}, erstellt mit BR-OrgBoard` },
     ],
@@ -843,18 +966,8 @@ export function buildMeetingDocument(
       obs: obsConflicts.length,
       tom,
     }),
-    consent: consent.map((entry, index) => ({
-      number: index + 1,
-      position: positionRef(entry.node, findingPerson(entry.finding)),
-      label: entryLabel(entry),
-      location: locationCell(entry),
-      jurisdiction: jurisdictionText(entry.node, oldById),
-      measure: entry.text.measure,
-      before: entry.text.before,
-      after: entry.text.after,
-      reason: entry.text.reason,
-      assessment: entry.text.assessment,
-    })),
+    consent: consent.map((entry, index) => toConsentCase(entry, index, oldById, options.decisions)),
+    decisions: options.decisions ?? NO_DECISIONS,
     vacancies: vacancies.map(({ node, text }, index) => ({
       number: index + 1,
       position: positionRef(node),

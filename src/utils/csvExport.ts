@@ -128,6 +128,9 @@ const percent = (value: number): string => String(Math.round(value * 100))
 
 const BR = (brRelevant: boolean): string => (brRelevant ? 'Ja' : 'Nein')
 
+/** Zusatz bei Befunden außerhalb der BR-Zuständigkeit: Befunde zum Gesetz und zur Kompetenzordnung tragen dieselbe Abgrenzung. */
+const OUTSIDE_BR = ' (außerhalb BR-Zuständigkeit)'
+
 // ---------------------------------------------------------------------------------------------------------------------
 // Stellen und Personen
 
@@ -183,7 +186,7 @@ function positionRows(node: EmployeeNode, context: PositionContext): string[] {
     findingTexts[Math.max(index, 0)].push(context.describe(finding))
   }
   const governance = (context.governance.get(node.id) ?? [])
-    .map((finding) => `${SEVERITY_LABELS[finding.severity]}: ${finding.text}`)
+    .map((finding) => `${SEVERITY_LABELS[finding.severity]}: ${finding.text}${finding.brRelevant ? '' : OUTSIDE_BR}`)
     .join(' | ')
 
   return entries.map((entry, index) =>
@@ -263,7 +266,9 @@ function poolRow(
  * `Entfallen`. Mit Fokus gelten Stand, Prüfpunkte und Befunde des Ausschnitts, wenn der Aufrufer sie so übergibt.
  *
  * @param diff Prüfpunkte des IST/SOLL-Vergleichs (`analyzeDiff`) zu genau diesem Stand
- * @param governance Befunde zur Kompetenzordnung (`checkGovernance`) zu genau diesem Stand, auch außerhalb der BR-Zuständigkeit
+ * @param governance Befunde zur Kompetenzordnung (`checkGovernance`) zu genau diesem Stand, auch außerhalb der BR-Zuständigkeit;
+ *   diese tragen wie die Befunde zum Gesetz den Zusatz „(außerhalb BR-Zuständigkeit)“, damit HR und Betriebsrat dieselbe
+ *   Abgrenzung sehen
  */
 export function exportOrgToCsv(
   state: CsvState,
@@ -278,7 +283,7 @@ export function exportOrgToCsv(
   const findingsByNode = groupFindingsByNode(diff.findings)
   const describe = (finding: DiffFinding): string => {
     const found = describeFinding(finding, istById, sollById)
-    return finding.brRelevant ? found.badge : `${found.measure} (außerhalb BR-Zuständigkeit)`
+    return finding.brRelevant ? found.badge : `${found.measure}${OUTSIDE_BR}`
   }
   const none: ReadonlyMap<string, readonly DiffFinding[]> = new Map()
   const noGovernance: ReadonlyMap<string, readonly GovernanceFinding[]> = new Map()

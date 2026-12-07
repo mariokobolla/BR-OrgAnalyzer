@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest'
 import type { MeetingMeta, PoolPerson, TomCapability } from '../types.ts'
+import type { DecisionMap } from './decisions.ts'
 import { IST, META, buildSoll } from './testScenario.ts'
 import { flattenTree } from './tree.ts'
 import { addNode, updateNode } from './treeEdit.ts'
@@ -475,6 +476,29 @@ describe('XML-Speicherung: zwei Pools, Besetzungsvorschläge, Übergangsmandat u
     expect(meta('')).not.toHaveProperty('transitionMandate')
   })
 
+  it('schreibt Eingang und Vollständigkeit der Unterrichtung (§ 99 Abs. 3 BetrVG) nur, wenn sie gesetzt sind', () => {
+    const received = { ...META, hearingReceivedDate: '2026-12-07' }
+    const xml = exportToXml(plain({ meta: received }), { createdAt: CREATED })
+    expect(xml).toContain('<eingangUnterrichtung>2026-12-07</eingangUnterrichtung>')
+    expect(xml).not.toContain('unterrichtungVollstaendig')
+    expect(importFromXml(xml).meta).toEqual(received)
+
+    const incomplete = { ...received, hearingComplete: false }
+    const open = exportToXml(plain({ meta: incomplete }), { createdAt: CREATED })
+    expect(open).toContain('<unterrichtungVollstaendig>false</unterrichtungVollstaendig>')
+    expect(importFromXml(open).meta).toEqual(incomplete)
+
+    const unchanged = exportToXml(plain({}), { createdAt: CREATED })
+    expect(unchanged).not.toMatch(/eingangUnterrichtung|unterrichtungVollstaendig/)
+    expect(importFromXml(unchanged).meta).toEqual(META)
+
+    const read = (inner: string) => importFromXml(`<brOrgBoard><meta>${inner}</meta><istOrg/><sollOrg/></brOrgBoard>`).meta
+    expect(read('<eingangUnterrichtung>2026-02-30</eingangUnterrichtung>')).not.toHaveProperty('hearingReceivedDate')
+    expect(read('<eingangUnterrichtung>07.12.2026</eingangUnterrichtung>')).not.toHaveProperty('hearingReceivedDate')
+    expect(read('<unterrichtungVollstaendig>0</unterrichtungVollstaendig>').hearingComplete).toBe(false)
+    expect(read('<unterrichtungVollstaendig>true</unterrichtungVollstaendig>')).not.toHaveProperty('hearingComplete')
+  })
+
   it('kennzeichnet den Übergangs-Export für einen neuen Arbeitgeber mit scope type="carveout" samt Erzeugungsangaben', () => {
     const CARVE_OUT = { type: 'carveout', occupancyMode: 'vacantWithSuggestion', poolScope: 'allPools', includeCutPositions: true } as const
     const xml = exportToXml(plain({ ist: [], scope: CARVE_OUT }), { createdAt: CREATED })
@@ -505,6 +529,56 @@ describe('XML-Speicherung: zwei Pools, Besetzungsvorschläge, Übergangsmandat u
       occupancyMode: 'assigned',
       poolScope: 'none',
     })
+  })
+})
+
+describe('XML-Speicherung: Beschlüsse des Betriebsrats zu den § 99-Maßnahmen', () => {
+  const plain = (decisions?: DecisionMap): XmlBoardState => ({
+    meta: META,
+    ist: IST,
+    soll: IST,
+    sollPool: [],
+    tom: [],
+    ...(decisions ? { decisions } : {}),
+  })
+  const DECISIONS: DecisionMap = {
+    'HOEHERGRUPPIERUNG|P003|carla': { status: 'approved', note: 'nach Prüfung\nder Unterlagen' },
+    'VERSETZUNG_99|P004|david': { status: 'rejected', reasonNos: [3, 5], note: 'Gründe "Nr. 3" & <5>' },
+    'ZUGANG_99|P007|n.n.': { status: 'postponed', extensionUntil: '2026-12-18' },
+  }
+
+  it('schreibt und liest die Beschlüsse vollständig, auch Anmerkungen mit Sonderzeichen und Zeilenumbruch', () => {
+    const xml = exportToXml(plain(DECISIONS), { createdAt: CREATED })
+
+    expect(xml).toContain('<decision key="VERSETZUNG_99|P004|david" status="rejected" reasons="3,5">')
+    expect(xml).toContain('<decision key="ZUGANG_99|P007|n.n." status="postponed" extensionUntil="2026-12-18"/>')
+    expect(xml.indexOf('<sollPool')).toBeLessThan(xml.indexOf('<decisions>'))
+    expect(importFromXml(xml).decisions).toEqual(DECISIONS)
+  })
+
+  it('schreibt ohne gefasste Beschlüsse kein decisions-Element: ältere und unveränderte Dateien bleiben gleich', () => {
+    const unchanged = exportToXml(plain(), { createdAt: CREATED })
+    expect(unchanged).not.toContain('decision')
+    expect(exportToXml(plain({}), { createdAt: CREATED })).toBe(unchanged)
+    expect(exportToXml(plain({ K1: { status: 'open' } }), { createdAt: CREATED })).toBe(unchanged)
+    expect(importFromXml(unchanged)).not.toHaveProperty('decisions')
+    expect(importFromXml('<brOrgBoard formatVersion="2"><istOrg/><sollOrg/><decisions/></brOrgBoard>')).not.toHaveProperty('decisions')
+  })
+
+  it('weist fehlerhafte Beschlüsse mit Abschnitt und Nummer ab', () => {
+    const read = (inner: string) =>
+      importFromXml(`<brOrgBoard><istOrg/><sollOrg/><decisions>${inner}</decisions></brOrgBoard>`).decisions
+
+    expect(read('<decision key="K1" status="approved"/>')).toEqual({ K1: { status: 'approved' } })
+    expect(() => read('<decision status="approved"/>')).toThrow('Abschnitt „decisions“, Beschluss 1: „key“ fehlt.')
+    expect(() => read('<decision key="K1" status="open"/>')).toThrow('Beschluss 1: „status“ muss approved, rejected oder postponed sein.')
+    expect(() => read('<decision key="K1" status="rejected" reasons="3,9"/>')).toThrow(
+      'Verweigerungsgründe müssen Nummern von 1 bis 6 sein.',
+    )
+    expect(() => read('<decision key="K1" status="postponed" extensionUntil="morgen"/>')).toThrow('„frist“ muss ein Datum')
+    expect(() => read('<decision key="K1" status="approved"/><decision key="K1" status="postponed"/>')).toThrow(
+      'Beschluss 2: Schlüssel „K1“ ist doppelt vergeben.',
+    )
   })
 })
 

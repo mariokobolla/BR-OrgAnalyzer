@@ -381,6 +381,33 @@ export interface MeetingMeta {
    * Betriebsteil wahr, z. B. beim neuen Arbeitgeber ohne bestehendes IST. Optional; fehlt die Angabe, gilt „nein“.
    */
   transitionMandate?: boolean
+  /**
+   * Eingang der Unterrichtung durch den Arbeitgeber (ISO-Datum JJJJ-MM-TT): Mit der vollständigen Unterrichtung beginnt die
+   * Wochenfrist des Betriebsrats nach § 99 Abs. 3 BetrVG. Optional; fehlt die Angabe, gibt es keine Fristüberwachung.
+   */
+  hearingReceivedDate?: string
+  /**
+   * `false`: Die Unterrichtung ist unvollständig, die Frist läuft noch nicht (sie beginnt erst mit der vollständigen
+   * Unterrichtung). Optional; fehlt die Angabe, gilt die Unterrichtung als vollständig.
+   */
+  hearingComplete?: boolean
+}
+
+/** Stand der Beschlussfassung des Betriebsrats zu einer zustimmungspflichtigen Einzelmaßnahme (§ 99 BetrVG). */
+export type BrDecisionStatus = 'open' | 'approved' | 'rejected' | 'postponed'
+
+/**
+ * Beschluss des Betriebsrats zu einer zustimmungspflichtigen Einzelmaßnahme (§ 99 BetrVG). Der Schlüssel der Maßnahme steht
+ * in `decisions` des Datenstands (siehe utils/decisions.ts); ohne Eintrag ist die Maßnahme offen.
+ */
+export interface BrDecision {
+  status: BrDecisionStatus
+  /** Verweigerungsgründe nach § 99 Abs. 2 Nr. 1 bis 6 BetrVG (aufsteigend); gelten bei `rejected` */
+  reasonNos?: number[]
+  /** Fristverlängerung bzw. nachgeforderte Unterlagen: Frist bis (ISO-Datum JJJJ-MM-TT); gilt bei `postponed` */
+  extensionUntil?: string
+  /** Begründung bzw. Anmerkung zum Beschluss */
+  note?: string
 }
 
 /**

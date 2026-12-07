@@ -1,4 +1,4 @@
-import { useMemo, useState, type DragEvent } from 'react'
+import { useEffect, useEffectEvent, useMemo, useState, type DragEvent } from 'react'
 import { BookOpen, Check, ChevronDown, ChevronRight, Focus, MapPin, Pencil, Plus, Trash2, UserMinus, UserPlus } from 'lucide-react'
 import type { DiffFinding, EmployeeNode, GovernanceFinding, OrgTree } from '../types.ts'
 import { LOCATION_LABELS, displayName } from '../utils/betrvg.ts'
@@ -146,6 +146,22 @@ export function OrgTreeView({
     setDropTarget(null)
     pool?.onDragNode(null)
   }
+
+  /**
+   * Zieht man eine Person einer geteilten Stelle in den Pool, ist ihre Zeile danach aus dem Baum entfernt: Ihr
+   * dragend-Ereignis erreicht React nicht mehr, und der Ablagezustand bliebe hängen (grüne Rahmen, „Hier ablegen“). Das
+   * drop am Ablageziel steigt dagegen bis zum Fenster auf, dragend bei jedem Abbruch (Esc, Ablegen außerhalb).
+   */
+  const endDragAnywhere = useEffectEvent(endDrag)
+  useEffect(() => {
+    if (dragId === null) return
+    window.addEventListener('dragend', endDragAnywhere)
+    window.addEventListener('drop', endDragAnywhere)
+    return () => {
+      window.removeEventListener('dragend', endDragAnywhere)
+      window.removeEventListener('drop', endDragAnywhere)
+    }
+  }, [dragId])
 
   /** Ablagefläche für eine Stelle (managerId) bzw. die oberste Ebene (null). */
   const dropHandlers = (managerId: string | null) => {

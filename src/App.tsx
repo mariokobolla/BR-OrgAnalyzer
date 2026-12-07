@@ -1,24 +1,26 @@
-import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react'
+import { useEffect, useEffectEvent, useMemo, useRef, useState, type ChangeEvent } from 'react'
 import {
   ArrowLeft,
   ArrowRight,
   Check,
   CircleAlert,
-  FileCode,
-  FolderOpen,
   Network,
   Plus,
+  Redo2,
   TriangleAlert,
   Undo2,
   X,
   type LucideIcon,
 } from 'lucide-react'
 import { CarveOutDialog } from './components/CarveOutDialog.tsx'
+import { ConsentDecisions } from './components/ConsentDecisions.tsx'
 import { DocumentViewerModal } from './components/DocumentViewerModal.tsx'
 import { EditDialog, type ManagerOption } from './components/EditDialog.tsx'
 import { ExportButtons } from './components/ExportButtons.tsx'
 import { FillVacancyDialog, type FillCandidate, type FillChoice } from './components/FillVacancyDialog.tsx'
 import { GovernancePanel } from './components/GovernancePanel.tsx'
+import { HearingDeadlineFields } from './components/HearingDeadlineFields.tsx'
+import { HelpDialog } from './components/HelpDialog.tsx'
 import { MergeDialog, type MergeFile } from './components/MergeDialog.tsx'
 import { OrgTreeView, type TreeEditing } from './components/OrgTreeView.tsx'
 import { PoolAssignDialog, type AssignCandidate } from './components/PoolAssignDialog.tsx'
@@ -29,11 +31,11 @@ import { FocusNote, PartialNote, type ExportScope } from './components/ScopeNote
 import { SplitDialog } from './components/SplitDialog.tsx'
 import { SummaryBar } from './components/SummaryBar.tsx'
 import { TomDesigner, type TomApplyNotice } from './components/TomDesigner.tsx'
-import { TreeToolbar, type FocusCrumb } from './components/TreeToolbar.tsx'
+import { TreeToolbar, TREE_SEARCH_ID, type FocusCrumb } from './components/TreeToolbar.tsx'
 import { BUTTON_SECONDARY, BUTTON_SMALL, CARD, INPUT, LABEL } from './components/ui.ts'
 import { ViewTabs, type ViewTab } from './components/ViewTabs.tsx'
 import { SAMPLE_CHOICES, SAMPLE_HYBRID_BANK, SAMPLE_PART_TIME_BANK, SAMPLE_QUICK_INPUT, type SampleId } from './sampleData.ts'
-import type { DiffFinding, EmployeeNode, MeetingMeta, OrgTree, PoolPerson, TomCapability, TransferConsent } from './types.ts'
+import type { BrDecision, DiffFinding, EmployeeNode, MeetingMeta, OrgTree, PoolPerson, TomCapability, TransferConsent } from './types.ts'
 import {
   LOCATION_LABELS,
   STAFF_REDUCTION_THRESHOLD,
@@ -52,12 +54,15 @@ import {
   copyIstToSoll,
   createBoard,
   dismissFromPool,
+  editDecisions,
   editIst,
   editSoll,
   editTom,
   movePoolPerson,
   objectTransfer,
+  redoBoard,
   releaseSollPerson,
+  replaceSoll,
   sameTree,
   setPoolConsent,
   setPoolTarget,
@@ -66,6 +71,7 @@ import {
 } from './utils/board.ts'
 import { extractCarveOutXml, type CarveOutOptions } from './utils/carveOut.ts'
 import { csvFileName, exportOrgToCsv, exportTomToCsv } from './utils/csvExport.ts'
+import { NO_DECISIONS, decisionsFor, hasDecisions, withDecision, type DecisionMap } from './utils/decisions.ts'
 import { downloadBlob } from './utils/download.ts'
 import {
   describeFinding,
@@ -90,11 +96,12 @@ import {
   introducesLevelMisfit,
 } from './utils/governanceCheck.ts'
 import { exportToMeetingMarkdown, importFromMeetingMarkdown } from './utils/markdownExport.ts'
-import { EMPTY_META, TRANSITION_MANDATE_LABEL, meetingFileName } from './utils/meetingDocument.ts'
+import { EMPTY_META, TRANSITION_MANDATE_LABEL, listConsentCases, meetingFileName } from './utils/meetingDocument.ts'
 import { getNodeOccupants, occupancyOf, occupantName, sameOccupants } from './utils/occupancy.ts'
 import { copyFormattedEmailToClipboard, downloadOutlookDraft } from './utils/outlookExport.ts'
 import type { ReleaseMode } from './utils/pool.ts'
-import { parseQuickInput, summarizeWarnings, type QuickInputIssue } from './utils/quickInput.ts'
+import { parseQuickInput, parseSollReturnInput, summarizeWarnings, type QuickInputIssue } from './utils/quickInput.ts'
+import { isTextEntryTarget, shortcutAction } from './utils/shortcuts.ts'
 import {
   capabilityHeads,
   newCapability,
@@ -231,6 +238,8 @@ export default function App() {
   const [splitOpen, setSplitOpen] = useState(false)
   /** Einstellungsdialog „Gestrichene / Übergangs-Stellen exportieren (Neuer AG)“ geöffnet */
   const [carveOutOpen, setCarveOutOpen] = useState(false)
+  /** Kurzanleitung mit Farblegende geöffnet */
+  const [helpOpen, setHelpOpen] = useState(false)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const xmlInputRef = useRef<HTMLInputElement>(null)
   const mergeInputRef = useRef<HTMLInputElement>(null)
@@ -284,6 +293,8 @@ export default function App() {
 
     return {
       diff,
+      /** Zustimmungspflichtige Maßnahmen (§ 99 BetrVG) im BR-Bereich in der Nummerierung der Beschlussvorlage, für die Beschlussfassung */
+      consentCases: listConsentCases(istTree, sollTree, diff),
       /** Verbleibsanfragen im BR-Bereich (auch Personen im Pool) für den Zähler gegenüber dem Orientierungswert (§ 111 BetrVG) */
       staffReduction: countStaffReduction(diff.findings, istTree),
       /** Personen im Pool und unbesetzte Stellen im SOLL zugleich: Weiterbeschäftigung prüfen */
@@ -363,6 +374,7 @@ export default function App() {
   }, [istTree, sollTree, view, filterFacts, focusId, filter])
 
   /** Der gesamte Datenstand für Zerlegen, Zusammenführen und XML; eine geöffnete Teil-XML behält ihren Umfang. */
+  const boardDecisions = board?.decisions
   const masterState = useMemo<XmlBoardState | null>(
     () =>
       istTree && sollTree && poolPersons && capabilities
@@ -372,10 +384,11 @@ export default function App() {
             soll: sollTree,
             sollPool: poolPersons,
             tom: capabilities,
+            ...(boardDecisions ? { decisions: boardDecisions } : {}),
             ...(partialScope ? { scope: partialScope } : {}),
           }
         : null,
-    [istTree, sollTree, poolPersons, capabilities, meta, partialScope],
+    [istTree, sollTree, poolPersons, capabilities, boardDecisions, meta, partialScope],
   )
 
   /** Bilanz, Hinweis zu Betriebsänderung und Sozialplan, Köpfe sowie veraltete Funktionsblöcke des TOM */
@@ -403,8 +416,9 @@ export default function App() {
     sollPool: readonly PoolPerson[] = [],
     tom: readonly TomCapability[] = [],
     scope: XmlScope | null = null,
+    decisions?: DecisionMap,
   ): boolean => {
-    const next = createBoard(ist, soll, sollPool, tom)
+    const next = createBoard(ist, soll, sollPool, tom, decisions)
     const istClosed = initialCollapsed(ist)
     const sollClosed = initialCollapsed(soll)
     setBoard(next)
@@ -457,6 +471,54 @@ export default function App() {
     })
   }
 
+  /**
+   * HR-Rücklauf: Die von Human Resources bearbeitete Datei „CSV: Alle Daten für HR“ wird der neue SOLL-Stand (und
+   * Mitarbeiter-Pool); das IST bleibt unverändert. Ein einziger Schritt für „Rückgängig“. Ohne Spalte „Zustand“ gilt die
+   * ganze Eingabe als neues SOLL.
+   */
+  const loadSollReturn = () => {
+    if (!board || !view) return
+    const result = parseSollReturnInput(inputText, { existingPool: board.sollPool })
+    setInputIssues(result.issues)
+    if (result.issues.length > 0) return
+
+    const next = replaceSoll(board, result.soll, result.pool)
+    if (next === board) {
+      setNotice({ kind: 'success', text: 'Der Rücklauf entspricht dem aktuellen SOLL-Stand: Es gab nichts zu ändern.' })
+      return
+    }
+    const question =
+      `Der aktuelle SOLL-Stand${board.sollPool.length > 0 ? ' samt Mitarbeiter-Pool' : ''} wird durch den Rücklauf ersetzt. ` +
+      'Das IST bleibt unverändert; „Rückgängig“ stellt den bisherigen Stand wieder her. Fortfahren?'
+    if (!view.planEqual && !window.confirm(question)) return
+
+    setBoard(next)
+    const positions = flattenTree(result.soll)
+    const { counts } = result
+    const istIds = new Set(flattenTree(board.ist).map((node) => node.id))
+    const placed = (result.pool?.length ?? board.sollPool.length) - next.sollPool.length
+    const extra: string[] = []
+    if (istIds.size > 0 && !positions.some((node) => istIds.has(node.id))) {
+      extra.push(
+        'Keine Stellen-ID des Rücklaufs gibt es im IST: Stammt die Datei aus einem anderen Datenstand? Das SOLL besteht nur aus neuen Stellen.',
+      )
+    }
+    if (placed > 0) {
+      extra.push(
+        `${placed === 1 ? '1 Person' : `${placed} Personen`} aus dem Pool ${placed === 1 ? 'hat' : 'haben'} im neuen SOLL eine Stelle und ` +
+          `${placed === 1 ? 'liegt' : 'liegen'} nicht mehr im Pool.`,
+      )
+    }
+    const hints = [...extra, ...(result.warnings.length > 0 ? [summarizeWarnings(result.warnings)] : [])]
+    const loaded =
+      `HR-Rücklauf geladen: ${positions.length} ${positions.length === 1 ? 'Stelle' : 'Stellen'} im neuen SOLL ` +
+      `(${positions.filter(isVacant).length} vakant)` +
+      (counts ? `, Pool 1: ${counts.pool1}, Pool 2: ${counts.pool2}; ${counts.ist + counts.removed} Zeilen IST/Entfallen übersprungen` : '') +
+      '. Das IST bleibt unverändert; „Rückgängig“ stellt den bisherigen Stand wieder her.'
+    setNotice(hints.length === 0 ? { kind: 'success', text: loaded } : { kind: 'warning', text: `${loaded} Bitte prüfen: ${hints.join(' ')}` })
+    setInputOpen(false)
+  }
+
   /** Das Beispiel „PWM“ landet als Text im Eingabefeld, die Musterfälle öffnen sofort eine vollständige Sitzung. */
   const loadSample = (id: SampleId) => {
     if (id === 'pwm') {
@@ -488,7 +550,7 @@ export default function App() {
       const scope = imported.scope?.type === 'partial' ? imported.scope : null
       // Ein Übergangs-Export für den neuen Arbeitgeber (carveout) ist ein eigenes Projekt: leeres IST, übertragene Stellen im SOLL.
       const carveOut = imported.scope?.type === 'carveout'
-      const large = openBoard(imported.ist, imported.soll, imported.meta, imported.sollPool, imported.tom, scope)
+      const large = openBoard(imported.ist, imported.soll, imported.meta, imported.sollPool, imported.tom, scope, imported.decisions)
       setInputIssues([])
       if (carveOut) {
         const positions = flattenTree(imported.soll)
@@ -564,12 +626,41 @@ export default function App() {
     side === 'ist' ? changeIst(update) : changeSoll(update)
 
   const undo = () => setBoard((current) => (current ? undoBoard(current) : current))
+  const redo = () => setBoard((current) => (current ? redoBoard(current) : current))
+
+  /**
+   * Tastenkürzel: Strg+Z (Rückgängig), Strg+Y bzw. Strg+Umschalt+Z (Wiederholen) und Strg+F (Suchfeld über den Bäumen). In
+   * Eingabefeldern und bei geöffnetem Dialog bleiben sie dem Browser, denn dort gilt Rückgängig für den Text.
+   */
+  const handleShortcut = useEffectEvent((event: KeyboardEvent) => {
+    const action = shortcutAction(event)
+    if (action === null || !board || event.defaultPrevented) return
+    if (isTextEntryTarget(event.target) || document.querySelector('dialog[open]')) return
+    if (action === 'search') {
+      // Das Suchfeld gibt es nur im Reiter „Organigramm“; sonst bleibt Strg+F die Suche des Browsers.
+      const search = document.getElementById(TREE_SEARCH_ID)
+      if (!(search instanceof HTMLInputElement)) return
+      event.preventDefault()
+      search.focus()
+      search.select()
+      return
+    }
+    event.preventDefault()
+    if (action === 'undo') undo()
+    else redo()
+  })
+
+  useEffect(() => {
+    window.addEventListener('keydown', handleShortcut)
+    return () => window.removeEventListener('keydown', handleShortcut)
+  }, [])
 
   const transferIstToSoll = () => {
     if (!board || (sameTree(board.ist, board.soll) && board.sollPool.length === 0)) return
     const pool = board.sollPool.length > 0 ? ' einschließlich des Mitarbeiter-Pools' : ''
+    const decided = hasDecisions(board.decisions) ? ' Die festgehaltenen Beschlüsse zu den § 99-Maßnahmen entfallen damit ebenfalls.' : ''
     const question =
-      `Die geplanten Änderungen im SOLL${pool} werden verworfen: Das SOLL entspricht danach wieder dem IST. ` +
+      `Die geplanten Änderungen im SOLL${pool} werden verworfen: Das SOLL entspricht danach wieder dem IST.${decided} ` +
       '„Rückgängig“ stellt sie wieder her. Fortfahren?'
     if (!window.confirm(question)) return
     setBoard(copyIstToSoll(board))
@@ -585,9 +676,10 @@ export default function App() {
         : ''
     const tomHint =
       board.tom.length > 0 ? ' Das TOM bezieht sich weiter auf den bisherigen IST-Stand und lässt sich neu ableiten.' : ''
+    const decided = hasDecisions(board.decisions) ? ' Die festgehaltenen Beschlüsse zu den bisherigen § 99-Maßnahmen entfallen.' : ''
     const question =
       `${unsaved}Der SOLL-Stand wird zur neuen Ausgangslage: Der bisherige IST-Stand wird ersetzt, und die Befunde ` +
-      `beginnen von vorn.${pool}${tomHint} „Rückgängig“ stellt den vorherigen Stand wieder her. Fortfahren?`
+      `beginnen von vorn.${pool}${tomHint}${decided} „Rückgängig“ stellt den vorherigen Stand wieder her. Fortfahren?`
     if (!window.confirm(question)) return
     setBoard(adoptSollAsIst(board))
     setNotice({
@@ -601,6 +693,14 @@ export default function App() {
     update: (capabilities: readonly TomCapability[]) => readonly TomCapability[],
     coalesceKey?: string,
   ) => setBoard((current) => (current ? editTom(current, update, coalesceKey) : current))
+
+  /** Hält den Beschluss des Betriebsrats zu einer § 99-Maßnahme fest (`undefined` = wieder offen); wirkt wie jede Änderung mit „Rückgängig“. */
+  const decide = (key: string, decision: BrDecision | undefined, coalesceKey?: string) =>
+    setBoard((current) =>
+      current
+        ? editDecisions(current, (decided) => withDecision(decided, key, decision), coalesceKey)
+        : current,
+    )
 
   const deriveTom = () => {
     if (!board) return
@@ -675,16 +775,24 @@ export default function App() {
   const exportData = () => {
     if (!board || !view || !masterState) return null
     const focus = exportScope === 'focus' ? (shown?.focus ?? null) : null
-    if (focus === null) return { ist: board.ist, soll: board.soll, diff: view.diff, meta, tom: board.tom, excerpt: false }
+    if (focus === null) {
+      return { ist: board.ist, soll: board.soll, diff: view.diff, meta, tom: board.tom, decisions: board.decisions, excerpt: false }
+    }
     const { state } = extractPartialState(masterState, focus)
     const root = flattenTree(state.soll)[0] ?? flattenTree(state.ist)[0]
     const name = state.scope?.department || root?.title.trim() || focus
+    const diff = analyzeDiff(state.ist, state.soll, state.sollPool)
     return {
       ist: state.ist,
       soll: state.soll,
-      diff: analyzeDiff(state.ist, state.soll, state.sollPool),
+      diff,
       meta: { ...meta, title: `${meta.title.trim() || 'Reorganisation'} – Ausschnitt ${name}` },
       tom: state.tom,
+      // Der Ausschnitt trägt nur die Beschlüsse zu seinen eigenen Maßnahmen, nicht die zu Personen anderer Bereiche.
+      decisions: decisionsFor(
+        board.decisions,
+        listConsentCases(state.ist, state.soll, diff).map((item) => item.key),
+      ),
       excerpt: true,
     }
   }
@@ -694,7 +802,11 @@ export default function App() {
     const data = exportData()
     if (!data) return null
     return {
-      markdown: exportToMeetingMarkdown(data.ist, data.soll, data.diff, { meta: data.meta, tom: data.tom }),
+      markdown: exportToMeetingMarkdown(data.ist, data.soll, data.diff, {
+        meta: data.meta,
+        tom: data.tom,
+        decisions: data.decisions,
+      }),
       meta: data.meta,
       excerpt: data.excerpt,
     }
@@ -772,6 +884,8 @@ export default function App() {
     const data = exportData()
     if (!data) return
     try {
+      // HR erhält die Befunde zur Kompetenzordnung für alle Standorte; die außerhalb der BR-Zuständigkeit sind in der Datei
+      // gekennzeichnet (wie die Befunde zum Gesetz), die Oberfläche zeigt nur die im Zuständigkeitsbereich.
       const governance = checkGovernance(data.ist, data.soll)
       const csv = exportOrgToCsv({ ist: data.ist, soll: data.soll, sollPool: data.diff.pool }, data.diff, governance)
       const fileName = csvFileName('daten', data.meta)
@@ -850,7 +964,7 @@ export default function App() {
     try {
       // Die Word-Bibliothek ist groß und wird erst beim ersten Export nachgeladen.
       const { downloadWordDocument } = await import('./utils/wordExport.ts')
-      const fileName = await downloadWordDocument(data.ist, data.soll, data.diff, data.meta, data.tom)
+      const fileName = await downloadWordDocument(data.ist, data.soll, data.diff, data.meta, data.tom, data.decisions)
       setNotice({ kind: 'success', text: `Word-Datei „${fileName}“ erzeugt (Download-Ordner des Browsers).` })
     } catch (error) {
       console.error(error)
@@ -1411,8 +1525,9 @@ export default function App() {
     }
   }
 
-  const setMetaField = (field: Exclude<keyof MeetingMeta, 'transitionMandate'>) => (event: ChangeEvent<HTMLInputElement>) =>
-    setMeta((current) => ({ ...current, [field]: event.target.value }))
+  const setMetaField = (
+    field: Exclude<keyof MeetingMeta, 'transitionMandate' | 'hearingReceivedDate' | 'hearingComplete'>,
+  ) => (event: ChangeEvent<HTMLInputElement>) => setMeta((current) => ({ ...current, [field]: event.target.value }))
 
   /** Übergangsmandat (§ 21a BetrVG): Das Kennzeichen steht nur, wenn es gesetzt ist; ohne Haken fehlt es ganz. */
   const setTransitionMandate = (event: ChangeEvent<HTMLInputElement>) =>
@@ -1420,6 +1535,24 @@ export default function App() {
       const { transitionMandate: _previous, ...rest } = current
       return event.target.checked ? { ...rest, transitionMandate: true } : rest
     })
+
+  /** Eingang der Unterrichtung (§ 99 Abs. 3 BetrVG): Ein leeres Feld entfernt die Angabe samt Fristüberwachung. */
+  const setHearingReceived = (event: ChangeEvent<HTMLInputElement>) => {
+    const { value } = event.target
+    setMeta((current) => {
+      const { hearingReceivedDate: _previous, ...rest } = current
+      return value === '' ? rest : { ...rest, hearingReceivedDate: value }
+    })
+  }
+
+  /** „Unterrichtung vollständig“ ist der Standard und steht nicht in den Daten; nur der Vermerk „unvollständig“ wird gespeichert. */
+  const setHearingComplete = (event: ChangeEvent<HTMLInputElement>) => {
+    const { checked } = event.target
+    setMeta((current) => {
+      const { hearingComplete: _previous, ...rest } = current
+      return checked ? rest : { ...rest, hearingComplete: false }
+    })
+  }
 
   const noticeStyle = notice ? NOTICE_STYLES[notice.kind] : null
 
@@ -1446,47 +1579,26 @@ export default function App() {
             </span>
             <div>
               <h1 className="text-lg leading-tight font-bold">BR-OrgBoard</h1>
-              <p className="text-xs text-slate-500">Reorganisations-Analyse für den Betriebsrat · läuft lokal im Browser</p>
+              {/* Auf schmalen Fenstern (14-Zoll-Laptop bei hoher Skalierung) entfällt der Untertitel, damit die Aktionen in einer Zeile bleiben. */}
+              <p className="hidden text-xs text-slate-500 xl:block">
+                Reorganisations-Analyse für den Betriebsrat · läuft lokal im Browser
+              </p>
             </div>
           </div>
 
           <div className="ml-auto flex flex-wrap items-center gap-2">
-            <button type="button" className={BUTTON_SECONDARY} onClick={() => fileInputRef.current?.click()}>
-              <FolderOpen size={16} aria-hidden />
-              Vorlage öffnen (.md)
-            </button>
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept=".md,.markdown,text/markdown"
-              className="hidden"
-              onChange={openSession(importFromMeetingMarkdown)}
-            />
-            <button
-              type="button"
-              className={BUTTON_SECONDARY}
-              onClick={() => xmlInputRef.current?.click()}
-              title="Öffnet einen mit „XML speichern“ gesicherten Datenstand einschließlich TOM"
-            >
-              <FileCode size={16} aria-hidden />
-              XML öffnen (.xml)
-            </button>
-            <input
-              ref={xmlInputRef}
-              type="file"
-              accept=".xml,application/xml,text/xml"
-              className="hidden"
-              onChange={openSession(importFromXml)}
-            />
             <ExportButtons
               disabled={!board}
               wordBusy={wordBusy}
+              onOpenMarkdown={() => fileInputRef.current?.click()}
+              onOpenXml={() => xmlInputRef.current?.click()}
               onPreview={() => setPreview(currentDocument()?.markdown ?? null)}
               onWord={exportWord}
               onOutlookDraft={exportOutlookDraft}
               onCopyMail={copyMail}
               onMarkdown={exportMarkdown}
               onXml={exportXml}
+              xmlSavesFocus={exportScope === 'focus' && Boolean(shown?.focus)}
               canSaveFocus={Boolean(shown?.focus)}
               onFocusXml={exportFocusXml}
               onSplitXml={() => setSplitOpen(true)}
@@ -1495,6 +1607,23 @@ export default function App() {
               onCsvData={exportCsvData}
               onCsvTom={exportCsvTom}
               canExportTomCsv={(board?.tom.length ?? 0) > 0}
+              onHelp={() => setHelpOpen(true)}
+            />
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".md,.markdown,text/markdown"
+              className="hidden"
+              aria-label="Beschlussvorlage (.md) zum Öffnen wählen"
+              onChange={openSession(importFromMeetingMarkdown)}
+            />
+            <input
+              ref={xmlInputRef}
+              type="file"
+              accept=".xml,application/xml,text/xml"
+              className="hidden"
+              aria-label="XML-Datenstand (.xml) zum Öffnen wählen"
+              onChange={openSession(importFromXml)}
             />
             <input
               ref={mergeInputRef}
@@ -1565,6 +1694,7 @@ export default function App() {
           onTextChange={setInputText}
           issues={inputIssues}
           onLoad={loadIst}
+          onLoadReturn={board ? loadSollReturn : undefined}
           onStartEmpty={startEmpty}
           samples={SAMPLE_CHOICES}
           onLoadSample={loadSample}
@@ -1604,6 +1734,11 @@ export default function App() {
                   placeholder="z. B. 4.1 Reorganisation Business Services"
                 />
               </label>
+              <HearingDeadlineFields
+                meta={meta}
+                onReceivedChange={setHearingReceived}
+                onCompleteChange={setHearingComplete}
+              />
               <label className="flex cursor-pointer items-start gap-2 text-sm sm:col-span-2 xl:col-span-4">
                 <input
                   type="checkbox"
@@ -1643,6 +1778,11 @@ export default function App() {
                     governance={view.governance}
                   />
                   <GovernancePanel findings={view.governance} conflicts={view.obsConflicts} />
+                  <ConsentDecisions
+                    cases={view.consentCases}
+                    decisions={board.decisions ?? NO_DECISIONS}
+                    onDecide={decide}
+                  />
 
                   <section
                     aria-label="Ausgangslage und Planung"
@@ -1673,10 +1813,20 @@ export default function App() {
                       className={BUTTON_SECONDARY}
                       onClick={undo}
                       disabled={board.past.length === 0}
-                      title="Letzte Änderung an IST oder SOLL rückgängig machen"
+                      title="Letzte Änderung an IST oder SOLL rückgängig machen (Strg+Z)"
                     >
                       <Undo2 size={16} aria-hidden />
                       Rückgängig
+                    </button>
+                    <button
+                      type="button"
+                      className={BUTTON_SECONDARY}
+                      onClick={redo}
+                      disabled={board.future.length === 0}
+                      title="Zuletzt rückgängig gemachte Änderung wiederholen (Strg+Y oder Strg+Umschalt+Z)"
+                    >
+                      <Redo2 size={16} aria-hidden />
+                      Wiederholen
                     </button>
                     <p className="basis-full text-xs text-slate-500 lg:ml-auto lg:basis-auto">
                       IST-Korrekturen werden im SOLL nachgeführt, soweit dort nicht anders geplant.
@@ -1857,8 +2007,10 @@ export default function App() {
                       gradeOptions={view.gradeOptions}
                       locationOptions={view.locationOptions}
                       canUndo={board.past.length > 0}
+                      canRedo={board.future.length > 0}
                       applied={applied?.board === board ? applied.notice : null}
                       onUndo={undo}
+                      onRedo={redo}
                       onDerive={deriveTom}
                       onAdd={addCapability}
                       onChange={editCapability}
@@ -1889,6 +2041,7 @@ export default function App() {
         <CarveOutDialog state={masterState} onConfirm={confirmCarveOut} onClose={() => setCarveOutOpen(false)} />
       )}
       {preview !== null && <DocumentViewerModal meta={meta} markdown={preview} onClose={() => setPreview(null)} />}
+      {helpOpen && <HelpDialog onClose={() => setHelpOpen(false)} />}
     </div>
   )
 }

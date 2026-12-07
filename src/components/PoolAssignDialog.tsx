@@ -91,6 +91,12 @@ export function PoolAssignDialog({
               size={Math.min(8, Math.max(3, visible.length))}
               value={target?.id ?? ''}
               onChange={(event) => setTargetId(event.target.value)}
+              // Ein Doppelklick auf die gewählte Stelle der Liste übernimmt sie sofort.
+              onDoubleClick={(event) => {
+                const option = event.target
+                if (!(option instanceof HTMLOptionElement) || option.value !== target?.id) return
+                onConfirm(target.id)
+              }}
               aria-describedby={`${id}-count`}
             >
               {visible.map((candidate) => (

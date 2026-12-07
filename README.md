@@ -10,7 +10,11 @@ Köpfe, die Planung in FTE das Stellenvolumen. Wer im SOLL ohne Stelle ist, lieg
 [zwei Pools](#stelle-und-person-trennen-mitarbeiter-pool) (Verbleib ungeklärt bzw. Übergang nach § 613a BGB); für den
 Betriebsübergang erzeugt der [Übergangs-Export](#übergang-zum-neuen-arbeitgeber-besetzungsvorschläge-und-carve-out-export)
 den Datenstand des neuen Arbeitgebers, und [CSV (Excel)](#csv-für-human-resources-excel) bereitet die Daten für Human
-Resources auf.
+Resources auf; die von HR bearbeitete Datei lässt sich als
+[Rücklauf](#hr-rücklauf-bearbeitete-csv-als-neuer-soll-stand) wieder einlesen. Für die Sitzung gibt es den
+[Fristenwächter nach § 99 Abs. 3 BetrVG und die Beschlussfassung je Maßnahme](#fristenwächter-und-beschlussfassung)
+direkt in der App; [Menüs, Tastenkürzel, Rückgängig und Wiederholen](#bedienung-menüs-tastenkürzel-rückgängig-und-wiederholen)
+fassen die Bedienung zusammen.
 
 ## Starten
 
@@ -58,21 +62,103 @@ Quelltext und Beispieldaten sind dann für alle einsehbar.
    Stellen ergänzen, bearbeiten oder entfernen und vakante Stellen mit einer vorhandenen Person
    [besetzen](#vakante-stelle-mit-einer-vorhandenen-person-besetzen). Wird eine besetzte Stelle entfernt, lässt sich die
    Person im [Mitarbeiter-Pool](#stelle-und-person-trennen-mitarbeiter-pool) parken. Jede Änderung wird sofort markiert.
-   „Rückgängig“ gilt für IST, SOLL und Pool.
-4. **Sichern:** „Markdown (.md)“ lädt die Beschlussvorlage samt Datenstand herunter (Download-Ordner des
-   Browsers); „XML speichern (.xml)“ sichert denselben Datenstand ohne Vorlagentext als
-   [XML-Datei](#aufbau-der-xml-datei). Große Organisationen lassen sich über das Menü „Teil-XML“ in Teilbäume
-   [zerlegen und wieder zusammenführen](#große-organisationen-1000-stellen-und-mehr-suche-fokus-teil-xml). Für die
+   „Rückgängig“ (Strg+Z) und „Wiederholen“ (Strg+Y) gelten für IST, SOLL, Pool, TOM und Beschlüsse.
+4. **Sichern:** Im Menü **Datei / Projekt** lädt „Markdown (.md) sichern“ die Beschlussvorlage samt Datenstand herunter
+   (Download-Ordner des Browsers); „XML speichern (.xml)“ sichert denselben Datenstand ohne Vorlagentext als
+   [XML-Datei](#aufbau-der-xml-datei). Große Organisationen lassen sich über die Einträge „Teil-XML: …“ desselben Menüs in
+   Teilbäume [zerlegen und wieder zusammenführen](#große-organisationen-1000-stellen-und-mehr-suche-fokus-teil-xml). Für die
    revisionssichere Ablage die Datei in ein eigenes, nicht öffentliches Git-Repository legen und committen – nicht in dieses.
-5. **Weitergeben:** die Vorlage drucken, als PDF oder Word-Datei ausgeben oder per Outlook verschicken,
-   siehe [Exportformate](#exportformate); die Daten für Human Resources als
-   [CSV für Excel](#csv-für-human-resources-excel) ausgeben.
-6. **Wieder öffnen:** „Vorlage öffnen (.md)“ oder „XML öffnen (.xml)“ stellt IST, SOLL, Pool, TOM und Sitzungsdaten
-   aus der Datei wieder her.
+5. **Weitergeben:** Das Menü **Export / Weitergeben** gibt die Vorlage als Word-Datei oder Outlook-Entwurf aus, „Druckvorschau / PDF“
+   druckt sie, siehe [Exportformate](#exportformate); die Daten für Human Resources gehen als
+   [CSV für Excel](#csv-für-human-resources-excel) hinaus, die bearbeitete Datei kommt als
+   [Rücklauf](#hr-rücklauf-bearbeitete-csv-als-neuer-soll-stand) zurück.
+6. **Wieder öffnen:** „Vorlage öffnen (.md)“ oder „XML öffnen (.xml)“ (Menü **Datei / Projekt**) stellt IST, SOLL, Pool, TOM,
+   Beschlüsse und Sitzungsdaten aus der Datei wieder her.
 7. **Folgesitzung:** „SOLL als neues IST übernehmen“ macht den beschlossenen Stand zur Ausgangslage. Die Befunde
    beginnen von vorn, und Fälle aus der vorigen Sitzung tauchen nicht erneut auf. Eine Ausnahme ist der
    Mitarbeiter-Pool: Wer ohne Planstelle ist, bleibt ein ungeklärter Fall und im Pool, bis er eine Stelle erhält oder als
    ausgeschieden entfernt wird.
+
+### Bedienung: Menüs, Tastenkürzel, Rückgängig und Wiederholen
+
+Die Kopfzeile bündelt die Aktionen in zwei Menüs, einer Druckvorschau und der Hilfe:
+
+| Element                 | Inhalt                                                                                                                                                                 |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Datei / Projekt**     | Vorlage öffnen (.md), XML öffnen (.xml), Markdown (.md) sichern, XML speichern (.xml) bzw. „XML speichern: Fokus-Ausschnitt“, „Teil-XML: Fokus-Teilbaum speichern“, „Teil-XML: Nach Bereichen/Abteilungen zerlegen …“, „Teil-XML: Zusammenführen (Merge) …“ und „Übergangs-Export: Gestrichene / Übergangs-Stellen (Neuer AG) …“ |
+| **Export / Weitergeben**| Word-Beschlussvorlage (.docx; während der Erzeugung dreht sich ein Symbol am Menü), Outlook-Entwurf (.eml), „Als Mail kopieren (Strg+V)“, „CSV: Alle Daten für HR (.csv)“ und „CSV: TOM-Bilanz (.csv)“ |
+| **Druckvorschau / PDF** | Vorschau mit „Drucken / Als PDF speichern“ (blau hervorgehoben)                                                                                                         |
+| **?** (Hilfe)           | „Kurzanleitung & Farblegende“: der Ablauf in drei Schritten, die Bedeutung der Farben (Gelb, Grün, Lila, Rot, Blau und weitere Kennzeichnungen), die Tastenkürzel und der Hinweis auf die lokale Verarbeitung |
+
+Die Menüs lassen sich mit der Maus und der Tastatur bedienen (Pfeiltasten, Pos1/Ende, Esc schließt und gibt den Fokus zurück).
+Einträge, die gerade nicht möglich sind (z. B. „Teil-XML: Fokus-Teilbaum speichern“ ohne Fokus), sind abgeblendet.
+
+**Rückgängig und Wiederholen:** Beide Schaltflächen stehen im Organigramm-Reiter und im TOM-Designer. „Rückgängig“ nimmt die
+letzte Änderung an IST, SOLL, Pool, TOM oder an den Beschlüssen zurück, „Wiederholen“ stellt sie wieder her. Jede neue Änderung
+beendet das Wiederholen (das Verworfene lässt sich dann nicht mehr zurückholen). Zusammengehörige Eingaben (die Ziffern eines
+Zahlenfelds, die Anmerkung zu einem Beschluss) bilden einen Schritt.
+
+| Tastenkürzel                 | Wirkung                                                                                         |
+| ---------------------------- | ----------------------------------------------------------------------------------------------- |
+| Strg+Z (Mac: Cmd+Z)          | Rückgängig                                                                                      |
+| Strg+Y oder Strg+Umschalt+Z  | Wiederholen                                                                                     |
+| Strg+F                       | Springt in die Suche über den Bäumen (nur im Organigramm-Reiter, sonst bleibt es die Suche des Browsers) |
+
+In Eingabefeldern (Text, Zahl, Auswahl) und bei geöffnetem Dialog gelten die Kürzel nicht: Dort bleibt Strg+Z das Rückgängig des
+Browsers für den eingegebenen Text. Auf einem Kontrollkästchen oder Optionsfeld gelten sie.
+
+### Fristenwächter und Beschlussfassung
+
+Zu den zustimmungspflichtigen Einzelmaßnahmen (§ 99 BetrVG) gehören die Wochenfrist des Betriebsrats und die Beschlussfassung.
+Beides steht in der App, nicht erst nach dem Export in Word.
+
+**Fristenwächter (§ 99 Abs. 3 BetrVG):** In den Sitzungsdaten gibt es die Felder **„Unterrichtung eingegangen am“** und
+**„Unterrichtung vollständig“** ([hearing.ts](./src/utils/hearing.ts), `calculateHearingDeadline` in
+[betrvg.ts](./src/utils/betrvg.ts)). Die Frist des Betriebsrats für die Verweigerung der Zustimmung beträgt eine Woche
+nach der Unterrichtung; verweigert er nicht fristgerecht schriftlich unter Angabe von Gründen, gilt die Zustimmung als erteilt.
+
+- **Berechnung:** Eingang plus sieben Kalendertage (§§ 187, 188 BGB); fällt das Ende auf einen Samstag oder Sonntag, gilt der nächste
+  Montag (§ 193 BGB). Am Fristtag selbst läuft die Frist noch („heute letzter Tag“). **Gesetzliche Feiertage kennt die
+  Berechnung nicht**; im Zweifel nachrechnen bzw. rechtlich prüfen lassen. Das Badge sagt es dazu.
+- **Anzeige:** „Fristablauf § 99 Abs. 3: Mo., 14.12.2026 · noch 7 Tage“, grün bei drei und mehr Tagen, gelb bei ein bis zwei Tagen,
+  rot am letzten Tag und nach Ablauf (dann mit dem Hinweis, dass die Zustimmung als erteilt gilt). Ist die Unterrichtung
+  **unvollständig** (Haken entfernt), läuft die Frist noch nicht: blau „Frist angehalten: Unterrichtung unvollständig“, dazu der
+  Hinweis, fehlende Angaben und Unterlagen schriftlich nachzufordern, und zur Sicherheit das Fristende, das sich bei einem Lauf
+  ab Eingang ergäbe.
+- **Speicherung:** Markdown `unterrichtung_am` und `unterrichtung_vollstaendig: false`, XML `<eingangUnterrichtung>` und
+  `<unterrichtungVollstaendig>false</unterrichtungVollstaendig>` (nur wenn gesetzt; ältere Dateien bleiben unverändert). Die
+  Beschlussvorlage nennt Eingang und Fristende im Kopf („Unterrichtung / Frist (§ 99 Abs. 3 BetrVG)“, ohne Datum entfällt die
+  Zeile). Die Frist gehört zum Verfahren beim Alt-Arbeitgeber: Der [Übergangs-Export](#übergang-zum-neuen-arbeitgeber-besetzungsvorschläge-und-carve-out-export) übernimmt sie nicht.
+- Die Fristberechnung ist eine Hilfe und keine Rechtsberatung.
+
+**Beschlussfassung (§ 99 BetrVG):** Im Organigramm-Reiter steht unter den Befunden die einklappbare Karte **„Beschlussfassung
+(§ 99 BetrVG)“** (nur wenn es zustimmungspflichtige Maßnahmen im Zuständigkeitsbereich gibt; [decisions.ts](./src/utils/decisions.ts)).
+Je Maßnahme, in der Nummerierung von Abschnitt 2 der Vorlage:
+
+- **Offen**, **Zugestimmt**, **Verweigert** oder **Vertagt / Fristverlängerung**;
+- bei *Verweigert* die Gründe nach **§ 99 Abs. 2 Nr. 1 bis 6 BetrVG** (Auswahl mit Wortlaut in Kurzfassung,
+  `SECTION_99_REASONS` in [betrvg.ts](./src/utils/betrvg.ts)) und eine Begründung;
+- bei *Vertagt* ein Fristdatum (nachgeforderte Unterlagen, Fristverlängerung);
+- bei *Zugestimmt* und *Vertagt* eine Anmerkung.
+
+Gesetzte Beschlüsse füllen die Beschlussvorlage vor: In der **Tabelle** ist das Feld angekreuzt (`[x]` in Markdown und Vorschau,
+angehaktes Kontrollkästchen in Word), im **Einzelfall** stehen die Zeile „Beschluss des Betriebsrats“, die Verweigerungsgründe mit
+Nummer und Wortlaut samt Begründung und das Fristdatum. Offene Maßnahmen behalten die leeren Felder wie bisher, auch die Felder
+für die Abstimmung (Ja/Nein/Enthaltung) bleiben zum Ausfüllen. Das gilt für Druckvorschau, Word, Markdown, Outlook-Entwurf
+und kopierte Mail.
+
+Der Beschluss gehört zur **Maßnahme und zur betroffenen Person**: Schlüssel ist `Art|Stellen-ID|Person` (z. B.
+`VERSETZUNG_99|P004|david`). Besetzt später jemand anderes die Stelle, ist es eine neue Maßnahme ohne Beschluss; ändert sich nur
+die Maßnahme selbst (z. B. ein anderer Grade), bleibt der Beschluss stehen und ist zu prüfen. Er ist Teil des Datenstands:
+
+- **Rückgängig / Wiederholen** gelten für Beschlüsse; „IST nach SOLL übertragen“ und „SOLL als neues IST übernehmen“ verwerfen sie
+  mit den Maßnahmen (die Rückfrage nennt es; „Rückgängig“ holt sie zurück).
+- **Dateien:** Markdown `beschluesse:` (je Beschluss `schluessel`, `status` = `zugestimmt`, `verweigert` oder `vertagt`, `gruende`,
+  `frist`, `notiz`) und XML `<decisions><decision key status reasons extensionUntil><note/></decision></decisions>`; Dateien ohne
+  Beschlüsse bleiben unverändert und ältere Dateien lassen sich öffnen. Ein Fokus-Ausschnitt enthält nur die Beschlüsse zu seinen
+  eigenen Maßnahmen. **Teil-XML und Übergangs-Export tragen keine Beschlüsse**, und das Zusammenführen lässt die Beschlüsse des
+  Gesamtstands unberührt.
+- Die Karte ersetzt nicht die Beschlussfassung im Gremium; sie hält deren Ergebnis fest.
 
 ### Reorganisation in zwei Sitzungen: Ausschreibung (§ 93), dann Besetzung (§ 99)
 
@@ -92,7 +178,8 @@ Im SOLL-Baum gibt es zwei Wege, die Person einer besetzten Stelle auf eine Vakan
   *Stelle besetzen* (empfohlen) oder *Als Führungskraft unterstellen*. Beim Besetzen folgt die Frage, ob die bisherige
   Stelle der Person nachbesetzt wird (*Ja, als vakant markieren*) oder entfällt (ihre Unterstellten rücken dann auf).
 - **Ohne Maus:** An jeder vakanten Kachel die Schaltfläche „Mit vorhandener Person besetzen“ wählen, die Person über
-  Suche und Liste auswählen (auch per Tastatur oder Touch) und dieselbe Frage zur bisherigen Stelle beantworten.
+  Suche und Liste auswählen (auch per Tastatur oder Touch; ein Doppelklick auf einen Listeneintrag bestätigt ihn sofort)
+  und dieselbe Frage zur bisherigen Stelle beantworten.
 
 Beim Besetzen wechseln Name, Personalnummer und Status intern/extern auf die vakante Stelle. Titel, Strukturrolle,
 Grade, Abteilung, Standort und Führungskraft der Stelle bleiben, denn das ist die ausgeschriebene Stelle. Die Meldung
@@ -201,7 +288,7 @@ erfassen, ändern und löschen. Wer eine Stelle erhält (auch von Hand), steht d
 Planung des SOLL: Sie zählen beim Vergleich von IST und SOLL als Änderung und bleiben bei „SOLL als neues IST übernehmen“
 im SOLL (das neue IST kennt nur die tatsächliche Besetzung).
 
-**Übergangs-Export:** Das Menü **Teil-XML → „Gestrichene / Übergangs-Stellen exportieren (Neuer AG) …“** öffnet einen
+**Übergangs-Export:** Das Menü **Datei / Projekt → „Übergangs-Export: Gestrichene / Übergangs-Stellen (Neuer AG) …“** öffnet einen
 Dialog mit Vorschau und erzeugt `BR-OrgBoard_Uebergang_<Titel>_<Datum>.xml` (siehe [Aufbau der XML-Datei](#aufbau-der-xml-datei)).
 Der aktuelle Stand bleibt unverändert. Der Export ([carveOut.ts](./src/utils/carveOut.ts)) überträgt die im SOLL entfallenen
 Stellen des IST (`!sollIds.has(istNode.id)`) samt ihrer inneren Unterstellung; eine Stelle ohne übertragene Führungskraft
@@ -245,7 +332,10 @@ darunter je Person eine Zeile „• Name [Personalnummer] · 60 % (0,6 FTE)“.
 - *Bearbeiten-Dialog:* „Mehrere Personen / Teilzeit (Job-Sharing) erfassen“ zeigt je Person Name, Personalnummer, Anteil und
   intern/extern, dazu die Stellenkapazität. Anteile lassen sich in Prozent (10–100 %) oder in FTE (0,1–1,0) eingeben; die
   Auswahl der Einheit rechnet die Eingaben um. Eine Statuszeile nennt die Belegung („2 Personen · belegt 100 % (1,0 FTE)
-  von 100 % Kapazität“) und weist auf eine Überbelegung hin, ohne das Übernehmen zu sperren.
+  von 100 % Kapazität“) und weist auf eine Überbelegung hin, ohne das Übernehmen zu sperren. Sind höchstens eine Person
+  erfasst, erscheint „Zurück zur Einzelansicht“ und führt zu den einfachen Feldern zurück (abgeblendet, wenn dabei eine
+  Teilvakanz verloren ginge). Kopf und Fuß des Dialogs bleiben beim Scrollen stehen, „Übernehmen“ ist also auch bei
+  vielen Besetzungen und Vorschlägen immer erreichbar.
 - *Schnelleingabe, Excel, PeopleSphere:* Zeilen mit derselben Stellen-ID, gleichen Stellenangaben und verschiedenen Personen
   (z. B. zwei Zeilen `P003` mit 60 % und 40 %) werden zu **einer** Stelle mit mehreren Besetzungen zusammengefasst, statt
   „ID doppelt vergeben“ zu melden. Die Prozentspalte versteht `0,6`, `60%` und `60,0 %`, siehe
@@ -417,7 +507,7 @@ Outlook, Markdown und XML nur den Teilbaum samt zugehörigen Funktionsblöcken u
 rechnen dann nur über den Teilbaum, und Titel und Dateiname tragen den Zusatz „Ausschnitt“. Das Speichern eines Ausschnitts gilt
 nicht als Sicherung des Gesamtstands. Hebt man den Fokus auf, gilt wieder der Gesamtstand.
 
-**Teil-XML:** Das Menü **Teil-XML** in der Kopfzeile bietet drei Wege:
+**Teil-XML:** Das Menü **Datei / Projekt** in der Kopfzeile bietet drei Einträge „Teil-XML: …“:
 
 - *Fokus-Teilbaum speichern* schneidet den fokussierten Teilbaum als `BR-OrgBoard_Teil_<Abteilung>_<Datum>.xml` heraus: IST und
   SOLL des Teilbaums, die zugehörigen Funktionsblöcke (alle ihre IST-Stellen liegen im Teilbaum, ersatzweise nach Abteilung;
@@ -427,7 +517,7 @@ nicht als Sicherung des Gesamtstands. Hebt man den Fokus auf, gilt wieder der Ge
 - *Nach Bereichen/Abteilungen zerlegen …* wählt eine Ebene des Organigramms (1 = oberste) und darin die Teilbäume; je gewähltem
   Teilbaum entsteht eine Datei. Der Gesamtstand bleibt unverändert, Stellen oberhalb der gewählten Ebene gehören zu keinem
   Teilstand. Der Browser lädt die Dateien nacheinander herunter und fragt eventuell einmalig, ob das erlaubt ist.
-- *Teil-XML zusammenführen (Merge) …* führt eine oder mehrere Teil-XML-Dateien (gleichzeitig wählbar) in den geöffneten Stand
+- *Zusammenführen (Merge) …* führt eine oder mehrere Teil-XML-Dateien (gleichzeitig wählbar) in den geöffneten Stand
   zurück. Der Dialog plant zuerst, ohne etwas zu ändern: Er nennt je Datei, was ersetzt, hinzugefügt oder entfernt wird (Stellen
   in SOLL und IST, Funktionsblöcke, Pool), und listet erkannte Konflikte als Fehler (sie sperren „Zusammenführen“), Warnungen
   und Hinweise. Erst „Zusammenführen“ übernimmt; „Rückgängig“ nimmt es in einem einzigen Schritt zurück.
@@ -455,18 +545,21 @@ für den Ausschnitt. „XML speichern“ behält den Umfang.
 
 ## Exportformate
 
-Alle Formate entstehen im Browser. Bis auf die XML-Datei zeigen sie dieselbe Beschlussvorlage.
+Alle Formate entstehen im Browser. Bis auf die XML- und CSV-Dateien zeigen sie dieselbe Beschlussvorlage.
 
-| Schaltfläche                | Ergebnis                                                                                        | Gedacht für                           |
-| --------------------------- | ----------------------------------------------------------------------------------------------- | ------------------------------------- |
-| Druckvorschau / PDF         | Vorschau mit „Drucken / Als PDF speichern“: DIN A4, 2 cm Rand, Schreiblinien für Notizen        | Sitzungsunterlage auf Papier oder PDF |
-| Word (.docx)                | Word-Datei mit Kopfzeile („Seite X von Y“), Tabellen und anklickbaren Kontrollkästchen          | Beschlussfassung und Protokoll        |
-| Outlook → Entwurf (.eml)    | E-Mail-Entwurf mit Betreff und formatierter Vorlage; ein Doppelklick öffnet ihn im Mailprogramm | Einladung an das Gremium              |
-| Outlook → Als Mail kopieren | Formatierte Vorlage in der Zwischenablage, mit Strg+V in eine geöffnete Nachricht einfügen      | Antwort oder vorhandene Nachricht     |
-| Markdown (.md)              | Vorlage mit vollständigem Datenstand                                                            | Ablage in Git, späteres Bearbeiten    |
-| XML speichern (.xml)        | Gesamter Datenstand (IST, SOLL, Pool, TOM) ohne Vorlagentext, siehe [Aufbau der XML-Datei](#aufbau-der-xml-datei) | Sicherung, Austausch zwischen Rechnern |
-| Teil-XML (Menü)             | Teilstand eines Teilbaums (Fokus oder je Bereich/Abteilung), Zusammenführen von Teilständen, siehe [Große Organisationen](#große-organisationen-1000-stellen-und-mehr-suche-fokus-teil-xml), und der [Übergangs-Export für den neuen Arbeitgeber](#übergang-zum-neuen-arbeitgeber-besetzungsvorschläge-und-carve-out-export) | Bearbeiten großer Organisationen in Teilen, Betriebsübergang |
-| CSV (Excel) (Menü)          | Alle Daten bzw. die TOM-Bilanz als CSV-Datei, siehe [CSV für Human Resources](#csv-für-human-resources-excel) | Weiterverarbeitung durch HR in Excel |
+| Menü / Eintrag                                              | Ergebnis                                                                                        | Gedacht für                           |
+| ----------------------------------------------------------- | ----------------------------------------------------------------------------------------------- | ------------------------------------- |
+| Druckvorschau / PDF                                         | Vorschau mit „Drucken / Als PDF speichern“: DIN A4, 2 cm Rand, Schreiblinien für Notizen        | Sitzungsunterlage auf Papier oder PDF |
+| Export / Weitergeben → Word-Beschlussvorlage (.docx)        | Word-Datei mit Kopfzeile („Seite X von Y“), Tabellen und anklickbaren Kontrollkästchen          | Beschlussfassung und Protokoll        |
+| Export / Weitergeben → Outlook-Entwurf (.eml)               | E-Mail-Entwurf mit Betreff und formatierter Vorlage; ein Doppelklick öffnet ihn im Mailprogramm | Einladung an das Gremium              |
+| Export / Weitergeben → Als Mail kopieren (Strg+V)           | Formatierte Vorlage in der Zwischenablage, mit Strg+V in eine geöffnete Nachricht einfügen      | Antwort oder vorhandene Nachricht     |
+| Export / Weitergeben → CSV: Alle Daten für HR / TOM-Bilanz  | CSV-Dateien, siehe [CSV für Human Resources](#csv-für-human-resources-excel)                    | Weiterverarbeitung durch HR in Excel  |
+| Datei / Projekt → Markdown (.md) sichern                    | Vorlage mit vollständigem Datenstand                                                            | Ablage in Git, späteres Bearbeiten    |
+| Datei / Projekt → XML speichern (.xml)                      | Gesamter Datenstand (IST, SOLL, Pool, TOM, Beschlüsse) ohne Vorlagentext, siehe [Aufbau der XML-Datei](#aufbau-der-xml-datei) | Sicherung, Austausch zwischen Rechnern |
+| Datei / Projekt → Teil-XML: … und Übergangs-Export          | Teilstand eines Teilbaums (Fokus oder je Bereich/Abteilung), Zusammenführen von Teilständen, siehe [Große Organisationen](#große-organisationen-1000-stellen-und-mehr-suche-fokus-teil-xml), und der [Übergangs-Export für den neuen Arbeitgeber](#übergang-zum-neuen-arbeitgeber-besetzungsvorschläge-und-carve-out-export) | Bearbeiten großer Organisationen in Teilen, Betriebsübergang |
+
+Festgehaltene [Beschlüsse und die Frist nach § 99 Abs. 3 BetrVG](#fristenwächter-und-beschlussfassung) stehen in der Vorlage aller
+Formate (Druckvorschau, Word, Markdown, Outlook).
 
 - **Nur die Markdown- und die XML-Datei lassen sich wieder öffnen.** Die anderen Formate sind Ausgaben. Solange der
   aktuelle Stand nicht als Markdown oder XML gesichert ist, warnt der Browser beim Schließen der Seite.
@@ -479,12 +572,12 @@ Alle Formate entstehen im Browser. Bis auf die XML-Datei zeigen sie dieselbe Bes
 
 ### CSV für Human Resources (Excel)
 
-Das Menü **CSV (Excel)** in der Kopfzeile bietet zwei Dateien ([csvExport.ts](./src/utils/csvExport.ts)):
+Das Menü **Export / Weitergeben** in der Kopfzeile bietet zwei CSV-Dateien ([csvExport.ts](./src/utils/csvExport.ts)):
 
-- **Alle Daten als CSV (.csv)** → `BR-OrgBoard_Daten_<Titel>_<Datum>.csv`: eine Zeile je Besetzung (die Teilzeit-Besetzungen
+- **CSV: Alle Daten für HR (.csv)** → `BR-OrgBoard_Daten_<Titel>_<Datum>.csv`: eine Zeile je Besetzung (die Teilzeit-Besetzungen
   einer geteilten Stelle je eine eigene Zeile), je Vakanz bzw. Teilvakanz, je Person in Pool 1 und Pool 2 und je im SOLL
   entfallener Stelle des IST. Die Zeilen einer Stelle ergeben zusammen ihre Kapazität.
-- **TOM-Bilanz als CSV (.csv)** → `BR-OrgBoard_TOM_<Titel>_<Datum>.csv`: alle Funktionsblöcke mit IST-FTE, IST-Köpfen,
+- **CSV: TOM-Bilanz (.csv)** → `BR-OrgBoard_TOM_<Titel>_<Datum>.csv`: alle Funktionsblöcke mit IST-FTE, IST-Köpfen,
   Verbleib, Übergang § 613a, Abbau, Aufbau, nicht zugeordneten FTE, Quell-Stellen und Begründung, dazu eine Summenzeile.
 
 Spalten der Datendatei: `Zustand` (`IST` = im SOLL fortgeführte Stelle, `SOLL`, `Pool 1 (Verbleib)`,
@@ -505,6 +598,49 @@ Per Doppelklick öffnet die Datei direkt in Excel. Excel entfernt dabei führend
 Unter einem [Fokus](#große-organisationen-1000-stellen-und-mehr-suche-fokus-teil-xml) gilt die Auswahl *Gesamtstand* bzw.
 *Fokus-Ausschnitt* wie bei den übrigen Exporten; im Ausschnitt rechnen Befunde und Pool nur über den Teilbaum. Die Dateien
 enthalten Personaldaten, siehe [Datenschutz](#datenschutz).
+
+### HR-Rücklauf: bearbeitete CSV als neuer SOLL-Stand
+
+Human Resources bearbeitet die CSV „Alle Daten für HR“ in Excel (Namen in vakante Zeilen eintragen, Grades ändern, Zeilen
+ergänzen) und schickt sie zurück. Die Datei lässt sich als **neuer SOLL-Stand** einlesen, ohne alles von Hand nachzubauen
+([quickInput.ts](./src/utils/quickInput.ts), `parseSollReturnInput`):
+
+1. Eine Organisation laden bzw. öffnen (das IST), dann das Feld **„IST-Zustand laden (Schnelleingabe / CSV)“** aufklappen.
+2. Die Datei mit „CSV-/Textdatei einlesen“ oder per Einfügen in das Eingabefeld bringen. Excel-Dateien in Windows-1252 erkennt
+   die App.
+3. **„Als neuen SOLL-Stand laden (HR-Rücklauf)“** wählen. Weicht der aktuelle SOLL vom IST ab, fragt die App vorher nach.
+
+Die Schaltfläche gibt es nur mit geladener Organisation. „Als IST-Zustand laden“ lehnt eine Datei mit Spalte „Zustand“ mit einem
+Hinweis ab, statt für jede fortgeführte Stelle (sie steht als IST und als SOLL darin) einen Fehler „ID doppelt vergeben“ zu melden.
+
+**Was gelesen wird:**
+
+- **Spalte „Zustand“** (auch „Stand“; „Status“ nur, wenn die Zellen Zustände nennen):
+  - `IST` und `Entfallen`: werden übersprungen. Das IST bleibt, wie es ist.
+  - `SOLL`: bildet den neuen SOLL-Baum. Mehrere Zeilen derselben Stelle ergeben eine Stelle mit mehreren Besetzungen (n:1,
+    Job-Sharing); eine Zeile `vakant` eine Vakanz; die Zeile `Teilvakanz` ist keine Person, sondern der freie Rest einer Stelle
+    (Kapazität aus „Stellenkapazität (FTE)“). Die Spalte „Vorgeschlagene Besetzung (§ 613a)“ einer Vakanz bzw. Teilvakanz
+    (`Anna Beispiel [b20001] · 60 % / Berta Muster · 40 %`) wird wieder zum Besetzungsvorschlag an der Stelle.
+  - `Pool 1 …` und `Pool 2 …`: bauen den Mitarbeiter-Pool wieder auf, samt Stand der Unterrichtung („Kein Widerspruch“,
+    „Zustimmung erteilt“), Widerspruch nach § 613a Abs. 6 BGB („Widerspruch § 613a Abs. 6“, Pool 1) und Zielstelle („Zielstelle
+    ZV05“, Pool 2). Hinweise der Personen aus dem bisherigen Pool bleiben erhalten. Wer im neuen SOLL eine Stelle hat, liegt nicht
+    mehr im Pool; die Meldung nennt es.
+  - Eine Zeile ohne Zustand gilt als SOLL (Hinweis), ein unbekannter Zustand ist ein Fehler mit Zeilennummer. Fehlt eine Zeile
+    `SOLL` ganz, gibt es nichts zu laden.
+- **Ohne Spalte „Zustand“** gilt die ganze Eingabe als neuer SOLL-Stand, gelesen wie die Schnelleingabe; der Pool bleibt.
+- **Spalten des Exports** werden erkannt (`Stellen-ID`, `Stellenkapazität (FTE)`, `Personen-Anteil (FTE)`, `Führungskraft-ID`,
+  `Status § 613a / Widerspruch` …); `Anteil (%)`, `Führungskraft-Name`, `BR-Zuständig`, `BetrVG-Befunde` und `Governance-Hinweise`
+  bleiben unbeachtet. Zeilen aus lauter Semikolons (Excel-Reste) entfallen, und das Hochkomma des Formelschutzes (`'=…`) wird
+  entfernt.
+- Die Spalte `OHB-Strukturrolle` nennt auch die aus der Stellenbezeichnung erkannte Rolle: Eine Rolle, die der Titel ohnehin ergibt,
+  gilt danach als nicht ausdrücklich gesetzt (sie wird weiter aus dem Titel abgeleitet).
+
+Das Laden ist **ein Schritt für „Rückgängig“**; das IST und die Beschlüsse bleiben unberührt. Die Meldung nennt Stellen, Vakanzen,
+Pool 1 und Pool 2 und die übersprungenen Zeilen und warnt, wenn keine Stellen-ID des Rücklaufs im IST vorkommt (andere Datei?).
+**Grenzen:** Das CSV enthält nicht alles, was der Datenstand kennt. Beschlüsse, TOM und Sitzungsdaten gehören nicht zum Rücklauf und
+bleiben unberührt; die Hinweise (`notiz`) der Personen im Pool bleiben nur erhalten, wenn die Person schon im Pool des geöffneten
+Stands liegt. Wandelt Excel beim Öffnen Personalnummern mit führenden Nullen (`0001234`) in Zahlen um, passen sie nicht mehr zum
+IST: Die Datei dann über **Daten → Aus Text/CSV** laden und die Spalte als Text importieren (siehe oben).
 
 ## Format der Schnelleingabe
 
@@ -561,7 +697,9 @@ P001; Dr. Anna Beispiel; Bereichsleitung PWM; FRA; 14; COO PWM; ; ; b10001
   weiteren bekannten Spalte –, ist die Spaltenreihenfolge frei (z. B. `Name;Standort;Vorgesetzter`). Erkannt werden
   u. a. `Personalnummer`, `PersNr`, `EmployeeID` und `User` (Personalnummer), `Entgeltgruppe`, `Tarifgruppe` und `EG`
   (Grade) sowie `Disziplinarischer Vorgesetzter`, `Vorgesetzten-ID` und `Reports To` (Führungskraft). Fehlt die
-  Spalte `ID`, vergibt die App die Stellen-IDs selbst.
+  Spalte `ID`, vergibt die App die Stellen-IDs selbst. Auch die Spaltennamen des CSV-Exports „Alle Daten für HR“ werden
+  erkannt (`Stellen-ID`, `Stellenkapazität (FTE)`, `Personen-Anteil (FTE)`, `Führungskraft-ID`); die Spalte `Zustand` dieses
+  Exports gehört zum [HR-Rücklauf](#hr-rücklauf-bearbeitete-csv-als-neuer-soll-stand).
 - **Excel und PeopleSphere:** Auswertung samt Kopfzeile kopieren (Strg+C) und im Eingabefeld einfügen (Strg+V) oder
   per Button „Aus Zwischenablage einfügen“ übernehmen. Verweigert der Browser den Zugriff auf die Zwischenablage,
   springt der Cursor ins Eingabefeld; dann mit Strg+V einfügen. Passen Spaltenüberschriften nicht, lassen sich weitere
@@ -708,7 +846,10 @@ Druckvorschau, PDF, Word, Markdown und E-Mail. Die Alarme blockieren nichts. Ext
   kennt `widerspruch_613a: true` (Widerspruch nach § 613a Abs. 6 BGB); ohne Personen im Pool fehlt der Abschnitt.
   [Besetzungsvorschläge](#übergang-zum-neuen-arbeitgeber-besetzungsvorschläge-und-carve-out-export) stehen als `vorschlag`
   (Liste wie `besetzungen`) in der Zeile der Stelle; ein vermerktes Übergangsmandat (§ 21a BetrVG) als `uebergangsmandat: true`
-  im Kopf des Frontmatters. Das TOM des
+  im Kopf des Frontmatters. Die Frist nach § 99 Abs. 3 BetrVG steht dort als `unterrichtung_am` (Eingang der Unterrichtung)
+  und `unterrichtung_vollstaendig: false` (nur bei unvollständiger Unterrichtung), die
+  [Beschlüsse zu den § 99-Maßnahmen](#fristenwächter-und-beschlussfassung) als Abschnitt `beschluesse` mit einer Zeile je Beschluss
+  (`schluessel`, `status`, `gruende`, `frist`, `notiz`); ohne sie fehlen die Felder. Das TOM des
   [TOM-Designers](#größere-vorhaben-planen-tom-designer-fte) steht im optionalen Abschnitt `tom` mit einer Zeile je
   Funktionsblock (`id`, `name`, `abteilung`, `standort`, `grade`, `ist_fte`, `verbleib_fte`, `uebergang_fte`,
   `abbau_fte`, `aufbau_fte`, `stellen`, `begruendung`); ohne Funktionsblöcke fehlt er. Ältere Dateien ohne diese Felder
@@ -731,7 +872,8 @@ und mit Attributnamen statt Werten:
 
 ```xml
 <brOrgBoard formatVersion="2" createdAt="2026-03-02">
-  <meta> <titel/> <fachbereich/> <sitzungsdatum/> <top/> <uebergangsmandat>true</uebergangsmandat> </meta>
+  <meta> <titel/> <fachbereich/> <sitzungsdatum/> <top/> <uebergangsmandat>true</uebergangsmandat>
+         <eingangUnterrichtung>2026-12-07</eingangUnterrichtung> <unterrichtungVollstaendig>false</unterrichtungVollstaendig> </meta>
   <scope type="partial|carveout" rootId anchorParentId department occupancyMode poolScope includeCutPositions/>   <!-- nur in Teil-XML bzw. Übergangs-Export -->
   <istOrg>  <node id personnelNumber name title grade location department isInternal fte positionCapacity structureRole> … </node> </istOrg>
   <tom>     <capability id name department location targetGrade istFte sollKeepFte sollTransferFte sollCutFte sollNewFte>
@@ -739,12 +881,19 @@ und mit Attributnamen statt Werten:
   <sollOrg> <node …> <suggestedOccupant name personnelNumber fte isInternal/> … </node> </sollOrg>
   <sollPool> <poolPerson id personnelNumber name oldTitle oldGrade oldLocation oldDepartment isInternal fte note
                          transfer transferConsent objected613a suggestedTargetId/> </sollPool>
+  <decisions> <decision key status reasons extensionUntil> <note>Text</note> </decision> </decisions>   <!-- nur mit Beschlüssen -->
 </brOrgBoard>
 ```
 
 - Untergeordnete Stellen stehen als `<node>` in ihrer Führungskraft. Optionale Angaben (Personalnummer, Stellenanteil,
-  Strukturrolle, Notiz, Übergang, Stand der Unterrichtung, Widerspruch, Zielstelle, Übergangsmandat) fehlen, wenn sie nicht
-  gesetzt sind.
+  Strukturrolle, Notiz, Übergang, Stand der Unterrichtung, Widerspruch, Zielstelle, Übergangsmandat, Eingang der
+  Unterrichtung) fehlen, wenn sie nicht gesetzt sind.
+- **Frist (§ 99 Abs. 3 BetrVG):** `<eingangUnterrichtung>` (Datum `JJJJ-MM-TT`) und `<unterrichtungVollstaendig>false</unterrichtungVollstaendig>`
+  in `<meta>`, nur wenn gesetzt; ein ungültiges Datum wird beim Lesen überlesen.
+- **Beschlüsse:** `<decisions>` steht nach `<sollPool>` und nur mit gefassten Beschlüssen. `key` ist die Maßnahme (`Art|Stellen-ID|Person`),
+  `status` `approved`, `rejected` oder `postponed` („offen“ steht nicht in der Datei), `reasons` die Verweigerungsgründe nach
+  § 99 Abs. 2 Nr. 1 bis 6 (`3,5`), `extensionUntil` das Fristdatum einer Vertagung, `<note>` die Anmerkung. Ein unbekannter `status`,
+  ein ungültiger Grund oder Termin und ein doppelter `key` sind Fehler. Teil-XML und Übergangs-Export enthalten kein `<decisions>`.
 - **Zwei Pools:** `transfer="true"` kennzeichnet Pool 2 (Übergang § 613a BGB), sonst liegt die Person in Pool 1.
   `transferConsent` (`no_objection` oder `consented`; „pending“ ist der Standard und wird nicht geschrieben) und
   `suggestedTargetId` gehören zu Pool 2, `objected613a="true"` (Widerspruch nach § 613a Abs. 6 BGB) zu Pool 1. Beim Lesen
@@ -789,10 +938,14 @@ und mit Attributnamen statt Werten:
 | CSV-Export für HR / Excel: Spalten, Format, Schutz gegen Formel-Injektion | [csvExport.ts](./src/utils/csvExport.ts) |
 | Kennzeichnungen für vakante Stellen        | `VACANCY_MARKER` in [betrvg.ts](./src/utils/betrvg.ts)                  |
 | Spaltenüberschriften der Schnelleingabe    | `HEADER_ALIASES` in [quickInput.ts](./src/utils/quickInput.ts)          |
+| HR-Rücklauf (CSV „Alle Daten für HR“ als neuer SOLL-Stand) | `parseSollReturnInput` in [quickInput.ts](./src/utils/quickInput.ts), `replaceSoll` in [board.ts](./src/utils/board.ts) |
+| Frist nach § 99 Abs. 3 BetrVG (Berechnung, Anzeige, Kopfzeile der Vorlage) | `calculateHearingDeadline` in [betrvg.ts](./src/utils/betrvg.ts), [hearing.ts](./src/utils/hearing.ts) |
+| Beschlüsse zu den § 99-Maßnahmen (Schlüssel, Gründe Nr. 1 bis 6, Bereinigung) | [decisions.ts](./src/utils/decisions.ts), `SECTION_99_REASONS` in [betrvg.ts](./src/utils/betrvg.ts) |
+| Tastenkürzel (Rückgängig, Wiederholen, Suche)  | [shortcuts.ts](./src/utils/shortcuts.ts)                              |
 | Bank-Governance: Regeln, Schwellen, Fundstellen, Erkennungsmuster | [governanceCheck.ts](./src/utils/governanceCheck.ts) |
 | Strukturrollen: Bezeichnungen, Erkennung aus dem Titel, Führungsebenen | [structureRole.ts](./src/utils/structureRole.ts) |
 | Regelungsabrede (OBS): Prüfung, Fundstellen und Texte | [governance.ts](./src/utils/governance.ts)             |
-| Zustandswechsel von IST, SOLL und Pool (Rückgängig, Abgleich von IST-Korrekturen) | [board.ts](./src/utils/board.ts) |
+| Zustandswechsel von IST, SOLL, Pool, TOM und Beschlüssen (Rückgängig, Wiederholen, Abgleich von IST-Korrekturen) | [board.ts](./src/utils/board.ts) |
 | TOM: Funktionsblöcke ableiten, FTE-Bilanz, Überführung ins SOLL | [tom.ts](./src/utils/tom.ts)                  |
 | Stellenanteil (FTE): Rechnen, Eingabe, Anzeige | [fte.ts](./src/utils/fte.ts)                                        |
 | Mehrere Personen je Stelle (n:1): Kapazität, Köpfe, Teilvakanz | [occupancy.ts](./src/utils/occupancy.ts)                |
@@ -822,6 +975,9 @@ Exportierte Vorlagen und HR-Exporte enthalten Personaldaten, in jedem Format:
 - **Personalnummern:** Sie sind personenbezogene Kennungen. Die Markdown- und die XML-Datei enthalten sie im Datenstand
   (Frontmatter, auch im Mitarbeiter-Pool `soll_pool` und in Besetzungsvorschlägen); die App zeigt sie an den Kacheln und in
   Tooltips an. Auf Wunsch lassen sich Namen weglassen und nur Personalnummern verwenden.
+- **Beschlüsse:** Die Beschlüsse zu den § 99-Maßnahmen samt Anmerkungen stehen in der Vorlage und im Datenstand (`beschluesse`
+  bzw. `<decisions>`); ihr Schlüssel enthält den Namen der betroffenen Person (klein geschrieben). Anmerkungen daher knapp und
+  sachlich halten. Ein Fokus-Ausschnitt trägt nur die Beschlüsse zu seinen eigenen Maßnahmen, Teil-XML und Übergangs-Export keine.
 - **Übergangs-Export und CSV:** Die Datei für den neuen Arbeitgeber (`BR-OrgBoard_Uebergang_*.xml`) und die CSV-Dateien
   enthalten Namen, Personalnummern und Arbeitszeitanteile. Sie nur auf einer datenschutzrechtlichen Grundlage (z. B. dem
   Betriebsübergang nach § 613a BGB bzw. der Beteiligung des Betriebsrats) und an berechtigte Stellen weitergeben; die Variante

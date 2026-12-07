@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import type { EmployeeNode, PositionOccupant } from '../types.ts'
 import {
+  canCollapseToSingle,
   displayName,
   getNodeOccupants,
+  hasOccupantIdentity,
   headcountOf,
   isVacant,
   normalizeOccupancy,
@@ -70,6 +72,43 @@ describe('getNodeOccupants und isVacant', () => {
     expect(displayName({ name: '', occupants: [LAURA, JONAS] })).toBe('Laura Hoffmann / Jonas Richter')
     expect(displayName({ name: '', personnelNumber: 'b2' })).toBe('b2')
     expect(displayName({ name: 'vakant' })).toBe('')
+  })
+})
+
+describe('hasOccupantIdentity: Vakanz-Kennzeichnungen sind keine Person', () => {
+  // Der Dialog „Stelle bearbeiten“ nutzt das beim Wechsel zu mehreren Personen: „vakant“ darf nicht als erste Person erscheinen.
+  it.each(['vakant', 'Vakant', 'N.N.', 'N. N.', 'nn', 'tbd', 'offen', '-', '–', '  unbesetzt  '])(
+    '„%s“ ist keine Person, auch nicht mit Personalnummer',
+    (name) => {
+      expect(hasOccupantIdentity({ name })).toBe(false)
+      expect(hasOccupantIdentity({ name, personnelNumber: 'b1' })).toBe(false)
+    },
+  )
+
+  it('erkennt einen Namen und eine reine Personalnummer als Person, nicht aber leere Angaben', () => {
+    expect(hasOccupantIdentity({ name: 'Anna Beispiel' })).toBe(true)
+    expect(hasOccupantIdentity({ name: '', personnelNumber: 'b2' })).toBe(true)
+    expect(hasOccupantIdentity({ name: '  ', personnelNumber: '  ' })).toBe(false)
+  })
+})
+
+describe('canCollapseToSingle: Rückweg von mehreren Personen zur Einzelansicht', () => {
+  it('erlaubt ihn bei einer Vakanz und bei einer Person, die die ganze Kapazität einnimmt', () => {
+    expect(canCollapseToSingle([], 1)).toBe(true)
+    expect(canCollapseToSingle([], 0.6)).toBe(true)
+    expect(canCollapseToSingle([1], 1)).toBe(true)
+    expect(canCollapseToSingle([0.6], 0.6)).toBe(true)
+    // Ohne Gleitkomma-Artefakte: 0,1 + 0,2 = 0,3
+    expect(canCollapseToSingle([0.3], 0.1 + 0.2)).toBe(true)
+  })
+
+  it('verweigert ihn bei einer Teilvakanz, mehreren Personen und ungültigen Angaben', () => {
+    // Die Einzelansicht kennt keine Teilvakanz: 60 % einer 100-%-Stelle gingen verloren.
+    expect(canCollapseToSingle([0.6], 1)).toBe(false)
+    expect(canCollapseToSingle([0.6, 0.4], 1)).toBe(false)
+    expect(canCollapseToSingle([undefined], 1)).toBe(false)
+    expect(canCollapseToSingle([0.6], undefined)).toBe(false)
+    expect(canCollapseToSingle([], undefined)).toBe(false)
   })
 })
 

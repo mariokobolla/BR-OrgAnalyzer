@@ -1,4 +1,5 @@
 import type {
+  BrDecision,
   CarveOutOccupancyMode,
   CarveOutPoolScope,
   EmployeeNode,
@@ -9,7 +10,8 @@ import type {
   TomCapability,
   TransferConsent,
 } from '../types.ts'
-import { isVacant, normalizeLocation } from './betrvg.ts'
+import { isValidIsoDate, isVacant, normalizeLocation } from './betrvg.ts'
+import { readDecision, type DecidedStatus, type DecisionMap } from './decisions.ts'
 import { FTE_MAX, FTE_MIN, formatFte, isValidFte, normalizeFte, roundFte } from './fte.ts'
 import { EMPTY_META, ISO_DATE, fileNameSlug, todayIso } from './meetingDocument.ts'
 import { hasOccupantIdentity } from './occupancy.ts'
@@ -31,6 +33,7 @@ import { buildTree, type NodeRecord } from './treeEdit.ts'
  *   <tom><capability id="CAP01" …><source id="P002"/><rationale>…</rationale></capability></tom>
  *   <sollOrg>…</sollOrg>
  *   <sollPool><poolPerson id="P003" …/></sollPool>
+ *   <decisions><decision key="VERSETZUNG_99|P003|carla test" status="rejected" reasons="3,5"><note>…</note></decision></decisions>
  * </brOrgBoard>
  * ```
  *
@@ -44,10 +47,15 @@ import { buildTree, type NodeRecord } from './treeEdit.ts'
  *
  * Die Unterstellung ergibt sich aus der Schachtelung der `node`-Elemente. Optionale Angaben stehen nur, wenn sie gesetzt
  * sind (Personalnummer, Strukturrolle, Stellenanteil unter 1,0, Stellenkapazität, Hinweis, Übergang, Zustimmung,
- * Widerspruch, Zielstelle, Übergangsmandat). Teilen sich mehrere Personen eine Stelle (n:1), stehen sie als
+ * Widerspruch, Zielstelle, Übergangsmandat, Eingang der Unterrichtung nach § 99 Abs. 3 BetrVG und der Vermerk einer
+ * unvollständigen Unterrichtung). Teilen sich mehrere Personen eine Stelle (n:1), stehen sie als
  * `<occupant name="…" fte="0.6" …/>` unter dem `node`; bei einer Person bleibt das kompakte Format. Besetzungsvorschläge
  * (§ 613a-Zuordnung) einer vakanten Stelle stehen als `<suggestedOccupant …/>` unter dem `node`. Ältere Dateien ohne
  * `tom` oder `sollPool` öffnen mit leerem TOM bzw. Pool.
+ *
+ * `decisions` (optional, nur mit gefassten Beschlüssen) hält die Beschlüsse des Betriebsrats zu den § 99-Maßnahmen (siehe
+ * decisions.ts): `status` = approved, rejected oder postponed, `reasons` die Verweigerungsgründe nach § 99 Abs. 2 Nr. 1
+ * bis 6, `extensionUntil` das Fristdatum einer Vertagung. Teil- und Übergangs-Exporte tragen keine Beschlüsse.
  */
 
 /** Version des XML-Formats (die Markdown-Vorlage trägt ihre eigene `format_version`). */
@@ -83,6 +91,8 @@ export interface XmlBoardState {
   soll: OrgTree
   sollPool: readonly PoolPerson[]
   tom: readonly TomCapability[]
+  /** Beschlüsse des Betriebsrats zu den § 99-Maßnahmen; fehlt, wenn die Datei keine `decisions` enthält */
+  decisions?: DecisionMap
   /** Teilstand: nur gesetzt, wenn die Datei ein `scope`-Element enthält */
   scope?: XmlScope
 }
@@ -228,6 +238,27 @@ function scopeElement(doc: XMLDocument, scope: XmlScope): Element {
   })
 }
 
+/** Beschlüsse des Betriebsrats zu den § 99-Maßnahmen; der Schlüssel stammt aus `decisionKey`, „offen“ steht nicht in der Datei. */
+function decisionsElement(doc: XMLDocument, decisions: DecisionMap): Element {
+  const section = element(doc, 'decisions')
+  const decided = Object.entries(decisions)
+    .filter(([, decision]) => decision.status !== 'open')
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+  for (const [key, decision] of decided) {
+    const created = element(doc, 'decision', {
+      key,
+      status: decision.status,
+      reasons: decision.reasonNos && decision.reasonNos.length > 0 ? decision.reasonNos.join(',') : undefined,
+      extensionUntil: decision.extensionUntil,
+    })
+    // Die Anmerkung kann mehrzeilig sein und steht deshalb als Text, nicht als Attribut.
+    const note = decision.note?.trim() ?? ''
+    if (note !== '') created.appendChild(element(doc, 'note', {}, note))
+    section.appendChild(created)
+  }
+  return section
+}
+
 /** Rückt die Elemente ein, damit die Datei lesbar bleibt; Elemente mit Text (z. B. `titel`) bleiben unverändert. */
 function indent(doc: XMLDocument, parent: Element, depth: number): void {
   const children = Array.from(parent.children)
@@ -253,6 +284,11 @@ export function exportToXml(state: XmlBoardState, options: { createdAt?: string 
   meta.appendChild(element(doc, 'top', {}, state.meta.agendaItem))
   // Nur beim Übergangsmandat (§ 21a BetrVG): Dateien ohne dieses Element bleiben unverändert.
   if (state.meta.transitionMandate) meta.appendChild(element(doc, 'uebergangsmandat', {}, 'true'))
+  // Ebenso die Frist nach § 99 Abs. 3 BetrVG: nur mit Eingang der Unterrichtung bzw. bei unvollständiger Unterrichtung.
+  if (state.meta.hearingReceivedDate && isValidIsoDate(state.meta.hearingReceivedDate)) {
+    meta.appendChild(element(doc, 'eingangUnterrichtung', {}, state.meta.hearingReceivedDate))
+  }
+  if (state.meta.hearingComplete === false) meta.appendChild(element(doc, 'unterrichtungVollstaendig', {}, 'false'))
 
   root.appendChild(meta)
   if (state.scope) root.appendChild(scopeElement(doc, state.scope))
@@ -260,6 +296,10 @@ export function exportToXml(state: XmlBoardState, options: { createdAt?: string 
   root.appendChild(tomElement(doc, state.tom))
   root.appendChild(orgElement(doc, 'sollOrg', state.soll))
   root.appendChild(poolElement(doc, state.sollPool))
+  // Nur mit gefassten Beschlüssen: Dateien ohne Beschlüsse bleiben unverändert.
+  if (state.decisions && Object.values(state.decisions).some((decision) => decision.status !== 'open')) {
+    root.appendChild(decisionsElement(doc, state.decisions))
+  }
   indent(doc, root, 0)
 
   const body = new XMLSerializer().serializeToString(doc).replace(/^<\?xml[^>]*\?>\s*/, '')
@@ -463,13 +503,47 @@ function readMeta(section: Element | undefined): MeetingMeta {
   if (!section) return { ...EMPTY_META }
   const date = childText(section, 'sitzungsdatum')
   const mandate = childText(section, 'uebergangsmandat')
+  const hearingReceived = childText(section, 'eingangUnterrichtung')
+  const hearingComplete = childText(section, 'unterrichtungVollstaendig')
   return {
     title: childText(section, 'titel'),
     division: childText(section, 'fachbereich'),
     meetingDate: ISO_DATE.test(date) ? date : '',
     agendaItem: childText(section, 'top'),
     ...(mandate === 'true' || mandate === '1' ? { transitionMandate: true } : {}),
+    ...(isValidIsoDate(hearingReceived) ? { hearingReceivedDate: hearingReceived } : {}),
+    ...(hearingComplete === 'false' || hearingComplete === '0' ? { hearingComplete: false } : {}),
   }
+}
+
+const XML_DECISION_STATUSES: readonly DecidedStatus[] = ['approved', 'rejected', 'postponed']
+
+/** Liest die optionalen Beschlüsse; ältere Dateien ohne `decisions` haben keine (`undefined`). */
+function readDecisions(section: Element | undefined): DecisionMap | undefined {
+  if (!section) return undefined
+  const decisions = new Map<string, BrDecision>()
+  childElements(section, 'decision').forEach((item, index) => {
+    const where = `Abschnitt „decisions“, Beschluss ${index + 1}`
+    const key = attribute(item, 'key')
+    if (key === '') throw new Error(`${where}: „key“ fehlt.`)
+    if (decisions.has(key)) throw new Error(`${where}: Schlüssel „${key}“ ist doppelt vergeben.`)
+    const reasons = attribute(item, 'reasons')
+    decisions.set(
+      key,
+      readDecision(
+        {
+          status: attribute(item, 'status'),
+          reasons: reasons === '' ? [] : reasons.split(','),
+          extensionUntil: attribute(item, 'extensionUntil'),
+          note: childText(item, 'note'),
+        },
+        where,
+        (word) => XML_DECISION_STATUSES.find((status) => status === word),
+        'approved, rejected oder postponed',
+      ),
+    )
+  })
+  return decisions.size > 0 ? Object.fromEntries(decisions) : undefined
 }
 
 const CARVE_OUT_OCCUPANCY_MODES: readonly CarveOutOccupancyMode[] = ['assigned', 'vacantWithSuggestion', 'vacantClean']
@@ -556,12 +630,14 @@ export function importFromXml(xml: string): XmlBoardState {
 
   const section = (name: string) => childElements(root, name)[0]
   const scope = readScope(section('scope'))
+  const decisions = readDecisions(section('decisions'))
   return {
     meta: readMeta(section('meta')),
     ist: readOrg(section('istOrg'), 'istOrg'),
     soll: readOrg(section('sollOrg'), 'sollOrg'),
     sollPool: readPool(section('sollPool')),
     tom: readTom(section('tom')),
+    ...(decisions === undefined ? {} : { decisions }),
     ...(scope ? { scope } : {}),
   }
 }

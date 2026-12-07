@@ -38,6 +38,9 @@ interface TreeToolbarProps {
 
 const number = new Intl.NumberFormat('de-DE')
 
+/** Kennung des Suchfelds: Das Tastenkürzel Strg+F in App.tsx springt dorthin. */
+export const TREE_SEARCH_ID = 'tree-search'
+
 const CRUMB_BUTTON =
   'inline-flex cursor-pointer items-center gap-1 rounded px-1 py-0.5 font-medium text-blue-800 underline-offset-2 hover:bg-blue-50 ' +
   'hover:underline focus-visible:outline-2 focus-visible:outline-blue-600'
@@ -70,6 +73,7 @@ export function TreeToolbar({
         <div className="relative min-w-64 flex-1">
           <Search size={15} className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-slate-400" aria-hidden />
           <input
+            id={TREE_SEARCH_ID}
             type="search"
             className={`${INPUT} pl-8`}
             value={draft}
@@ -80,7 +84,7 @@ export function TreeToolbar({
             }}
             placeholder="Suchen: Name, Personalnummer, Stellen-ID, Jobtitel oder Abteilung"
             aria-label="Stellen suchen"
-            title="Mehrere Wörter müssen alle vorkommen; Groß-/Kleinschreibung und Umlaute spielen keine Rolle."
+            title="Mehrere Wörter müssen alle vorkommen; Groß-/Kleinschreibung und Umlaute spielen keine Rolle. Tastenkürzel: Strg+F"
             autoComplete="off"
             spellCheck={false}
           />

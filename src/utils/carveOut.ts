@@ -453,7 +453,7 @@ export function extractCarveOutState(state: XmlBoardState, options: CarveOutOpti
     notes.push('Es ist kein Ziel-TOM entstanden: Weder Übergangsvolumen im TOM noch übertragene Stellen.')
   }
 
-  const { transitionMandate: _previous, ...baseMeta } = state.meta
+  const { transitionMandate: _mandate, hearingReceivedDate: _received, hearingComplete: _complete, ...baseMeta } = state.meta
   const scope: XmlScope = {
     type: 'carveout',
     occupancyMode: options.occupancyMode,
@@ -462,6 +462,7 @@ export function extractCarveOutState(state: XmlBoardState, options: CarveOutOpti
   }
   return {
     state: {
+      // Die Frist nach § 99 Abs. 3 BetrVG gehört zum Verfahren beim bisherigen Arbeitgeber und geht nicht mit über.
       meta: options.transitionMandate === false ? baseMeta : { ...baseMeta, transitionMandate: true },
       ist: [],
       soll: tree,

@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
-import { Lightbulb, Plus, Trash2, Users } from 'lucide-react'
+import { Lightbulb, Plus, Trash2, User, Users } from 'lucide-react'
 import type { PositionOccupant, StructureRole } from '../types.ts'
 import { BR_LOCATIONS, isVacancyMarker } from '../utils/betrvg.ts'
 import {
@@ -14,7 +14,13 @@ import {
   sumFte,
   type ShareUnit,
 } from '../utils/fte.ts'
-import { getNodeOccupants, hasOccupantIdentity, normalizePersonnelNumber, positionCapacityOf } from '../utils/occupancy.ts'
+import {
+  canCollapseToSingle,
+  getNodeOccupants,
+  hasOccupantIdentity,
+  normalizePersonnelNumber,
+  positionCapacityOf,
+} from '../utils/occupancy.ts'
 import {
   LEADERSHIP_LEVELS,
   STRUCTURE_ROLES,
@@ -217,6 +223,7 @@ export function EditDialog({
 
   /** Wechselt von der Eingabe einer Person zu mehreren: Die bisherige Person wird die erste Zeile. */
   const startSharing = () => {
+    // hasOccupantIdentity weist auch Vakanz-Kennzeichnungen („vakant“, „N.N.“) zurück: Sie werden keine Person.
     const person: Partial<PositionOccupant> | undefined = hasOccupantIdentity({ name: form.name.trim(), personnelNumber })
       ? {
           name: form.name.trim(),
@@ -229,6 +236,22 @@ export function EditDialog({
     setRowCounter(person ? 2 : 1)
     setCapacityText(formatShareInput(FTE_MAX, unit))
     setShared(true)
+  }
+
+  /** Zurück zur Einzelansicht, solange höchstens eine Person die ganze Kapazität einnimmt (siehe `canCollapseToSingle`). */
+  const canReturnToSingle = shared && canCollapseToSingle(shares, capacity)
+  const stopSharing = () => {
+    if (!canReturnToSingle || capacity === undefined) return
+    const [row] = filled
+    const [share] = shares
+    setForm((current) => ({
+      ...current,
+      name: row ? row.name.trim() : '',
+      personnelNumber: row && row.personnelNumber.trim() !== '' ? row.personnelNumber.trim() : undefined,
+      isInternal: row ? row.isInternal : current.isInternal,
+    }))
+    setFteText(String(row && share !== undefined ? share : capacity))
+    setShared(false)
   }
 
   const submit = (event: FormEvent) => {
@@ -274,18 +297,21 @@ export function EditDialog({
   }
 
   return (
+    // Kopf und Fuß bleiben stehen, nur die Felder dazwischen scrollen: So sind „Abbrechen“ und „Übernehmen“ auch bei einer
+    // geteilten Stelle mit Besetzungsvorschlägen auf einem kleinen Bildschirm erreichbar. `open:flex` statt `flex`, damit
+    // der geschlossene Dialog verborgen bleibt.
     <dialog
       ref={dialogRef}
       onClose={onClose}
       aria-labelledby={`${id}-heading`}
-      className="m-auto w-[min(42rem,calc(100vw-2rem))] rounded-xl border border-slate-200 bg-white p-0 text-slate-900 shadow-2xl backdrop:bg-slate-900/50"
+      className="m-auto max-h-[calc(100dvh-2rem)] w-[min(42rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-xl border border-slate-200 bg-white p-0 text-slate-900 shadow-2xl backdrop:bg-slate-900/50 open:flex"
     >
-      <form onSubmit={submit}>
-        <h2 id={`${id}-heading`} className="border-b border-slate-200 px-5 py-3 text-base font-bold">
+      <form onSubmit={submit} className="flex min-h-0 flex-1 flex-col">
+        <h2 id={`${id}-heading`} className="shrink-0 border-b border-slate-200 px-5 py-3 text-base font-bold">
           {heading}
         </h2>
 
-        <div className="grid gap-4 px-5 py-4 sm:grid-cols-2">
+        <div className="grid min-h-0 flex-1 content-start gap-4 overflow-y-auto px-5 py-4 sm:grid-cols-2">
           {shared ? (
             <fieldset className="space-y-2.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 sm:col-span-2">
               <legend className="flex items-center gap-1.5 px-1 text-xs font-semibold text-slate-700">
@@ -412,6 +438,22 @@ export function EditDialog({
                   <Plus size={13} aria-hidden />
                   Weitere Person / Teilzeitkraft
                 </button>
+                {filled.length <= 1 && (
+                  <button
+                    type="button"
+                    className={BUTTON_SMALL}
+                    onClick={stopSharing}
+                    disabled={!canReturnToSingle}
+                    title={
+                      canReturnToSingle
+                        ? 'Zurück zur Eingabe einer einzelnen Person bzw. einer Vakanz'
+                        : 'Nicht möglich: Die Person nimmt nicht die ganze Stellenkapazität ein (Teilvakanz) oder die Angaben sind ungültig. Anteil und Kapazität angleichen.'
+                    }
+                  >
+                    <User size={13} aria-hidden />
+                    Zurück zur Einzelansicht
+                  </button>
+                )}
                 <p
                   role="status"
                   className={[
@@ -726,7 +768,7 @@ export function EditDialog({
           )}
         </div>
 
-        <div className="flex justify-end gap-2 rounded-b-xl border-t border-slate-200 bg-slate-50 px-5 py-3">
+        <div className="flex shrink-0 justify-end gap-2 rounded-b-xl border-t border-slate-200 bg-slate-50 px-5 py-3">
           <button type="button" className={BUTTON_SECONDARY} onClick={onClose}>
             Abbrechen
           </button>

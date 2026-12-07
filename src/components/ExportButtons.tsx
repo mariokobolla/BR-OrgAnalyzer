@@ -1,13 +1,14 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
 import {
   ArrowRightLeft,
   ChevronDown,
+  CircleQuestionMark,
   ClipboardCopy,
   FileCode,
   FileDown,
   FileSpreadsheet,
-  FileStack,
   FileText,
+  FolderOpen,
   Focus,
   LoaderCircle,
   Mail,
@@ -19,46 +20,62 @@ import {
 import { BUTTON_PRIMARY, BUTTON_SECONDARY } from './ui.ts'
 
 interface ExportButtonsProps {
-  /** Ohne geladene Organisation gibt es nichts zu exportieren */
+  /** Ohne geladene Organisation gibt es nichts zu speichern oder zu exportieren; Öffnen geht immer */
   disabled: boolean
   /** Die Word-Datei wird gerade erzeugt */
   wordBusy: boolean
+  onOpenMarkdown: () => void
+  onOpenXml: () => void
   onPreview: () => void
   onWord: () => void
   onOutlookDraft: () => void
   onCopyMail: () => void
   onMarkdown: () => void
   onXml: () => void
+  /**
+   * Ein Fokus ist aktiv und „Fokus-Ausschnitt“ gewählt: „XML speichern“ sichert dann nur den Teilbaum (siehe `exportXml`
+   * in App.tsx), nicht den Gesamtstand
+   */
+  xmlSavesFocus: boolean
   /** Ein Fokus ist aktiv: Nur dann lässt sich der Fokus-Teilbaum als Teil-XML speichern */
   canSaveFocus: boolean
   onFocusXml: () => void
   onSplitXml: () => void
   onMergeXml: () => void
-  /** „Gestrichene / Übergangs-Stellen exportieren (Neuer AG) …“: öffnet den Einstellungsdialog des Übergangs-Exports */
+  /** „Gestrichene / Übergangs-Stellen (Neuer AG) …“: öffnet den Einstellungsdialog des Übergangs-Exports */
   onCarveOutXml: () => void
-  /** „Alle Daten als CSV“ für Human Resources / Excel */
+  /** „Alle Daten für HR“ als CSV für Human Resources / Excel */
   onCsvData: () => void
-  /** „TOM-Bilanz als CSV“; nur mit Funktionsblöcken im TOM */
+  /** „TOM-Bilanz“ als CSV; nur mit Funktionsblöcken im TOM */
   onCsvTom: () => void
   canExportTomCsv: boolean
+  /** Öffnet die Kurzanleitung mit Farblegende */
+  onHelp: () => void
 }
 
 interface MenuItem {
   icon: LucideIcon
+  /** Zusätzliche Klassen am Symbol, z. B. die Farbe oder die Drehung des Wartesymbols */
+  iconClassName?: string
   label: string
   onSelect: () => void
   disabled?: boolean
   title?: string
 }
 
+/** Eine Zeile des Menüs: ein Eintrag oder eine Trennlinie zwischen zwei Gruppen. */
+type MenuEntry = MenuItem | 'separator'
+
 interface MenuButtonProps {
   icon: LucideIcon
   label: string
   title: string
-  disabled: boolean
+  disabled?: boolean
+  /** Eine Aktion des Menüs läuft: Das Symbol der Schaltfläche wird zum Wartesymbol, auch wenn das Menü geschlossen ist */
+  busy?: boolean
   /** Breite des Menüs in Pixeln, passend zur Tailwind-Klasse */
   width: 256 | 320 | 384
-  items: readonly MenuItem[]
+  items: readonly MenuEntry[]
 }
 
 const WIDTH_CLASS = { 256: 'w-64', 320: 'w-80', 384: 'w-96' } as const
@@ -67,47 +84,83 @@ const MENU_ITEM =
   'flex w-full cursor-pointer items-center gap-2 px-3 py-2 text-left text-sm text-slate-700 hover:bg-slate-100 ' +
   'focus-visible:bg-slate-100 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent'
 
-/** Schaltfläche mit Auswahlmenü: schließt bei Klick daneben, Escape und Fokusverlust und klappt zur freien Seite auf. */
-function MenuButton({ icon: Icon, label, title, disabled, width, items }: MenuButtonProps) {
+/**
+ * Schaltfläche mit Auswahlmenü: schließt bei Klick daneben, Escape und Fokusverlust und klappt zur freien Seite auf. Mit der
+ * Tastatur öffnet Pfeil nach unten das Menü; Pfeiltasten, Pos1 und Ende wählen den Eintrag, Escape schließt es.
+ */
+function MenuButton({ icon: Icon, label, title, disabled = false, busy = false, width, items }: MenuButtonProps) {
   /** Kante der Schaltfläche, an der das geöffnete Menü ausgerichtet ist */
   const [menuAnchor, setMenuAnchor] = useState<'left' | 'right' | null>(null)
   const rootRef = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
+  const menuRef = useRef<HTMLDivElement>(null)
+  /** Das Menü wurde mit der Tastatur geöffnet: Der erste Eintrag bekommt den Fokus, sobald es dasteht */
+  const focusFirstOnOpen = useRef(false)
   const menuId = useId()
   const menuOpen = menuAnchor !== null
 
   useEffect(() => {
     if (!menuOpen) return
+    if (focusFirstOnOpen.current) {
+      focusFirstOnOpen.current = false
+      menuRef.current?.querySelector<HTMLButtonElement>('[role="menuitem"]:not(:disabled)')?.focus()
+    }
     const onPointerDown = (event: PointerEvent) => {
       if (!rootRef.current?.contains(event.target as Node)) setMenuAnchor(null)
     }
-    const onKeyDown = (event: KeyboardEvent) => {
+    const onEscape = (event: globalThis.KeyboardEvent) => {
       if (event.key !== 'Escape') return
       setMenuAnchor(null)
       triggerRef.current?.focus()
     }
     document.addEventListener('pointerdown', onPointerDown)
-    document.addEventListener('keydown', onKeyDown)
+    document.addEventListener('keydown', onEscape)
     return () => {
       document.removeEventListener('pointerdown', onPointerDown)
-      document.removeEventListener('keydown', onKeyDown)
+      document.removeEventListener('keydown', onEscape)
     }
   }, [menuOpen])
 
-  const toggleMenu = () => {
-    if (menuOpen) {
-      setMenuAnchor(null)
-      return
-    }
+  const openMenu = () => {
     // Das Menü klappt nach links auf, solange dort Platz ist; am linken Fensterrand nach rechts.
     const right = triggerRef.current?.getBoundingClientRect().right ?? width
     setMenuAnchor(right >= width ? 'right' : 'left')
+  }
+
+  const toggleMenu = () => {
+    if (menuOpen) setMenuAnchor(null)
+    else openMenu()
+  }
+
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
+    if (!menuOpen) {
+      if (event.target !== triggerRef.current || event.key !== 'ArrowDown') return
+      event.preventDefault()
+      focusFirstOnOpen.current = true
+      openMenu()
+      return
+    }
+    const entries = [...(menuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)') ?? [])]
+    if (entries.length === 0) return
+    event.preventDefault()
+    const current = entries.indexOf(document.activeElement as HTMLButtonElement)
+    const next =
+      event.key === 'Home'
+        ? 0
+        : event.key === 'End'
+          ? entries.length - 1
+          : event.key === 'ArrowDown'
+            ? (current + 1) % entries.length
+            : (current <= 0 ? entries.length : current) - 1
+    entries[next].focus()
   }
 
   return (
     <div
       ref={rootRef}
       className="relative"
+      onKeyDown={onKeyDown}
       onBlur={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget)) setMenuAnchor(null)
       }}
@@ -118,35 +171,45 @@ function MenuButton({ icon: Icon, label, title, disabled, width, items }: MenuBu
         className={BUTTON_SECONDARY}
         onClick={toggleMenu}
         disabled={disabled}
+        aria-haspopup="menu"
         aria-expanded={menuOpen}
-        aria-controls={menuId}
+        aria-controls={menuOpen ? menuId : undefined}
+        aria-busy={busy}
         title={title}
       >
-        <Icon size={16} aria-hidden />
+        {busy ? <LoaderCircle size={16} className="animate-spin text-blue-700" aria-hidden /> : <Icon size={16} aria-hidden />}
         {label}
         <ChevronDown size={14} aria-hidden />
       </button>
       {menuOpen && (
         <div
+          ref={menuRef}
           id={menuId}
+          role="menu"
+          aria-label={label}
           className={`absolute z-20 mt-1 ${WIDTH_CLASS[width]} overflow-hidden rounded-md border border-slate-200 bg-white py-1 shadow-lg ${menuAnchor === 'right' ? 'right-0' : 'left-0'}`}
         >
-          {items.map(({ icon: ItemIcon, label: itemLabel, onSelect, disabled: itemDisabled, title: itemTitle }) => (
-            <button
-              key={itemLabel}
-              type="button"
-              className={MENU_ITEM}
-              disabled={itemDisabled}
-              title={itemTitle}
-              onClick={() => {
-                setMenuAnchor(null)
-                onSelect()
-              }}
-            >
-              <ItemIcon size={16} className="shrink-0" aria-hidden />
-              {itemLabel}
-            </button>
-          ))}
+          {items.map((entry, index) =>
+            entry === 'separator' ? (
+              <hr key={`separator-${index}`} role="separator" className="my-1 border-slate-200" />
+            ) : (
+              <button
+                key={entry.label}
+                type="button"
+                role="menuitem"
+                className={MENU_ITEM}
+                disabled={entry.disabled}
+                title={entry.title}
+                onClick={() => {
+                  setMenuAnchor(null)
+                  entry.onSelect()
+                }}
+              >
+                <entry.icon size={16} className={`shrink-0 ${entry.iconClassName ?? ''}`} aria-hidden />
+                {entry.label}
+              </button>
+            ),
+          )}
         </div>
       )}
     </div>
@@ -154,19 +217,22 @@ function MenuButton({ icon: Icon, label, title, disabled, width, items }: MenuBu
 }
 
 /**
- * Exportbereich der Kopfzeile: Druckvorschau, Word, Outlook (Auswahlmenü), Markdown, XML, das Menü „Teil-XML“ für große
- * Organisationen und den Übergang zu einem neuen Arbeitgeber sowie das Menü „CSV (Excel)“ für Human Resources. Die
- * Schaltflächen stehen ohne eigenen Rahmen direkt in der Leiste und brechen dort mit um.
+ * Aktionen der Kopfzeile in drei Gruppen, damit sie auch auf einem 14-Zoll-Laptop in einer Zeile stehen: das Menü
+ * „Datei / Projekt“ (Öffnen, Sichern, Teil-XML und Übergangs-Export), das Menü „Export / Weitergeben“ (Word, Outlook, CSV),
+ * der Hauptbutton „Druckvorschau / PDF“ und das Hilfe-Symbol mit der Kurzanleitung.
  */
 export function ExportButtons({
   disabled,
   wordBusy,
+  onOpenMarkdown,
+  onOpenXml,
   onPreview,
   onWord,
   onOutlookDraft,
   onCopyMail,
   onMarkdown,
   onXml,
+  xmlSavesFocus,
   canSaveFocus,
   onFocusXml,
   onSplitXml,
@@ -175,9 +241,111 @@ export function ExportButtons({
   onCsvData,
   onCsvTom,
   canExportTomCsv,
+  onHelp,
 }: ExportButtonsProps) {
   return (
     <>
+      <MenuButton
+        icon={FolderOpen}
+        label="Datei / Projekt"
+        title="Öffnen, Sichern, Teil-XML für große Organisationen und Übergangs-Export für den neuen Arbeitgeber"
+        width={384}
+        items={[
+          {
+            icon: FolderOpen,
+            label: 'Vorlage öffnen (.md)',
+            onSelect: onOpenMarkdown,
+            title: 'Öffnet eine mit „Markdown (.md) sichern“ gespeicherte Beschlussvorlage samt Datenstand',
+          },
+          {
+            icon: FileCode,
+            label: 'XML öffnen (.xml)',
+            onSelect: onOpenXml,
+            title: 'Öffnet einen mit „XML speichern“ gesicherten Datenstand einschließlich TOM',
+          },
+          'separator',
+          {
+            icon: FileDown,
+            label: 'Markdown (.md) sichern',
+            onSelect: onMarkdown,
+            disabled,
+            title:
+              'Speichert die Beschlussvorlage samt vollständigem Datenstand (IST, SOLL, Pool, TOM); „Vorlage öffnen“ lädt sie wieder',
+          },
+          {
+            icon: FileCode,
+            label: xmlSavesFocus ? 'XML speichern: Fokus-Ausschnitt (.xml)' : 'XML speichern (.xml)',
+            onSelect: onXml,
+            disabled,
+            title: xmlSavesFocus
+              ? 'Speichert den Fokus-Ausschnitt (Teilbaum mit zugehörigen Funktionsblöcken und Pool-Personen) als Teil-XML. ' +
+                'Das gilt nicht als Sicherung des Gesamtstands; mit „Gesamtstand“ über den Bäumen sichert dieser Eintrag alles.'
+              : 'Sichert den gesamten Datenstand (IST, SOLL, Pool und TOM) lokal als XML-Datei. „XML öffnen“ lädt sie wieder.',
+          },
+          'separator',
+          {
+            icon: Focus,
+            label: 'Teil-XML: Fokus-Teilbaum speichern',
+            onSelect: onFocusXml,
+            disabled: disabled || !canSaveFocus,
+            title: canSaveFocus
+              ? 'Speichert den fokussierten Teilbaum mit zugehörigen Funktionsblöcken und Pool-Personen als Teil-XML'
+              : 'Zuerst an einer Kachel „Auf Teilbaum fokussieren“ wählen',
+          },
+          {
+            icon: Scissors,
+            label: 'Teil-XML: Nach Bereichen/Abteilungen zerlegen …',
+            onSelect: onSplitXml,
+            disabled,
+          },
+          { icon: Merge, label: 'Teil-XML: Zusammenführen (Merge) …', onSelect: onMergeXml, disabled },
+          {
+            icon: ArrowRightLeft,
+            label: 'Übergangs-Export: Gestrichene / Übergangs-Stellen (Neuer AG) …',
+            onSelect: onCarveOutXml,
+            disabled,
+            title:
+              'Erzeugt einen eigenen Datenstand für den neuen Arbeitgeber (§ 613a BGB, Übergangsmandat § 21a BetrVG): ' +
+              'leeres IST, übertragene Stellen im SOLL mit Besetzungsvorschlägen',
+          },
+        ]}
+      />
+
+      <MenuButton
+        icon={FileDown}
+        label="Export / Weitergeben"
+        title="Beschlussvorlage als Word-Datei, per Outlook oder als CSV für Human Resources (Excel) weitergeben"
+        disabled={disabled}
+        busy={wordBusy}
+        width={320}
+        items={[
+          {
+            icon: wordBusy ? LoaderCircle : FileText,
+            iconClassName: wordBusy ? 'animate-spin text-blue-700' : 'text-blue-700',
+            label: 'Word-Beschlussvorlage (.docx)',
+            onSelect: onWord,
+            disabled: wordBusy,
+            title: 'Beschlussvorlage als Word-Datei herunterladen',
+          },
+          { icon: Mail, label: 'Outlook-Entwurf (.eml)', onSelect: onOutlookDraft },
+          { icon: ClipboardCopy, label: 'Als Mail kopieren (Strg+V)', onSelect: onCopyMail },
+          'separator',
+          {
+            icon: FileSpreadsheet,
+            label: 'CSV: Alle Daten für HR (.csv)',
+            onSelect: onCsvData,
+            title: 'Daten für Human Resources: UTF-8 mit BOM, Semikolon und Dezimalkomma – öffnet direkt im deutschen Excel',
+          },
+          {
+            icon: FileSpreadsheet,
+            label: 'CSV: TOM-Bilanz (.csv)',
+            onSelect: onCsvTom,
+            disabled: !canExportTomCsv,
+            title: canExportTomCsv ? undefined : 'Das TOM hat noch keine Funktionsblöcke',
+          },
+        ]}
+      />
+
       <button
         type="button"
         className={BUTTON_PRIMARY}
@@ -191,100 +359,13 @@ export function ExportButtons({
 
       <button
         type="button"
-        className={BUTTON_SECONDARY}
-        onClick={onWord}
-        disabled={disabled || wordBusy}
-        aria-busy={wordBusy}
-        title="Beschlussvorlage als Word-Datei herunterladen"
+        className="grid size-9 cursor-pointer place-items-center rounded-md border border-slate-300 bg-white text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
+        onClick={onHelp}
+        aria-label="Hilfe: Kurzanleitung und Farblegende"
+        title="Hilfe: Kurzanleitung, Farblegende und Tastenkürzel"
       >
-        {wordBusy ? (
-          <LoaderCircle size={16} className="animate-spin text-blue-700" aria-hidden />
-        ) : (
-          <FileText size={16} className="text-blue-700" aria-hidden />
-        )}
-        Word (.docx)
+        <CircleQuestionMark size={18} aria-hidden />
       </button>
-
-      <MenuButton
-        icon={Mail}
-        label="Outlook"
-        title="Beschlussvorlage per E-Mail weitergeben"
-        disabled={disabled}
-        width={256}
-        items={[
-          { icon: Mail, label: 'Outlook-Entwurf (.eml)', onSelect: onOutlookDraft },
-          { icon: ClipboardCopy, label: 'Als Mail kopieren (Strg+V)', onSelect: onCopyMail },
-        ]}
-      />
-
-      <button
-        type="button"
-        className={BUTTON_SECONDARY}
-        onClick={onMarkdown}
-        disabled={disabled}
-        title="Speichert die Vorlage samt Datenstand. Nur diese Datei lässt sich später wieder öffnen."
-      >
-        <FileDown size={16} aria-hidden />
-        Markdown (.md)
-      </button>
-
-      <button
-        type="button"
-        className={BUTTON_SECONDARY}
-        onClick={onXml}
-        disabled={disabled}
-        title="Sichert den gesamten Datenstand (IST, SOLL, Pool und TOM) lokal als XML-Datei. „XML öffnen“ lädt sie wieder."
-      >
-        <FileCode size={16} aria-hidden />
-        XML speichern (.xml)
-      </button>
-
-      <MenuButton
-        icon={FileStack}
-        label="Teil-XML"
-        title="Große Organisationen und Betriebsübergang: Teilbaum als Teil-XML speichern, nach Bereichen zerlegen, Teil-XMLs zusammenführen oder Stellen für den neuen Arbeitgeber exportieren"
-        disabled={disabled}
-        width={384}
-        items={[
-          {
-            icon: Focus,
-            label: 'Fokus-Teilbaum speichern',
-            onSelect: onFocusXml,
-            disabled: !canSaveFocus,
-            title: canSaveFocus
-              ? 'Speichert den fokussierten Teilbaum mit zugehörigen Funktionsblöcken und Pool-Personen als Teil-XML'
-              : 'Zuerst an einer Kachel „Auf Teilbaum fokussieren“ wählen',
-          },
-          { icon: Scissors, label: 'Nach Bereichen/Abteilungen zerlegen …', onSelect: onSplitXml },
-          { icon: Merge, label: 'Teil-XML zusammenführen (Merge) …', onSelect: onMergeXml },
-          {
-            icon: ArrowRightLeft,
-            label: 'Gestrichene / Übergangs-Stellen exportieren (Neuer AG) …',
-            onSelect: onCarveOutXml,
-            title:
-              'Erzeugt einen eigenen Datenstand für den neuen Arbeitgeber (§ 613a BGB, Übergangsmandat § 21a BetrVG): ' +
-              'leeres IST, übertragene Stellen im SOLL mit Besetzungsvorschlägen',
-          },
-        ]}
-      />
-
-      <MenuButton
-        icon={FileSpreadsheet}
-        label="CSV (Excel)"
-        title="Daten für Human Resources: UTF-8 mit BOM, Semikolon und Dezimalkomma – öffnet direkt im deutschen Excel"
-        disabled={disabled}
-        width={256}
-        items={[
-          { icon: FileSpreadsheet, label: 'Alle Daten als CSV (.csv)', onSelect: onCsvData },
-          {
-            icon: FileSpreadsheet,
-            label: 'TOM-Bilanz als CSV (.csv)',
-            onSelect: onCsvTom,
-            disabled: !canExportTomCsv,
-            title: canExportTomCsv ? undefined : 'Das TOM hat noch keine Funktionsblöcke',
-          },
-        ]}
-      />
     </>
   )
 }

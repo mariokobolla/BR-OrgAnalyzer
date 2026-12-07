@@ -91,6 +91,19 @@ export function displayName(node: OccupancyFields): string {
   return getNodeOccupants(node).map(occupantName).join(' / ')
 }
 
+/**
+ * Darf die Eingabe mehrerer Personen zurück zur Einzelansicht (eine Person bzw. Vakanz)? Ja bei höchstens einer Person, die
+ * die ganze Kapazität der Stelle einnimmt (oder bei einer Vakanz): Die Einzelansicht kennt keine Teilvakanz, sie würde beim
+ * Zurückwechseln verloren gehen.
+ * @param shares Arbeitszeitanteile der erkennbaren Personen (FTE; `undefined` = ungültige Eingabe)
+ * @param capacity Kapazität der Stelle in FTE; `undefined` = ungültige Eingabe
+ */
+export function canCollapseToSingle(shares: readonly (number | undefined)[], capacity: number | undefined): boolean {
+  if (capacity === undefined || shares.length > 1) return false
+  const [share] = shares
+  return shares.length === 0 || (share !== undefined && sumFte([share]) === sumFte([capacity]))
+}
+
 /** Kapazität der Stelle in FTE: ausdrücklich gesetzt, bei mehreren Besetzungen 1,0, sonst der Stellenanteil. */
 export function positionCapacityOf(node: OccupancyFields): number {
   if (isValidFte(node.positionCapacity)) return roundFte(node.positionCapacity)

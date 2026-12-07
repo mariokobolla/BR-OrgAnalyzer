@@ -22,6 +22,7 @@ import {
   type ParagraphChild,
 } from 'docx'
 import type { DiffResult, MeetingMeta, OrgTree, TomCapability } from '../types.ts'
+import type { DecisionMap } from './decisions.ts'
 import { downloadBlob } from './download.ts'
 import { SEVERITY_LABELS } from './governanceCheck.ts'
 import {
@@ -92,18 +93,19 @@ function heading(text: string, level: 1 | 2, pageBreakBefore = false): Paragraph
   })
 }
 
-/** Anklickbares Kontrollkästchen (Inhaltssteuerelement) mit Beschriftung. */
-function checkLine(label: string, options: IParagraphOptions = {}): Paragraph {
+/** Anklickbares Kontrollkästchen (Inhaltssteuerelement) mit Beschriftung; `checked` setzt den Haken (gefasster Beschluss). */
+function checkLine(label: string, options: IParagraphOptions & { checked?: boolean } = {}): Paragraph {
+  const { checked = false, ...paragraph } = options
   return para(
     [
       new CheckBox({
-        checked: false,
+        checked,
         checkedState: { value: '2612', font: 'MS Gothic' },
         uncheckedState: { value: '2610', font: 'MS Gothic' },
       }),
       run(` ${label}`, { size: SIZE.table }),
     ],
-    { spacing: { after: 30 }, ...options },
+    { spacing: { after: 30 }, ...paragraph },
   )
 }
 
@@ -308,16 +310,21 @@ function summarySection(document: MeetingDocument): Block[] {
 
 function caseForm(item: MeetingDocument['consent'][number]): Table {
   const widths = [2700, CONTENT_WIDTH - 2700]
+  const { decision } = item
   const rows: [label: string, value: string, minHeight?: number][] = [
     [CASE_FIELDS.measure, `${item.measure} (§ 99 BetrVG)`],
     [CASE_FIELDS.location, item.jurisdiction],
     [CASE_FIELDS.before, item.before],
     [CASE_FIELDS.after, item.after],
     [CASE_FIELDS.preliminary, `${item.reason}. ${item.assessment}`],
-    [CASE_FIELDS.refusal, '', 800],
-    [CASE_FIELDS.deadline, '', 500],
-    [CASE_FIELDS.vote, CASE_FIELDS.voteBlank],
   ]
+  // Ein gefasster Beschluss füllt seine Felder vor; ohne Beschluss bleiben sie leer zum Ausfüllen.
+  if (decision) rows.push([CASE_FIELDS.outcome, decision.outcome])
+  rows.push(
+    [decision?.refusalLabel ?? CASE_FIELDS.refusal, decision?.refusal ?? '', 800],
+    [CASE_FIELDS.deadline, decision?.deadline ?? '', 500],
+    [CASE_FIELDS.vote, CASE_FIELDS.voteBlank],
+  )
   return grid(
     widths,
     rows.map(
@@ -353,7 +360,14 @@ function consentSection(document: MeetingDocument): Block[] {
               cell(item.measure, widths[3], { bold: true }),
               cell(item.before, widths[4]),
               cell(item.after, widths[5]),
-              cell([checkLine(approve), checkLine(refuse), checkLine(postpone)], widths[6]),
+              cell(
+                [
+                  checkLine(approve, { checked: item.decision?.status === 'approved' }),
+                  checkLine(refuse, { checked: item.decision?.status === 'rejected' }),
+                  checkLine(postpone, { checked: item.decision?.status === 'postponed' }),
+                ],
+                widths[6],
+              ),
             ],
           }),
       ),
@@ -659,7 +673,10 @@ export function buildWordDocument(document: MeetingDocument): Document {
   })
 }
 
-/** Erzeugt die Word-Datei als Blob. Mit `tom` enthält sie den Abschnitt „TOM- und FTE-Bilanz“. */
+/**
+ * Erzeugt die Word-Datei als Blob. Mit `tom` enthält sie den Abschnitt „TOM- und FTE-Bilanz“, mit `decisions` sind die
+ * gefassten Beschlüsse zu den § 99-Maßnahmen angekreuzt und in den Einzelfällen vorausgefüllt.
+ */
 export function createWordBlob(
   ist: OrgTree,
   soll: OrgTree,
@@ -667,8 +684,9 @@ export function createWordBlob(
   meta: MeetingMeta,
   createdAt?: string,
   tom?: readonly TomCapability[],
+  decisions?: DecisionMap,
 ): Promise<Blob> {
-  return Packer.toBlob(buildWordDocument(buildMeetingDocument(ist, soll, diff, { meta, createdAt, tom })))
+  return Packer.toBlob(buildWordDocument(buildMeetingDocument(ist, soll, diff, { meta, createdAt, tom, decisions })))
 }
 
 /** Lädt die Beschlussvorlage als BR-Vorlage_<Titel>_<Datum>.docx herunter und gibt den Dateinamen zurück. */
@@ -678,8 +696,9 @@ export async function downloadWordDocument(
   diff: DiffResult,
   meta: MeetingMeta,
   tom?: readonly TomCapability[],
+  decisions?: DecisionMap,
 ): Promise<string> {
   const fileName = meetingFileName(meta, undefined, 'docx')
-  downloadBlob(fileName, await createWordBlob(ist, soll, diff, meta, undefined, tom))
+  downloadBlob(fileName, await createWordBlob(ist, soll, diff, meta, undefined, tom, decisions))
   return fileName
 }

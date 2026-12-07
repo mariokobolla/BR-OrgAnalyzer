@@ -1,5 +1,5 @@
 import { useId, useRef, useState, type ChangeEvent } from 'react'
-import { ChevronDown, ChevronRight, ClipboardPaste, FileText, FileUp, ListTree, Plus } from 'lucide-react'
+import { ChevronDown, ChevronRight, ClipboardPaste, FileSpreadsheet, FileText, FileUp, ListTree, Plus } from 'lucide-react'
 import type { SampleId } from '../sampleData.ts'
 import { QUICK_INPUT_FORMAT, decodeTextFile, type QuickInputIssue } from '../utils/quickInput.ts'
 import { BUTTON_PRIMARY, BUTTON_SECONDARY, CARD, INPUT } from './ui.ts'
@@ -11,6 +11,8 @@ interface QuickInputPanelProps {
   onTextChange: (text: string) => void
   issues: readonly QuickInputIssue[]
   onLoad: () => void
+  /** Rücklauf von Human Resources als neuen SOLL-Stand laden; nur mit geladener Organisation (sonst fehlt die Schaltfläche) */
+  onLoadReturn?: () => void
   onStartEmpty: () => void
   /** Beispiele zur Auswahl; die Erläuterung steht unter der Auswahl */
   samples: readonly { id: SampleId; label: string; description: string }[]
@@ -30,6 +32,7 @@ export function QuickInputPanel({
   onTextChange,
   issues,
   onLoad,
+  onLoadReturn,
   onStartEmpty,
   samples,
   onLoadSample,
@@ -111,6 +114,15 @@ export function QuickInputPanel({
             optionale Spalte „Stellenkapazität“. Zeilen aus Excel lassen
             sich samt Kopfzeile einfügen – mit Strg+V oder über den Button „Aus Zwischenablage einfügen“.
           </p>
+          {onLoadReturn && (
+            <p className="text-xs leading-relaxed text-slate-600">
+              <strong>HR-Rücklauf:</strong> Die von HR in Excel bearbeitete Datei „CSV: Alle Daten für HR“ (Spalte „Zustand“)
+              einlesen oder einfügen und „Als neuen SOLL-Stand laden (HR-Rücklauf)“ wählen. Die Zeilen IST und Entfallen werden
+              übersprungen, die Zeilen SOLL bilden den neuen SOLL-Stand, die Zeilen Pool 1 und Pool 2 den Mitarbeiter-Pool; das
+              IST bleibt unverändert, „Rückgängig“ stellt den bisherigen Stand wieder her. Personalnummern mit führenden Nullen
+              dürfen Excel nicht in Zahlen umwandeln (Spalte als Text formatieren).
+            </p>
+          )}
 
           <textarea
             ref={textareaRef}
@@ -151,6 +163,17 @@ export function QuickInputPanel({
               <ListTree size={16} aria-hidden />
               Als IST-Zustand laden
             </button>
+            {onLoadReturn && (
+              <button
+                type="button"
+                className={BUTTON_SECONDARY}
+                onClick={onLoadReturn}
+                title="Für die von HR bearbeitete Datei „CSV: Alle Daten für HR“: Ersetzt das SOLL (und den Mitarbeiter-Pool), das IST bleibt unverändert."
+              >
+                <FileSpreadsheet size={16} aria-hidden />
+                Als neuen SOLL-Stand laden (HR-Rücklauf)
+              </button>
+            )}
             <button type="button" className={BUTTON_SECONDARY} onClick={pasteFromClipboard}>
               <ClipboardPaste size={16} aria-hidden />
               Aus Zwischenablage einfügen

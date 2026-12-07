@@ -1,28 +1,33 @@
 import { describe, expect, it } from 'vitest'
-import type { OrgTree, TomCapability } from '../types.ts'
+import type { OrgTree, PoolPerson, TomCapability } from '../types.ts'
 import { SAMPLE_HYBRID_BANK } from '../sampleData.ts'
 import { analyzeDiff, checkContinuedEmployment, countStaffReduction, isVacant } from './betrvg.ts'
 import {
   acceptSuggestion,
   adoptSollAsIst,
+  applyMerge,
   applyTom,
   assignFromPool,
   copyIstToSoll,
   createBoard,
   dismissFromPool,
+  editDecisions,
   editIst,
   editSoll,
   editTom,
   mergeBaseline,
   movePoolPerson,
   objectTransfer,
+  redoBoard,
   releaseSollPerson,
+  replaceSoll,
   sameTree,
   setPoolConsent,
   setPoolTarget,
   undoBoard,
   type Board,
 } from './board.ts'
+import { NO_DECISIONS, withDecision, type DecisionMap } from './decisions.ts'
 import { exportToMeetingMarkdown, importFromMeetingMarkdown } from './markdownExport.ts'
 import { parseQuickInput } from './quickInput.ts'
 import { flattenTree } from './tree.ts'
@@ -645,5 +650,268 @@ describe('TOM im Board: FTE-Planung mit Rückgängig', () => {
     // „Rückgängig“ nach einer Änderung am SOLL bringt auch das TOM auf den damaligen Stand zurück.
     const changed = editSoll(editTom(board, setCut(2)), (soll) => updateNode(soll, 'ZV02', { grade: 10 }))
     expect(undoBoard(undoBoard(changed)).tom).toBe(tom)
+  })
+})
+
+describe('redoBoard: Wiederholen nach Rückgängig', () => {
+  const { ist, tom } = SAMPLE_HYBRID_BANK
+  const withTom = () => createBoard(ist, ist, [], tom)
+  const grade = (board: Board, value: number, id = 'ZV02') =>
+    editSoll(board, (soll) => updateNode(soll, id, { grade: value }))
+  const setCut = (value: number) => (list: readonly TomCapability[]) =>
+    list.map((capability) => (capability.id === 'CAP02' ? { ...capability, sollCutFte: value } : capability))
+
+  it('hat anfangs nichts zu wiederholen und lässt das Board dann unverändert', () => {
+    const board = withTom()
+    expect(board.future).toEqual([])
+    expect(redoBoard(board)).toBe(board)
+  })
+
+  it('stellt rückgängig gemachte Änderungen in der ursprünglichen Reihenfolge wieder her', () => {
+    const first = grade(withTom(), 10)
+    const second = grade(first, 11)
+
+    const once = undoBoard(second)
+    expect(once.soll).toBe(first.soll)
+    expect(once.future).toHaveLength(1)
+    const twice = undoBoard(once)
+    expect(twice.soll).toBe(ist)
+    expect(twice.future).toHaveLength(2)
+
+    const redone1 = redoBoard(twice)
+    expect(redone1.soll).toBe(first.soll)
+    expect(redone1.past).toHaveLength(1)
+    expect(redone1.future).toHaveLength(1)
+    const redone2 = redoBoard(redone1)
+    expect(redone2.soll).toBe(second.soll)
+    expect(redone2.past).toHaveLength(2)
+    expect(redone2.future).toEqual([])
+    expect(redoBoard(redone2)).toBe(redone2)
+  })
+
+  it('kehrt mit Rückgängig und Wiederholen genau zum selben Stand von IST, SOLL, Pool und TOM zurück', () => {
+    // TOM ändern (nur die Begründung), SOLL ableiten (der Pool entsteht), dann eine Person aus dem Pool einer Stelle zuweisen.
+    const edited = editTom(withTom(), (list) =>
+      list.map((capability, position) => (position === 0 ? { ...capability, rationale: 'Geändert' } : capability)),
+    )
+    const { board: applied } = applyTom(edited, { mode: 'tabulaRasa' })
+    const index = applied.sollPool.findIndex((person) => person.oldNodeId === 'ZV02')
+    expect(index).toBeGreaterThanOrEqual(0)
+    const final = assignFromPool(applied, index, 'ZV02')
+    expect(final.past).toHaveLength(3)
+
+    let board = final
+    for (let step = 0; step < 3; step++) board = undoBoard(board)
+    expect(board.tom).toBe(tom)
+    expect(board.soll).toBe(ist)
+    expect(board.sollPool).toEqual([])
+    for (let step = 0; step < 3; step++) board = redoBoard(board)
+
+    expect(board.ist).toBe(final.ist)
+    expect(board.soll).toBe(final.soll)
+    expect(board.sollPool).toBe(final.sollPool)
+    expect(board.tom).toBe(final.tom)
+    expect(board.past).toHaveLength(3)
+    expect(board.future).toEqual([])
+  })
+
+  it('wiederholt ein zusammengefasstes TOM-Feld als einen Schritt; danach beginnt eine neue Eingabe einen neuen Schritt', () => {
+    let board = withTom()
+    for (const value of [1, 1.5, 1.25]) board = editTom(board, (list) => setCut(value)(list), 'CAP02:sollCutFte')
+    expect(board.past).toHaveLength(1)
+
+    const undone = undoBoard(board)
+    expect(undone.tom).toBe(tom)
+    const redone = redoBoard(undone)
+    expect(redone.tom[1].sollCutFte).toBe(1.25)
+    expect(redone.past).toHaveLength(1)
+
+    const next = editTom(redone, setCut(2), 'CAP02:sollCutFte')
+    expect(next.past).toHaveLength(2)
+  })
+
+  describe('jede neue Änderung beendet das Wiederholen', () => {
+    // SOLL weicht vom IST ab (ZV02), und eine weitere, rückgängig gemachte Änderung (ZV04) wartet auf „Wiederholen“.
+    const waiting = undoBoard(grade(grade(withTom(), 10), 11, 'ZV04'))
+
+    const operations: Record<string, (board: Board) => Board> = {
+      editSoll: (board) => grade(board, 10, 'ZV03'),
+      editIst: (board) => editIst(board, (current) => updateNode(current, 'ZV03', { grade: 8 })).board,
+      editTom: (board) => editTom(board, setCut(3)),
+      'editTom mit Zusammenfassung': (board) => editTom(board, setCut(3), 'CAP02:sollCutFte'),
+      editDecisions: (board) => editDecisions(board, (decisions) => withDecision(decisions, 'K1', { status: 'approved' })),
+      applyTom: (board) => applyTom(board, { mode: 'preserve' }).board,
+      copyIstToSoll,
+      adoptSollAsIst,
+      releaseSollPerson: (board) => releaseSollPerson(board, 'ZV03', 'VACATE'),
+      applyMerge: (board) =>
+        applyMerge(board, { ist: board.ist, soll: board.soll, sollPool: board.sollPool, tom: setCut(9)(board.tom) }),
+    }
+
+    it('hat Voraussetzungen: etwas wartet auf „Wiederholen“, und das SOLL weicht vom IST ab', () => {
+      expect(waiting.future).toHaveLength(1)
+      expect(sameTree(waiting.ist, waiting.soll)).toBe(false)
+    })
+
+    it.each(Object.entries(operations))('%s leert die Liste', (_name, operate) => {
+      const next = operate(waiting)
+      expect(next).not.toBe(waiting)
+      expect(next.future).toEqual([])
+      expect(redoBoard(next)).toBe(next)
+    })
+
+    it('eine Änderung, die nichts ändert, lässt das Wiederholbare stehen', () => {
+      expect(editSoll(waiting, (soll) => soll)).toBe(waiting)
+      expect(editTom(waiting, (list) => list)).toBe(waiting)
+      expect(editDecisions(waiting, (decisions) => decisions)).toBe(waiting)
+      expect(editSoll(waiting, (soll) => soll).future).toHaveLength(1)
+    })
+  })
+})
+
+describe('replaceSoll: neuer SOLL-Stand aus dem HR-Rücklauf', () => {
+  const planned = () => editSoll(createBoard(IST), (soll) => updateNode(soll, 'P003', { grade: 10 }))
+  const returned = () => updateNode(IST, 'P004', { grade: 11 })
+  const poolPerson = (name: string, personnelNumber: string): PoolPerson => ({
+    oldNodeId: 'P009',
+    name,
+    personnelNumber,
+    oldTitle: 'Referent',
+    oldGrade: 9,
+    oldLocation: 'FRA',
+    oldDepartment: '',
+    isInternal: true,
+  })
+
+  it('ersetzt das SOLL in einem Schritt für „Rückgängig“ und lässt das IST unberührt', () => {
+    const board = planned()
+    const next = replaceSoll(board, returned())
+
+    expect(next.ist).toBe(board.ist)
+    expect(next.soll).toEqual(returned())
+    expect(findings(next)).toEqual(['P004:HOEHERGRUPPIERUNG'])
+    expect(next.past).toHaveLength(board.past.length + 1)
+
+    const undone = undoBoard(next)
+    expect(undone.soll).toBe(board.soll)
+    expect(redoBoard(undone).soll).toEqual(returned())
+  })
+
+  it('ersetzt mit angegebenem Pool auch diesen und nimmt Personen, die im neuen SOLL eine Stelle haben, heraus', () => {
+    const board = createBoard(IST, IST, [poolPerson('Alt Bestand', 'b90')])
+    const next = replaceSoll(board, returned(), [poolPerson('Emil Probe', 'b10003'), poolPerson('Neu Im Pool', 'b91')])
+
+    // Emil Probe hat im SOLL eine Stelle (P005): Er liegt nicht im Pool.
+    expect(next.sollPool.map((person) => person.name)).toEqual(['Neu Im Pool'])
+    expect(undoBoard(next).sollPool.map((person) => person.name)).toEqual(['Alt Bestand'])
+  })
+
+  it('lässt ohne Angabe den bisherigen Pool stehen', () => {
+    const board = createBoard(IST, IST, [poolPerson('Alt Bestand', 'b90')])
+    expect(replaceSoll(board, returned()).sollPool).toBe(board.sollPool)
+  })
+
+  it('ändert nichts, wenn der Rücklauf dem aktuellen Stand entspricht, und beendet sonst das Wiederholen', () => {
+    const board = planned()
+    expect(replaceSoll(board, structuredClone(board.soll))).toBe(board)
+
+    const waiting = undoBoard(planned())
+    expect(waiting.future).toHaveLength(1)
+    expect(replaceSoll(waiting, returned()).future).toEqual([])
+  })
+})
+
+describe('Beschlüsse zu den § 99-Maßnahmen im Board', () => {
+  const approve = (key: string) => (decisions: DecisionMap) => withDecision(decisions, key, { status: 'approved' })
+  const note = (key: string, text: string) => (decisions: DecisionMap) =>
+    withDecision(decisions, key, { status: 'rejected', reasonNos: [3], note: text })
+
+  it('hat anfangs keine Beschlüsse und trägt sie nur, wenn welche vorliegen', () => {
+    expect(createBoard(IST)).not.toHaveProperty('decisions')
+    expect(createBoard(IST, IST, [], [], {})).not.toHaveProperty('decisions')
+    const decisions = { K1: { status: 'approved' } } as const
+    expect(createBoard(IST, IST, [], [], decisions).decisions).toBe(decisions)
+  })
+
+  it('macht einen Beschluss mit Rückgängig und Wiederholen als einen Schritt rück- bzw. wiederholbar', () => {
+    const board = editDecisions(createBoard(IST), approve('K1'))
+    expect(board.decisions).toEqual({ K1: { status: 'approved' } })
+    expect(board.past).toHaveLength(1)
+
+    const undone = undoBoard(board)
+    expect(undone.decisions).toBeUndefined()
+    expect(undone.past).toHaveLength(0)
+    expect(redoBoard(undone).decisions).toEqual({ K1: { status: 'approved' } })
+  })
+
+  it('lässt IST, SOLL, Pool und TOM unberührt und umgekehrt die Beschlüsse bei Änderungen am SOLL stehen', () => {
+    const decided = editDecisions(createBoard(IST), approve('K1'))
+    expect(decided.soll).toBe(IST)
+    expect(decided.ist).toBe(IST)
+
+    const planned = editSoll(decided, (soll) => updateNode(soll, 'P003', { grade: 10 }))
+    expect(planned.decisions).toEqual({ K1: { status: 'approved' } })
+    // Rückgängig stellt zuerst das SOLL wieder her und lässt den Beschluss stehen.
+    expect(undoBoard(planned).decisions).toEqual({ K1: { status: 'approved' } })
+    expect(undoBoard(undoBoard(planned)).decisions).toBeUndefined()
+  })
+
+  it('fasst die Eingabe einer Anmerkung (gleicher Schlüssel) zu einem Schritt zusammen', () => {
+    let board = createBoard(IST)
+    for (const text of ['z', 'zu', 'zu s']) board = editDecisions(board, note('K1', text), 'K1:note')
+    expect(board.past).toHaveLength(1)
+    expect(board.decisions?.K1.note).toBe('zu s')
+
+    expect(undoBoard(board).decisions).toBeUndefined()
+    // Eine Eingabe bei einer anderen Maßnahme beginnt einen neuen Schritt.
+    const other = editDecisions(board, note('K2', 'x'), 'K2:note')
+    expect(other.past).toHaveLength(2)
+    // Ebenso nach einer anderen Änderung dazwischen.
+    const between = editDecisions(
+      editSoll(board, (soll) => updateNode(soll, 'P003', { grade: 10 })),
+      note('K1', 'zu so'),
+      'K1:note',
+    )
+    expect(between.past).toHaveLength(3)
+  })
+
+  it('entfernt einen Beschluss mit „offen“; der letzte entfernte Beschluss lässt keine leere Abbildung zurück', () => {
+    const decided = editDecisions(createBoard(IST), approve('K1'))
+    const reopened = editDecisions(decided, (decisions) => withDecision(decisions, 'K1', { status: 'open' }))
+    expect(reopened.decisions).toBeUndefined()
+    expect(reopened.past).toHaveLength(2)
+    expect(editDecisions(createBoard(IST), (decisions) => decisions)).toEqual(createBoard(IST))
+    expect(editDecisions(createBoard(IST), () => NO_DECISIONS).past).toHaveLength(0)
+  })
+
+  it('verwirft die Beschlüsse mit den geplanten Maßnahmen: „IST nach SOLL übertragen“ und „SOLL als neues IST übernehmen“', () => {
+    const planned = editDecisions(
+      editSoll(createBoard(IST), (soll) => updateNode(soll, 'P003', { grade: 10 })),
+      approve('K1'),
+    )
+
+    const copied = copyIstToSoll(planned)
+    expect(copied.decisions).toBeUndefined()
+    expect(undoBoard(copied).decisions).toEqual({ K1: { status: 'approved' } })
+
+    const adopted = adoptSollAsIst(planned)
+    expect(adopted.decisions).toBeUndefined()
+    expect(undoBoard(adopted).decisions).toEqual({ K1: { status: 'approved' } })
+
+    // Ohne Änderung am Stand bleiben auch die Beschlüsse.
+    const unchanged = editDecisions(createBoard(IST), approve('K1'))
+    expect(adoptSollAsIst(unchanged)).toBe(unchanged)
+    expect(copyIstToSoll(unchanged)).toBe(unchanged)
+  })
+
+  it('kommt beim Zusammenführen von Teil-XML (applyMerge) mit den Beschlüssen des Gesamtstands aus', () => {
+    const decided = editDecisions(createBoard(IST), approve('K1'))
+    const merged = applyMerge(decided, {
+      ist: decided.ist,
+      soll: updateNode(decided.soll, 'P003', { grade: 10 }),
+      sollPool: decided.sollPool,
+      tom: decided.tom,
+    })
+    expect(merged.decisions).toEqual({ K1: { status: 'approved' } })
   })
 })

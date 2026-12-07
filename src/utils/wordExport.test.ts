@@ -3,7 +3,8 @@ import { beforeAll, describe, expect, it } from 'vitest'
 import type { MeetingMeta, OrgTree, PoolPerson, TomCapability } from '../types.ts'
 import { SAMPLE_HYBRID_BANK } from '../sampleData.ts'
 import { analyzeDiff } from './betrvg.ts'
-import { DOCUMENT_TEXT, SECTION_TITLES, TOM_SECTION_TITLE } from './meetingDocument.ts'
+import type { DecisionMap } from './decisions.ts'
+import { CASE_FIELDS, DOCUMENT_TEXT, SECTION_TITLES, TOM_SECTION_TITLE, listConsentCases } from './meetingDocument.ts'
 import { objectToTransfer, releasePerson, type PlanState } from './pool.ts'
 import { parseQuickInput } from './quickInput.ts'
 import { IST, META, buildSoll } from './testScenario.ts'
@@ -18,8 +19,9 @@ async function readWord(
   tom?: readonly TomCapability[],
   ist: OrgTree = IST,
   meta: MeetingMeta = META,
+  decisions?: DecisionMap,
 ) {
-  const blob = await createWordBlob(ist, soll, analyzeDiff(ist, soll, pool), meta, '2026-12-05', tom)
+  const blob = await createWordBlob(ist, soll, analyzeDiff(ist, soll, pool), meta, '2026-12-05', tom, decisions)
   const files = unzipSync(new Uint8Array(await blob.arrayBuffer()))
   const xml = (part: string) => strFromU8(files[`word/${part}.xml`])
   const text = (part: string) =>
@@ -89,6 +91,50 @@ describe('createWordBlob', () => {
 
   it('bietet je Maßnahme und je vakanter Stelle drei anklickbare Kontrollkästchen', () => {
     expect(reorg.xml('document').match(/<w14:checkbox>/g)).toHaveLength(9)
+    // Ohne Beschlüsse ist keines angekreuzt.
+    expect(reorg.xml('document')).not.toContain('<w14:checked w14:val="1"/>')
+  })
+
+  it('kreuzt gefasste Beschlüsse an und füllt die Einzelfälle vor; offene Fälle bleiben leer', async () => {
+    const soll = buildSoll()
+    const [carla, david] = listConsentCases(IST, soll, analyzeDiff(IST, soll)).map((item) => item.key)
+    const word = await readWord(soll, [], undefined, IST, META, {
+      [carla]: { status: 'approved', note: 'Unterlagen geprüft' },
+      [david]: { status: 'rejected', reasonNos: [5, 3], note: 'Keine interne Ausschreibung' },
+    })
+
+    const xml = word.xml('document')
+    // Die Anzahl der Kontrollkästchen bleibt, angekreuzt sind genau die beiden Beschlüsse.
+    expect(xml.match(/<w14:checkbox>/g)).toHaveLength(9)
+    expect(xml.match(/<w14:checked w14:val="1"\/>/g)).toHaveLength(2)
+
+    const body = word.text('document')
+    expect(body).toContain(`${CASE_FIELDS.outcome}\nZustimmung erteilt – Unterlagen geprüft`)
+    expect(body).toContain(`${CASE_FIELDS.outcome}\nZustimmung verweigert`)
+    expect(body).toContain('Verweigerungsgrund (§ 99 Abs. 2 Nr. 3 und 5 BetrVG)')
+    expect(body).toContain('Nr. 3: Besorgnis, dass andere Beschäftigte')
+    expect(body).toContain('Nr. 5: Unterbliebene, nach § 93 BetrVG erforderliche interne Stellenausschreibung – Begründung: Keine interne Ausschreibung')
+    // Das Feld des unentschiedenen Falls bleibt zum Ausfüllen.
+    expect(body).toContain(CASE_FIELDS.refusal)
+  })
+
+  it('trägt bei Vertagung das Fristdatum ein und kreuzt „Vertagt“ an', async () => {
+    const soll = buildSoll()
+    const [carla] = listConsentCases(IST, soll, analyzeDiff(IST, soll)).map((item) => item.key)
+    const word = await readWord(soll, [], undefined, IST, META, {
+      [carla]: { status: 'postponed', extensionUntil: '2026-12-18' },
+    })
+
+    expect(word.xml('document').match(/<w14:checked w14:val="1"\/>/g)).toHaveLength(1)
+    expect(word.text('document')).toContain(`${CASE_FIELDS.deadline}\n18.12.2026`)
+  })
+
+  it('nennt Eingang und Fristende der Unterrichtung (§ 99 Abs. 3 BetrVG) im Kopf – nur, wenn sie gesetzt sind', async () => {
+    const received = await readWord(buildSoll(), [], undefined, IST, { ...META, hearingReceivedDate: '2026-12-07' })
+    expect(received.text('document')).toContain('Unterrichtung / Frist (§ 99 Abs. 3 BetrVG)')
+    expect(received.text('document')).toContain('Unterrichtung eingegangen Mo., 07.12.2026 · Frist bis Mo., 14.12.2026')
+
+    expect(reorg.text('document')).not.toContain('Unterrichtung / Frist')
   })
 
   it('bietet je Verbleibsanfrage ein Kontrollkästchen', () => {

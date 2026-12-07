@@ -2,8 +2,9 @@ import { describe, expect, it } from 'vitest'
 import type { MeetingMeta, OrgTree, PoolPerson, TomCapability } from '../types.ts'
 import { SAMPLE_HYBRID_BANK } from '../sampleData.ts'
 import { analyzeDiff } from './betrvg.ts'
+import type { DecisionMap } from './decisions.ts'
 import { exportToMeetingMarkdown, importFromMeetingMarkdown } from './markdownExport.ts'
-import { meetingFileName } from './meetingDocument.ts'
+import { CASE_FIELDS, listConsentCases, meetingFileName } from './meetingDocument.ts'
 import { releasePerson, objectToTransfer, setSuggestedTarget, setTransferConsent, type PlanState } from './pool.ts'
 import { parseQuickInput } from './quickInput.ts'
 import { IST, META, buildSoll } from './testScenario.ts'
@@ -620,6 +621,34 @@ describe('Zwei Pools, Besetzungsvorschläge und Übergangsmandat in Datei und Be
     expect(importFromMeetingMarkdown(plain).meta).not.toHaveProperty('transitionMandate')
   })
 
+  it('führt den Eingang der Unterrichtung (§ 99 Abs. 3 BetrVG) im Frontmatter und im Kopf der Vorlage – nur, wenn er gesetzt ist', () => {
+    const received: MeetingMeta = { ...META, hearingReceivedDate: '2026-12-07' }
+    const markdown = exportMarkdown(IST, IST, received)
+
+    expect(markdown).toContain('unterrichtung_am: 2026-12-07\n')
+    expect(markdown).not.toContain('unterrichtung_vollstaendig')
+    expect(markdown).toContain(
+      '- **Unterrichtung / Frist (§ 99 Abs. 3 BetrVG):** Unterrichtung eingegangen Mo., 07.12.2026 · Frist bis Mo., 14.12.2026',
+    )
+    expect(markdown.indexOf('- **TOP:**')).toBeLessThan(markdown.indexOf('- **Unterrichtung / Frist'))
+    expect(markdown.indexOf('- **Unterrichtung / Frist')).toBeLessThan(markdown.indexOf('- **Verfahren:**'))
+    expect(importFromMeetingMarkdown(markdown).meta).toEqual(received)
+
+    const incomplete: MeetingMeta = { ...received, hearingComplete: false }
+    const open = exportMarkdown(IST, IST, incomplete)
+    expect(open).toContain('unterrichtung_vollstaendig: false\n')
+    expect(open).toContain('unvollständig – die Wochenfrist läuft noch nicht')
+    expect(open).not.toContain('Frist bis')
+    expect(importFromMeetingMarkdown(open).meta).toEqual(incomplete)
+
+    // Ohne Eingang bleiben Frontmatter und Kopf wie bisher; ein ungültiges Datum in einer Datei wird überlesen.
+    const plain = exportMarkdown(IST, IST)
+    expect(plain).not.toMatch(/unterrichtung|Unterrichtung \/ Frist/)
+    expect(importFromMeetingMarkdown(plain).meta).toEqual(META)
+    const broken = plain.replace('---\n', '---\nunterrichtung_am: 2026-02-30\n')
+    expect(importFromMeetingMarkdown(broken).meta).not.toHaveProperty('hearingReceivedDate')
+  })
+
   it('öffnet eine Vorlage für den neuen Arbeitgeber mit leerem IST und vakanten Stellen samt Vorschlag', () => {
     const soll = updateNode(buildTree([{ id: 'N1', name: '', title: 'Sachbearbeiter/in', grade: 9, location: 'FRA', department: 'Reporting', isInternal: true, managerId: null }]).tree, 'N1', { suggestedOccupants: [SUGGESTION] })
     const markdown = exportToMeetingMarkdown([], soll, analyzeDiff([], soll), { meta: { ...META, transitionMandate: true }, createdAt: '2026-12-05' })
@@ -636,6 +665,129 @@ describe('Zwei Pools, Besetzungsvorschläge und Übergangsmandat in Datei und Be
 function pooledWithoutNewFields(): PlanState {
   return releasePerson({ soll: IST, sollPool: [] }, 'P003', 'VACATE', IST)
 }
+
+describe('Beschlüsse des Betriebsrats zu den § 99-Maßnahmen in Datei und Beschlussvorlage', () => {
+  const soll = buildSoll()
+  const [carla, david] = listConsentCases(IST, soll, analyzeDiff(IST, soll)).map((item) => item.key)
+  const exportWith = (decisions: DecisionMap, meta: MeetingMeta = META, tree: OrgTree = soll): string =>
+    exportToMeetingMarkdown(IST, tree, analyzeDiff(IST, tree), { meta, createdAt: '2026-12-05', decisions })
+
+  it('lässt ohne Beschlüsse Tabelle, Einzelfälle und Frontmatter unverändert', () => {
+    const plain = exportMarkdown(IST, soll)
+
+    expect(exportWith({})).toBe(plain)
+    expect(plain).not.toContain('beschluesse')
+    expect(plain).not.toContain(CASE_FIELDS.outcome)
+    expect(plain).toContain('- **Verweigerungsgrund (§ 99 Abs. 2 Nr. ___ BetrVG):**\n')
+    expect(plain).toContain('- **Fristverlängerung / nachgeforderte Unterlagen – Frist bis:** __________\n')
+    expect(importFromMeetingMarkdown(plain)).not.toHaveProperty('decisions')
+  })
+
+  it('kreuzt Zustimmung an und nennt sie im Einzelfall; der andere Fall bleibt offen', () => {
+    const markdown = exportWith({ [carla]: { status: 'approved', note: 'nach Prüfung der Unterlagen' } })
+
+    expect(markdown).toContain(
+      '| 1 | **P003** Carla, Sachbearbeiterin | FRA | Höhergruppierung | Grade 9 | Grade 10 | [x] | [ ] | [ ] |',
+    )
+    expect(markdown).toContain('| 2 | **P004** David, Referent | FRA | Versetzung |')
+    expect(markdown).toMatch(/\| Führungskraft: P002 Bernd \(Head of Ordering\); Abteilung: Ordering \| \[ \] \| \[ \] \| \[ \] \|/)
+    expect(markdown).toContain('- **Beschluss des Betriebsrats:** Zustimmung erteilt – nach Prüfung der Unterlagen\n')
+    // Nur der entschiedene Fall bekommt die Beschlusszeile.
+    expect(markdown.match(/\*\*Beschluss des Betriebsrats:\*\*/g)).toHaveLength(1)
+  })
+
+  it('trägt bei Verweigerung die Gründe mit Nummer, Wortlaut und Begründung in den Einzelfall ein', () => {
+    const markdown = exportWith({
+      [david]: { status: 'rejected', reasonNos: [5, 3], note: 'Stelle wurde nicht intern ausgeschrieben' },
+    })
+
+    expect(markdown).toContain('| [ ] | [x] | [ ] |')
+    expect(markdown).toContain('- **Beschluss des Betriebsrats:** Zustimmung verweigert\n')
+    expect(markdown).toContain('- **Verweigerungsgrund (§ 99 Abs. 2 Nr. 3 und 5 BetrVG):** Nr. 3: Besorgnis, dass andere Beschäftigte')
+    expect(markdown).toContain('Nr. 5: Unterbliebene, nach § 93 BetrVG erforderliche interne Stellenausschreibung')
+    expect(markdown).toContain(' – Begründung: Stelle wurde nicht intern ausgeschrieben\n')
+    // Die Gründe stehen aufsteigend, auch wenn sie anders gewählt wurden.
+    expect(markdown.indexOf('Nr. 3: Besorgnis')).toBeLessThan(markdown.indexOf('Nr. 5: Unterbliebene'))
+  })
+
+  it('trägt bei Vertagung das Fristdatum ein', () => {
+    const markdown = exportWith({ [carla]: { status: 'postponed', extensionUntil: '2026-12-18', note: 'Grading-Votum fehlt' } })
+
+    expect(markdown).toContain('Grade 10 | [ ] | [ ] | [x] |')
+    expect(markdown).toContain('- **Beschluss des Betriebsrats:** Vertagt (Fristverlängerung bzw. Unterlagen nachgefordert) – Grading-Votum fehlt\n')
+    expect(markdown).toContain('- **Fristverlängerung / nachgeforderte Unterlagen – Frist bis:** 18.12.2026\n')
+  })
+
+  it('maskiert Sonderzeichen der Anmerkung in der Beschlussvorlage und stellt sie im Frontmatter unverändert her', () => {
+    const decisions: DecisionMap = { [carla]: { status: 'approved', note: 'ok | *wichtig* <b>' } }
+    const markdown = exportWith(decisions)
+
+    expect(markdown).toContain('Zustimmung erteilt – ok \\| \\*wichtig\\* \\<b\\>')
+    expect(importFromMeetingMarkdown(markdown).decisions).toEqual(decisions)
+  })
+
+  it('kürzt Leerzeichen am Rand der Anmerkung in Vorlage und Datei', () => {
+    const markdown = exportWith({ [carla]: { status: 'approved', note: '  ok  ' } })
+
+    expect(markdown).toContain('- **Beschluss des Betriebsrats:** Zustimmung erteilt – ok\n')
+    expect(importFromMeetingMarkdown(markdown).decisions).toEqual({ [carla]: { status: 'approved', note: 'ok' } })
+  })
+
+  it('speichert die Beschlüsse im Frontmatter (beschluesse) und stellt sie vollständig wieder her', () => {
+    const decisions: DecisionMap = {
+      [carla]: { status: 'approved' },
+      [david]: { status: 'rejected', reasonNos: [3, 5], note: 'zu Unrecht' },
+      'ZUGANG_99|P099|ohne fall': { status: 'postponed', extensionUntil: '2026-12-18' },
+    }
+    const markdown = exportWith(decisions)
+
+    expect(markdown).toContain('beschluesse:\n')
+    expect(markdown).toContain(`schluessel: ${david}`)
+    expect(markdown).toContain('status: verweigert')
+    expect(markdown).toContain('gruende: [ 3, 5 ]')
+    expect(markdown).toContain('frist: 2026-12-18')
+    const imported = importFromMeetingMarkdown(markdown)
+    expect(imported.decisions).toEqual(decisions)
+    expect(imported.soll).toEqual(soll)
+
+    // Beschlüsse zu Fällen, die der Stand nicht kennt, ändern die Tabelle nicht.
+    const orphanOnly = exportWith({ 'ZUGANG_99|P099|ohne fall': { status: 'approved' } })
+    expect(orphanOnly).not.toContain(CASE_FIELDS.outcome)
+    expect(orphanOnly).toContain('Grade 10 | [ ] | [ ] | [ ] |')
+  })
+
+  it('schreibt „offen“ nicht in die Datei', () => {
+    const markdown = exportWith({ [carla]: { status: 'open' } })
+    expect(markdown).not.toContain('beschluesse')
+    expect(markdown).not.toContain(CASE_FIELDS.outcome)
+  })
+
+  it('weist fehlerhafte Beschlüsse im Frontmatter mit Abschnitt und Eintrag ab', () => {
+    const file = (entry: string) => `---\nist: []\nsoll: []\nbeschluesse:\n  - ${entry}\n---\n`
+
+    expect(importFromMeetingMarkdown(file('{ schluessel: K1, status: zugestimmt }')).decisions).toEqual({
+      K1: { status: 'approved' },
+    })
+    expect(() => importFromMeetingMarkdown(file('{ status: zugestimmt }'))).toThrow(
+      'Abschnitt „beschluesse“, Eintrag 1: „schluessel“ fehlt.',
+    )
+    expect(() => importFromMeetingMarkdown(file('{ schluessel: K1, status: offen }'))).toThrow(
+      'Eintrag 1: „status“ muss zugestimmt, verweigert oder vertagt sein.',
+    )
+    expect(() => importFromMeetingMarkdown(file('{ schluessel: K1, status: verweigert, gruende: [7] }'))).toThrow(
+      'Verweigerungsgründe müssen Nummern von 1 bis 6 sein.',
+    )
+    expect(() => importFromMeetingMarkdown(file('{ schluessel: K1, status: vertagt, frist: morgen }'))).toThrow('„frist“ muss ein Datum')
+    expect(() => importFromMeetingMarkdown('---\nist: []\nsoll: []\nbeschluesse: 5\n---\n')).toThrow(
+      'Im Frontmatter ist „beschluesse“ keine Liste.',
+    )
+    expect(() =>
+      importFromMeetingMarkdown(
+        '---\nist: []\nsoll: []\nbeschluesse:\n  - { schluessel: K1, status: zugestimmt }\n  - { schluessel: K1, status: vertagt }\n---\n',
+      ),
+    ).toThrow('Schlüssel „K1“ ist doppelt vergeben.')
+  })
+})
 
 describe('importFromMeetingMarkdown', () => {
   it('lehnt Dateien ohne Frontmatter oder mit widersprüchlichen Daten ab', () => {
@@ -884,6 +1036,23 @@ describe('Mehrere Besetzungen je Stelle (n:1) in Datei und Beschlussvorlage', ()
     expect(() => read('besetzungen: [{ name: Anna, personalnummer: b1 }, { name: Berta, personalnummer: B1 }]')).toThrow(
       'steht mehrfach auf derselben Stelle',
     )
+  })
+
+  it('unterscheidet bei einer geteilten Stelle (n:1) die Beschlüsse je Person', () => {
+    const shared = updateNode(SHARED, 'P003', { grade: 10 })
+    const cases = listConsentCases(SHARED, shared, analyzeDiff(SHARED, shared))
+    expect(cases.map((item) => item.key)).toEqual([
+      'HOEHERGRUPPIERUNG|P003|laura hoffmann',
+      'HOEHERGRUPPIERUNG|P003|jonas richter',
+    ])
+
+    const markdown = exportToMeetingMarkdown(SHARED, shared, analyzeDiff(SHARED, shared), {
+      meta: META,
+      createdAt: '2026-12-05',
+      decisions: { [cases[1].key]: { status: 'approved' } },
+    })
+    expect(markdown).toMatch(/\| 1 \| .*Laura Hoffmann.* \| \[ \] \| \[ \] \| \[ \] \|/)
+    expect(markdown).toMatch(/\| 2 \| .*Jonas Richter.* \| \[x\] \| \[ \] \| \[ \] \|/)
   })
 
   it('zeigt im Organigramm der Vorlage die Anteile und die Teilvakanz', () => {

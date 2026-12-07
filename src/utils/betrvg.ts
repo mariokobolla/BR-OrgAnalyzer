@@ -69,6 +69,148 @@ export const CONSENT_KINDS: readonly FindingKind[] = [
   'ZUGANG_99',
 ]
 
+/** Verweigerungsgrund des Betriebsrats nach § 99 Abs. 2 BetrVG. */
+export interface Section99Reason {
+  /** Nummer des Grundes (1 bis 6) */
+  no: number
+  /** Kurzfassung des gesetzlichen Wortlauts */
+  text: string
+}
+
+/**
+ * Die sechs Gründe, aus denen der Betriebsrat die Zustimmung zu einer personellen Einzelmaßnahme verweigern kann
+ * (§ 99 Abs. 2 Nr. 1 bis 6 BetrVG), in Kurzfassung. Die Verweigerung braucht einen dieser Gründe, und der Betriebsrat muss
+ * sie innerhalb der Wochenfrist schriftlich unter Angabe der Gründe mitteilen (§ 99 Abs. 3 BetrVG).
+ */
+export const SECTION_99_REASONS: readonly Section99Reason[] = [
+  {
+    no: 1,
+    text: 'Verstoß gegen Gesetz, Verordnung, Unfallverhütungsvorschrift, Tarifvertrag, Betriebsvereinbarung, gerichtliche Entscheidung oder behördliche Anordnung',
+  },
+  { no: 2, text: 'Verstoß gegen eine Auswahlrichtlinie nach § 95 BetrVG' },
+  {
+    no: 3,
+    text: 'Besorgnis, dass andere Beschäftigte gekündigt werden oder sonstige Nachteile erleiden, ohne dass dies betrieblich oder persönlich gerechtfertigt ist',
+  },
+  {
+    no: 4,
+    text: 'Benachteiligung der betroffenen Person ohne betriebliche oder in der Person liegende Rechtfertigung',
+  },
+  { no: 5, text: 'Unterbliebene, nach § 93 BetrVG erforderliche interne Stellenausschreibung' },
+  {
+    no: 6,
+    text: 'Besorgnis einer Störung des Betriebsfriedens durch gesetzwidriges Verhalten oder grobe Verletzung der Grundsätze des § 75 Abs. 1 BetrVG',
+  },
+]
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Frist nach § 99 Abs. 3 BetrVG
+
+/** Dauer der Frist des Betriebsrats nach der Unterrichtung: eine Woche (§ 99 Abs. 3 BetrVG), hier in Kalendertagen. */
+export const HEARING_PERIOD_DAYS = 7
+
+/** Hinweis zur Berechnung: Gesetzliche Feiertage am Ort der Erklärung (§ 193 BGB) kennt sie nicht. */
+export const HEARING_DEADLINE_NOTE =
+  'Berechnet als Wochenfrist ab dem Eingang der Unterrichtung (§§ 187, 188 BGB); fällt das Ende auf einen Samstag oder ' +
+  'Sonntag, gilt der nächste Montag (§ 193 BGB). Gesetzliche Feiertage sind nicht berücksichtigt; im Zweifel rechtlich prüfen lassen.'
+
+/** Fristüberwachung: Die Wochenfrist läuft (`running`) oder läuft wegen unvollständiger Unterrichtung noch nicht (`suspended`). */
+export type HearingDeadline =
+  | {
+      status: 'running'
+      /** Eingang der Unterrichtung (ISO-Datum) */
+      receivedDate: string
+      /** Letzter Tag der Frist (ISO-Datum) */
+      deadline: string
+      /** Eingang plus sieben Tage fiel auf einen Samstag oder Sonntag und wurde auf den Montag verschoben (§ 193 BGB) */
+      shifted?: boolean
+    }
+  | { status: 'suspended'; receivedDate: string }
+
+const MS_PER_DAY = 86_400_000
+
+/** ISO-Datum (JJJJ-MM-TT) als Tageszähler seit dem 1.1.1970 (UTC); `undefined` bei ungültigem Datum (z. B. 2026-02-30). */
+function isoDay(iso: string): number | undefined {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso)
+  if (!match) return undefined
+  const [year, month, day] = [Number(match[1]), Number(match[2]), Number(match[3])]
+  const time = Date.UTC(year, month - 1, day)
+  const date = new Date(time)
+  const valid = date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day
+  return valid ? time / MS_PER_DAY : undefined
+}
+
+/** Ist das ein echtes Kalenderdatum im Format JJJJ-MM-TT (also nicht „2026-02-30“)? */
+export function isValidIsoDate(value: string): boolean {
+  return isoDay(value) !== undefined
+}
+
+function isoFromDay(day: number): string {
+  return new Date(day * MS_PER_DAY).toISOString().slice(0, 10)
+}
+
+/** Wochentag eines Tageszählers: 0 = Sonntag bis 6 = Samstag (der 1.1.1970, Tag 0, war ein Donnerstag). */
+function weekdayOf(day: number): number {
+  return (((day + 4) % 7) + 7) % 7
+}
+
+/**
+ * Frist des Betriebsrats nach § 99 Abs. 3 BetrVG: Der Betriebsrat muss die Verweigerung der Zustimmung innerhalb einer
+ * Woche nach der Unterrichtung schriftlich unter Angabe von Gründen mitteilen, sonst gilt die Zustimmung als erteilt. Die
+ * Frist endet mit Ablauf des Tages, der durch seine Benennung dem Tag des Eingangs entspricht (Eingang plus sieben Tage);
+ * fällt er auf einen Samstag oder Sonntag, endet sie am nächsten Montag (§ 193 BGB). Feiertage kennt die Berechnung nicht.
+ * Ist die Unterrichtung unvollständig, läuft die Frist noch nicht (`suspended`): Sie beginnt erst mit der vollständigen
+ * Unterrichtung.
+ * @param receivedDate Eingang der Unterrichtung als ISO-Datum (JJJJ-MM-TT)
+ * @param complete die Unterrichtung ist vollständig (Standard)
+ * @returns `null` bei fehlendem oder ungültigem Datum
+ */
+export function calculateHearingDeadline(receivedDate: string | undefined, complete = true): HearingDeadline | null {
+  const received = receivedDate === undefined ? undefined : isoDay(receivedDate)
+  if (received === undefined || receivedDate === undefined) return null
+  if (!complete) return { status: 'suspended', receivedDate }
+  const end = received + HEARING_PERIOD_DAYS
+  const weekday = weekdayOf(end)
+  const shift = weekday === 6 ? 2 : weekday === 0 ? 1 : 0
+  return { status: 'running', receivedDate, deadline: isoFromDay(end + shift), ...(shift > 0 ? { shifted: true } : {}) }
+}
+
+/** Wie dringend das Fristende ist: abgelaufen, heute, in ein bis zwei Tagen oder später. */
+export type DeadlineUrgency = 'overdue' | 'today' | 'soon' | 'ok'
+
+export interface HearingCountdown {
+  /** Verbleibende Kalendertage bis zum Fristende; 0 am letzten Tag, negativ nach Ablauf */
+  daysLeft: number
+  urgency: DeadlineUrgency
+}
+
+/**
+ * Wie viele Tage bis zum Fristende bleiben. Das Ende ist der Ablauf des letzten Tages: Am Fristtag selbst bleiben 0 Tage und
+ * der Betriebsrat kann noch fristgerecht verweigern; ab dem Folgetag gilt die Zustimmung als erteilt.
+ * @param deadline letzter Tag der Frist (ISO-Datum)
+ * @param today heutiges Datum (ISO-Datum)
+ * @returns `null` bei ungültigem Datum
+ */
+export function hearingCountdown(deadline: string, today: string): HearingCountdown | null {
+  const end = isoDay(deadline)
+  const now = isoDay(today)
+  if (end === undefined || now === undefined) return null
+  const daysLeft = end - now
+  const urgency: DeadlineUrgency = daysLeft < 0 ? 'overdue' : daysLeft === 0 ? 'today' : daysLeft <= 2 ? 'soon' : 'ok'
+  return { daysLeft, urgency }
+}
+
+/** Wochentage ab Sonntag; fest hinterlegt, weil die Schreibweise von `Intl` je Browser und Version abweicht („Mo“ / „Mo.“). */
+const WEEKDAYS = ['So.', 'Mo.', 'Di.', 'Mi.', 'Do.', 'Fr.', 'Sa.'] as const
+
+/** ISO-Datum mit Wochentag in deutscher Schreibweise, z. B. „Mo., 14.12.2026“; ungültige Angaben bleiben unverändert. */
+export function formatDateWithWeekday(iso: string): string {
+  const day = isoDay(iso)
+  if (day === undefined) return iso
+  const [year, month, date] = iso.split('-')
+  return `${WEEKDAYS[weekdayOf(day)]}, ${date}.${month}.${year}`
+}
+
 /** Vergleichsform eines Standortnamens: klein, Umlaute umschrieben, Satzzeichen als Leerzeichen („Frankfurt a. M.“ → „frankfurt a m“). */
 function locationKey(text: string): string {
   return text

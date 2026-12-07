@@ -106,6 +106,17 @@ describe('extractCarveOutState: Standard (vakant mit Besetzungsvorschlag)', () =
     const withMandate: XmlBoardState = { ...alt, meta: { ...alt.meta, transitionMandate: true } }
     expect(extractCarveOutState(withMandate, options({ transitionMandate: false })).state.meta).not.toHaveProperty('transitionMandate')
   })
+
+  it('übernimmt die Frist nach § 99 Abs. 3 BetrVG des Alt-Arbeitgebers nicht', () => {
+    const withHearing: XmlBoardState = {
+      ...alt,
+      meta: { ...alt.meta, hearingReceivedDate: '2026-12-07', hearingComplete: false },
+    }
+    const { meta } = extractCarveOutState(withHearing, options()).state
+    expect(meta).not.toHaveProperty('hearingReceivedDate')
+    expect(meta).not.toHaveProperty('hearingComplete')
+    expect(meta).toMatchObject({ title: alt.meta.title })
+  })
 })
 
 describe('extractCarveOutState: Besetzungsvarianten', () => {

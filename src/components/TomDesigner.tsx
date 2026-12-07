@@ -4,6 +4,7 @@ import {
   Check,
   Network,
   Plus,
+  Redo2,
   ScanSearch,
   Trash2,
   TriangleAlert,
@@ -69,9 +70,12 @@ interface TomDesignerProps {
   gradeOptions: readonly number[]
   locationOptions: readonly string[]
   canUndo: boolean
+  /** Es gibt eine rückgängig gemachte Änderung, die sich wiederholen lässt */
+  canRedo: boolean
   /** Meldung zur letzten Überführung; null, solange es keine gibt oder sie geschlossen ist */
   applied: TomApplyNotice | null
   onUndo: () => void
+  onRedo: () => void
   onDerive: () => void
   onAdd: () => void
   /** `field` benennt das geänderte Feld; aufeinanderfolgende Eingaben darin bilden einen Schritt für „Rückgängig“ */
@@ -163,8 +167,10 @@ export function TomDesigner({
   gradeOptions,
   locationOptions,
   canUndo,
+  canRedo,
   applied,
   onUndo,
+  onRedo,
   onDerive,
   onAdd,
   onChange,
@@ -258,10 +264,20 @@ export function TomDesigner({
             className={BUTTON_SECONDARY}
             onClick={onUndo}
             disabled={!canUndo}
-            title="Letzte Änderung an IST, SOLL, Pool oder TOM rückgängig machen"
+            title="Letzte Änderung an IST, SOLL, Pool oder TOM rückgängig machen (Strg+Z)"
           >
             <Undo2 size={16} aria-hidden />
             Rückgängig
+          </button>
+          <button
+            type="button"
+            className={BUTTON_SECONDARY}
+            onClick={onRedo}
+            disabled={!canRedo}
+            title="Zuletzt rückgängig gemachte Änderung wiederholen (Strg+Y oder Strg+Umschalt+Z)"
+          >
+            <Redo2 size={16} aria-hidden />
+            Wiederholen
           </button>
         </div>
 
