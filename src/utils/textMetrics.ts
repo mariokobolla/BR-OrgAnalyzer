@@ -1,7 +1,8 @@
 /**
- * Textbreiten in Calibri, der Schrift der PowerPoint-Folien. PowerPoint bricht Text in einer Form selbst um, kürzt ihn
- * aber nicht und verkleinert ihn erst nach einer Bearbeitung („Text verkleinern“ wirkt beim Öffnen nicht). Damit ein
- * Name nicht über die Kachel hinausläuft, kürzt und bricht der Export den Text vorab mit den Zeichenbreiten der Schrift.
+ * Textbreiten für die Schrift der PowerPoint-Folien. PowerPoint bricht Text in einer Form selbst um, kürzt ihn aber nicht und
+ * verkleinert ihn erst nach einer Bearbeitung („Text verkleinern“ wirkt beim Öffnen nicht). Damit ein Name nicht über die
+ * Kachel hinausläuft, kürzt und bricht der Export den Text vorab mit den Zeichenbreiten der Schrift. Die Tabelle enthält die
+ * Breiten von Calibri; Lato, die zweite hinterlegte Schrift, rechnet der Export mit einem Breitenfaktor darauf um.
  */
 
 /** Zeichenbreiten von Calibri (normal, fett) in Tausendstel des Schriftgrads. */
@@ -37,6 +38,49 @@ const WIDTHS: Readonly<Record<string, readonly [normal: number, bold: number]>> 
 /** Breite eines Zeichens, das die Tabelle nicht kennt: ein breiter Kleinbuchstabe. */
 const FALLBACK_WIDTH: readonly [number, number] = [540, 560]
 
+/** Schrift des Exports, wenn kein Design-Profil eine andere vorgibt, und Ersatz für jede Schrift ohne hinterlegte Maße. */
+export const DEFAULT_FONT = 'Calibri'
+
+/**
+ * Breite einer Schrift im Verhältnis zu Calibri. Gemessen an deutschen Beispieltexten (Stellenbezeichnungen, Badges, Merkmale),
+ * normal wie fett, und aufgerundet: Lato ist im Schnitt 8,3 %, höchstens 9,5 % breiter. Schriften ohne Eintrag ersetzt der
+ * Export durch Calibri, denn nur dafür liegen die Zeichenbreiten vor.
+ */
+const FONT_WIDTH_FACTORS: Readonly<Record<string, { name: string; factor: number }>> = {
+  calibri: { name: 'Calibri', factor: 1 },
+  lato: { name: 'Lato', factor: 1.1 },
+}
+
+/** Wörter, die in Schriftnamen Strichstärke oder Stil benennen („Lato Heavy“, „Calibri Light“); die Breite bestimmt die Familie. */
+const WEIGHT_WORDS = new Set([
+  'thin', 'hairline', 'extralight', 'ultralight', 'light', 'regular', 'normal', 'book', 'roman', 'medium', 'demibold', 'semibold',
+  'bold', 'extrabold', 'ultrabold', 'heavy', 'black', 'italic', 'oblique',
+])
+
+/** Familie ohne Strichstärke und Stil: „Lato Heavy“ → „Lato“, „Calibri Light“ → „Calibri“. */
+export function fontFamilyOf(name: string): string {
+  const words = name.replace(/[-_]/g, ' ').split(/\s+/).filter(Boolean)
+  while (words.length > 1 && WEIGHT_WORDS.has(words[words.length - 1].toLowerCase())) words.pop()
+  return words.join(' ')
+}
+
+export interface FontChoice {
+  /** Name der Schrift in der Folie */
+  fontFace: string
+  /** Breite im Verhältnis zu Calibri */
+  widthFactor: number
+  /** Die verlangte Schrift ist durch Calibri ersetzt, weil für sie keine Maße vorliegen */
+  substituted: boolean
+}
+
+/** Wählt die Schrift für den Export: die Familie der verlangten Schrift, wenn ihre Breite bekannt ist, sonst Calibri. */
+export function resolveFont(name: string | null | undefined): FontChoice {
+  const requested = (name ?? '').trim()
+  const known = FONT_WIDTH_FACTORS[fontFamilyOf(requested).toLowerCase()]
+  if (known) return { fontFace: known.name, widthFactor: known.factor, substituted: false }
+  return { fontFace: DEFAULT_FONT, widthFactor: 1, substituted: requested !== '' }
+}
+
 const POINTS_PER_INCH = 72
 
 /**
@@ -62,47 +106,48 @@ export function cleanText(text: string): string {
   return result.replace(new RegExp(BREAKING_SPACE, 'g'), ' ').trim()
 }
 
-/** Breite des Textes in Zoll bei dem Schriftgrad in Punkt. */
-export function textWidth(text: string, size: number, bold = false): number {
+/** Breite des Textes in Zoll bei dem Schriftgrad in Punkt; `widthFactor` ist die Breite der Schrift im Verhältnis zu Calibri. */
+export function textWidth(text: string, size: number, bold = false, widthFactor = 1): number {
   let units = 0
   for (const character of text) units += (WIDTHS[character] ?? FALLBACK_WIDTH)[bold ? 1 : 0]
-  return (units / 1000) * (size / POINTS_PER_INCH)
+  return (units / 1000) * (size / POINTS_PER_INCH) * widthFactor
 }
 
 /** Passt der Text in einer Zeile in die Breite (Zoll)? */
-export function fitsWidth(text: string, maxWidth: number, size: number, bold = false): boolean {
-  return textWidth(text, size, bold) <= maxWidth * FILL
+export function fitsWidth(text: string, maxWidth: number, size: number, bold = false, widthFactor = 1): boolean {
+  return textWidth(text, size, bold, widthFactor) <= maxWidth * FILL
 }
 
 /** Kürzt den Text mit „…“, bis er in die Breite (Zoll) passt; ein Text, der passt, bleibt unverändert. */
-export function truncateText(text: string, maxWidth: number, size: number, bold = false): string {
-  if (fitsWidth(text, maxWidth, size, bold)) return text
+export function truncateText(text: string, maxWidth: number, size: number, bold = false, widthFactor = 1): string {
+  if (fitsWidth(text, maxWidth, size, bold, widthFactor)) return text
   const characters = Array.from(text)
   while (characters.length > 0) {
     characters.pop()
     const candidate = `${characters.join('').trimEnd()}${ELLIPSIS}`
-    if (fitsWidth(candidate, maxWidth, size, bold)) return candidate
+    if (fitsWidth(candidate, maxWidth, size, bold, widthFactor)) return candidate
   }
-  return fitsWidth(ELLIPSIS, maxWidth, size, bold) ? ELLIPSIS : ''
+  return fitsWidth(ELLIPSIS, maxWidth, size, bold, widthFactor) ? ELLIPSIS : ''
 }
 
 /** Bricht den Text an Leerzeichen um; ein Wort, das allein nicht passt, wird zeichenweise getrennt. */
-export function wrapText(text: string, maxWidth: number, size: number, bold = false): string[] {
+export function wrapText(text: string, maxWidth: number, size: number, bold = false, widthFactor = 1): string[] {
   const lines: string[] = []
   let current = ''
+  const fits = (candidate: string) => fitsWidth(candidate, maxWidth, size, bold, widthFactor)
   for (const word of text.split(BREAKING_SPACE).filter(Boolean)) {
     const candidate = current === '' ? word : `${current} ${word}`
-    if (fitsWidth(candidate, maxWidth, size, bold)) {
+    if (fits(candidate)) {
       current = candidate
       continue
     }
     if (current !== '') lines.push(current)
     current = word
     // Ein überlanges Wort füllt ganze Zeilen; der Rest bleibt in `current`.
-    while (!fitsWidth(current, maxWidth, size, bold) && Array.from(current).length > 1) {
+    while (!fits(current) && Array.from(current).length > 1) {
       const characters = Array.from(current)
       let length = characters.length - 1
-      while (length > 1 && !fitsWidth(characters.slice(0, length).join(''), maxWidth, size, bold)) length--
+      while (length > 1 && !fits(characters.slice(0, length).join(''))) length--
       lines.push(characters.slice(0, length).join(''))
       current = characters.slice(length).join('')
     }
@@ -112,10 +157,10 @@ export function wrapText(text: string, maxWidth: number, size: number, bold = fa
 }
 
 /** Bricht den Text um und kürzt die letzte erlaubte Zeile mit „…“, wenn er mehr als `maxLines` Zeilen braucht. */
-export function fitLines(text: string, maxWidth: number, size: number, bold: boolean, maxLines: number): string[] {
-  const lines = wrapText(text, maxWidth, size, bold)
+export function fitLines(text: string, maxWidth: number, size: number, bold: boolean, maxLines: number, widthFactor = 1): string[] {
+  const lines = wrapText(text, maxWidth, size, bold, widthFactor)
   if (lines.length <= maxLines) return lines
   const kept = lines.slice(0, maxLines - 1)
   const rest = lines.slice(maxLines - 1).join(' ')
-  return [...kept, truncateText(`${rest}${ELLIPSIS}`, maxWidth, size, bold)]
+  return [...kept, truncateText(`${rest}${ELLIPSIS}`, maxWidth, size, bold, widthFactor)]
 }

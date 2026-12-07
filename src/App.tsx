@@ -25,6 +25,7 @@ import { MergeDialog, type MergeFile } from './components/MergeDialog.tsx'
 import { OrgTreeView, type TreeEditing } from './components/OrgTreeView.tsx'
 import { PoolAssignDialog, type AssignCandidate } from './components/PoolAssignDialog.tsx'
 import { PoolPanel, type PoolTarget } from './components/PoolPanel.tsx'
+import { PptxDesignDialog } from './components/PptxDesignDialog.tsx'
 import { QuickInputPanel } from './components/QuickInputPanel.tsx'
 import { ReleasePersonDialog } from './components/ReleasePersonDialog.tsx'
 import { FocusNote, PartialNote, type ExportScope } from './components/ScopeNotes.tsx'
@@ -102,7 +103,9 @@ import { EMPTY_META, TRANSITION_MANDATE_LABEL, listConsentCases, meetingFileName
 import { getNodeOccupants, occupancyOf, occupantName, sameOccupants } from './utils/occupancy.ts'
 import { copyFormattedEmailToClipboard, downloadOutlookDraft } from './utils/outlookExport.ts'
 import type { ReleaseMode } from './utils/pool.ts'
+import { clearStoredDesign, loadStoredDesign, storeDesign } from './utils/pptxDesignStore.ts'
 import type { PowerPointScope } from './utils/pptxExport.ts'
+import type { PptxDesignProfile } from './utils/pptxTheme.ts'
 import { parseQuickInput, parseSollReturnInput, summarizeWarnings, type QuickInputIssue } from './utils/quickInput.ts'
 import { isTextEntryTarget, shortcutAction } from './utils/shortcuts.ts'
 import {
@@ -245,6 +248,12 @@ export default function App() {
   const [carveOutOpen, setCarveOutOpen] = useState(false)
   /** Kurzanleitung mit Farblegende geöffnet */
   const [helpOpen, setHelpOpen] = useState(false)
+  /** Design einer lokalen PowerPoint-Vorlage für die PowerPoint-Exporte (Schrift, Farben, sicherer Bereich) und ob es gemerkt ist */
+  const [pptxDesign, setPptxDesign] = useState<{ profile: PptxDesignProfile | null; remembered: boolean }>(() => {
+    const profile = loadStoredDesign()
+    return { profile, remembered: profile !== null }
+  })
+  const [designOpen, setDesignOpen] = useState(false)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const xmlInputRef = useRef<HTMLInputElement>(null)
   const mergeInputRef = useRef<HTMLInputElement>(null)
@@ -998,8 +1007,12 @@ export default function App() {
         tom: data.tom,
         scope,
         versionLabel: buildCopyText(APP_BUILD_INFO),
+        design: pptxDesign.profile,
       })
-      setNotice({ kind: 'success', text: `PowerPoint-Datei „${fileName}“ erzeugt (Download-Ordner des Browsers).` })
+      setNotice({
+        kind: 'success',
+        text: `PowerPoint-Datei „${fileName}“ erzeugt (Download-Ordner des Browsers)${pptxDesign.profile ? ' im Design der gewählten Vorlage' : ''}.`,
+      })
     } catch (error) {
       console.error(error)
       setNotice({
@@ -1009,6 +1022,28 @@ export default function App() {
     } finally {
       setPptxBusy(false)
     }
+  }
+
+  /** Übernimmt das Design einer Vorlage für die PowerPoint-Exporte; auf Wunsch wird nur das bereinigte Profil im Browser gemerkt. */
+  const applyPptxDesign = (profile: PptxDesignProfile, remember: boolean) => {
+    let stored = false
+    if (remember) stored = storeDesign(profile)
+    else clearStoredDesign()
+    setPptxDesign({ profile, remembered: stored })
+    setDesignOpen(false)
+    setNotice({
+      kind: remember && !stored ? 'warning' : 'success',
+      text:
+        'PowerPoint-Design übernommen: Die nächsten PowerPoint-Exporte verwenden Schrift, Farben und den sicheren Bereich der Vorlage.' +
+        (remember ? (stored ? ' Das bereinigte Profil ist in diesem Browser gemerkt.' : ' Der Browser erlaubt kein Merken; das Design gilt bis zum Neuladen der Seite.') : ''),
+    })
+  }
+
+  const resetPptxDesign = () => {
+    clearStoredDesign()
+    setPptxDesign({ profile: null, remembered: false })
+    setDesignOpen(false)
+    setNotice({ kind: 'success', text: 'PowerPoint-Design zurückgesetzt: Die Exporte verwenden wieder den Standardentwurf.' })
   }
 
   const exportOutlookDraft = () => {
@@ -1633,6 +1668,8 @@ export default function App() {
               onPreview={() => setPreview(currentDocument()?.markdown ?? null)}
               onWord={exportWord}
               onPowerPoint={exportPowerPoint}
+              onPowerPointDesign={() => setDesignOpen(true)}
+              powerPointDesignActive={pptxDesign.profile !== null}
               onOutlookDraft={exportOutlookDraft}
               onCopyMail={copyMail}
               onMarkdown={exportMarkdown}
@@ -2082,6 +2119,15 @@ export default function App() {
       )}
       {preview !== null && <DocumentViewerModal meta={meta} markdown={preview} onClose={() => setPreview(null)} />}
       {helpOpen && <HelpDialog onClose={() => setHelpOpen(false)} />}
+      {designOpen && (
+        <PptxDesignDialog
+          profile={pptxDesign.profile}
+          remembered={pptxDesign.remembered}
+          onApply={applyPptxDesign}
+          onReset={resetPptxDesign}
+          onClose={() => setDesignOpen(false)}
+        />
+      )}
     </div>
   )
 }

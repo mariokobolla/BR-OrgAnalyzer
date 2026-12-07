@@ -4,6 +4,7 @@ import { TILE_PRIORITY, shortGrade } from './findingText.ts'
 import { occupancyOf, occupantName } from './occupancy.ts'
 import { TILE_HEIGHT } from './orgLayout.ts'
 import { OBJECTION_LABEL, TRANSFER_CONSENT_LABELS, transferConsentOf } from './pool.ts'
+import { DEFAULT_PALETTE, DEFAULT_STYLE, type NeutralKind, type PptxPalette, type PptxStyle } from './pptxStyle.ts'
 import { cleanText, fitLines, truncateText } from './textMetrics.ts'
 
 /**
@@ -12,10 +13,9 @@ import { cleanText, fitLines, truncateText } from './textMetrics.ts'
  *
  * Farben im SOLL wie in der Oberfläche: Gelb = Versetzung (§ 99), Grün gestrichelt = Vakanz (§ 93), Lila bzw. Rosé =
  * Höher- bzw. Rückgruppierung, Rot dick = Konflikt mit der Regelungsabrede (OBS), Grau gestrichelt = außerhalb der
- * BR-Zuständigkeit. Das IST ist neutral blaugrau.
+ * BR-Zuständigkeit. Das IST ist neutral blaugrau. Die neutralen Farben und die Schrift stammen aus dem Stil des Exports
+ * (`pptxStyle.ts`, mit Design-Profil aus der Vorlage); die Farben mit fachlicher Bedeutung sind fest.
  */
-
-export const FONT = 'Calibri'
 
 /** Innenabstand des Textes in der Kachel in Punkt. */
 export const TILE_MARGIN = { x: 4.5, y: 2.5 } as const
@@ -25,11 +25,6 @@ export const LINE_FACTOR = 1.22
 
 /** Höhe in Punkt, die der Text einer Kachel von ihrem Innenraum frei lässt. */
 const BODY_RESERVE = 3
-
-const TEXT_DARK = '0F172A'
-const TEXT_MEDIUM = '334155'
-const TEXT_MUTED = '64748B'
-const REF_COLOR = '1D4ED8'
 
 /** Eine Zeile Text in einer Kachel; Schriftgrade in Punkt. */
 export interface TileLine {
@@ -76,12 +71,17 @@ interface KindStyle extends TileStyle {
   legend?: string
 }
 
-const KIND_STYLES: Readonly<Record<TileKind, KindStyle>> = {
-  plain: { fill: 'FFFFFF', border: '94A3B8', borderWidth: 1, dashed: false, text: TEXT_MEDIUM },
-  plainIst: { fill: 'EEF3FA', border: '8FA3C0', borderWidth: 1, dashed: false, text: TEXT_MEDIUM },
-  notBr: { fill: 'F1F5F9', border: 'CBD5E1', borderWidth: 1, dashed: false, text: TEXT_MUTED, legend: 'Stelle außerhalb BR-Zuständigkeit' },
-  vacant: { fill: 'FFFFFF', border: '94A3B8', borderWidth: 1.25, dashed: true, text: TEXT_MEDIUM, legend: 'Vakante Stelle' },
-  outside: { fill: 'F8FAFC', border: '94A3B8', borderWidth: 1.25, dashed: true, text: '475569', legend: 'Änderung außerhalb BR-Zuständigkeit' },
+/** Rahmen und Legende der neutralen Arten; ihre Farben kommen aus der Palette des Stils (`PptxPalette.kinds`). */
+const NEUTRAL_SHAPES: Readonly<Record<NeutralKind, Pick<KindStyle, 'borderWidth' | 'dashed' | 'legend'>>> = {
+  plain: { borderWidth: 1, dashed: false },
+  plainIst: { borderWidth: 1, dashed: false },
+  notBr: { borderWidth: 1, dashed: false, legend: 'Stelle außerhalb BR-Zuständigkeit' },
+  vacant: { borderWidth: 1.25, dashed: true, legend: 'Vakante Stelle' },
+  outside: { borderWidth: 1.25, dashed: true, legend: 'Änderung außerhalb BR-Zuständigkeit' },
+}
+
+/** Die Arten mit fachlicher Bedeutung: Ihre Farben ändern sich mit keinem Design. */
+const SIGNAL_STYLES: Readonly<Record<Exclude<TileKind, NeutralKind>, KindStyle>> = {
   obs: { fill: 'FEE2E2', border: 'B91C1C', borderWidth: 3, dashed: false, text: '7F1D1D', legend: 'OBS-Konflikt (Regelungsabrede)' },
   pool1: { fill: 'FFFBEB', border: 'D97706', borderWidth: 1.5, dashed: false, text: '78350F' },
   pool1Objection: { fill: 'FFF7ED', border: 'C2410C', borderWidth: 2, dashed: false, text: '9A3412' },
@@ -98,6 +98,12 @@ const KIND_STYLES: Readonly<Record<TileKind, KindStyle>> = {
   FUEHRUNGSSPANNE: { fill: 'FFEDD5', border: 'EA580C', borderWidth: 1.75, dashed: false, text: '7C2D12', legend: 'Kritische Führungsspanne' },
 }
 
+const isNeutral = (kind: TileKind): kind is NeutralKind => kind in NEUTRAL_SHAPES
+
+function kindStyle(kind: TileKind, palette: PptxPalette): KindStyle {
+  return isNeutral(kind) ? { ...NEUTRAL_SHAPES[kind], ...palette.kinds[kind] } : SIGNAL_STYLES[kind]
+}
+
 function isStatusKind(kind: FindingKind): kind is Exclude<FindingKind, 'VERBLEIB_POOL'> {
   return kind !== 'VERBLEIB_POOL'
 }
@@ -112,17 +118,17 @@ export interface LegendEntry {
 }
 
 /** Legende zu den Arten, die auf der Folie vorkommen (in fester Reihenfolge); Arten ohne Legendeneintrag fehlen. */
-export function legendEntries(kinds: Iterable<TileKind>): LegendEntry[] {
+export function legendEntries(kinds: Iterable<TileKind>, palette: PptxPalette = DEFAULT_PALETTE): LegendEntry[] {
   const present = new Set(kinds)
-  return LEGEND_ORDER.filter((kind) => present.has(kind) && KIND_STYLES[kind].legend !== undefined).map((kind) => ({
+  return LEGEND_ORDER.filter((kind) => present.has(kind) && kindStyle(kind, palette).legend !== undefined).map((kind) => ({
     kind,
-    label: KIND_STYLES[kind].legend ?? '',
-    style: styleOf(kind),
+    label: kindStyle(kind, palette).legend ?? '',
+    style: styleOf(kind, palette),
   }))
 }
 
-export function styleOf(kind: TileKind): TileStyle {
-  const { fill, border, borderWidth, dashed } = KIND_STYLES[kind]
+export function styleOf(kind: TileKind, palette: PptxPalette = DEFAULT_PALETTE): TileStyle {
+  const { fill, border, borderWidth, dashed } = kindStyle(kind, palette)
   return { fill, border, borderWidth, dashed }
 }
 
@@ -237,6 +243,8 @@ export interface TileInput {
   height?: number
   /** Folie (1-basiert), auf der die Unterstellten der Stelle stehen; die Kachel verweist darauf */
   detailSlide?: number
+  /** Farben und Schriftbreite; Standard: der Standardentwurf */
+  style?: PptxStyle
 }
 
 /** Anteil als Prozent mit geschütztem Leerzeichen („60 %“), damit er nicht am Zeilenende vom Prozentzeichen getrennt wird. */
@@ -272,6 +280,8 @@ function fteTag(node: EmployeeNode): number | null {
 export function buildTile(input: TileInput): Tile {
   const { node, mode, width } = input
   const height = input.height ?? TILE_HEIGHT
+  const { palette, widthFactor } = input.style ?? DEFAULT_STYLE
+  const colors = palette.tile
   const size = fontSizes(width)
   const textWidth = innerWidth(width)
   const occupation = occupationLines(node)
@@ -279,7 +289,7 @@ export function buildTile(input: TileInput): Tile {
     mode === 'soll'
       ? sollStatus(node, input.findings ?? [], input.obsConflict === true, occupation.vacant)
       : { kind: occupation.vacant ? ('vacant' as const) : node.isBrRelevant ? ('plainIst' as const) : ('notBr' as const), badge: [] }
-  const style = KIND_STYLES[kind]
+  const style = kindStyle(kind, palette)
 
   const line = (text: string, lineSize: number, bold: boolean, color: string, italic = false): TileLine => ({
     text,
@@ -290,7 +300,7 @@ export function buildTile(input: TileInput): Tile {
   })
   const single = (text: string, lineSize: number, bold: boolean, color: string, italic = false): TileLine[] => {
     const clean = cleanText(text)
-    return clean === '' ? [] : [line(truncateText(clean, textWidth, lineSize, bold), lineSize, bold, color, italic)]
+    return clean === '' ? [] : [line(truncateText(clean, textWidth, lineSize, bold, widthFactor), lineSize, bold, color, italic)]
   }
 
   // Die Abteilung steht nicht noch einmal, wenn die Bezeichnung sie schon nennt („Head of Client Services“ in „Client Services“).
@@ -314,20 +324,20 @@ export function buildTile(input: TileInput): Tile {
     const wrapped = (text: string, maxLines: number) =>
       maxLines === 0
         ? []
-        : fitLines(cleanText(text), textWidth, size.body, false, maxLines).map((part) => line(part, size.body, false, TEXT_MEDIUM))
+        : fitLines(cleanText(text), textWidth, size.body, false, maxLines, widthFactor).map((part) => line(part, size.body, false, colors.medium))
     lines = [
       ...single(badge.join(' · '), size.small, true, style.text),
-      ...single(occupation.head, size.head, true, occupation.vacant ? TEXT_MUTED : TEXT_DARK, occupation.vacant),
+      ...single(occupation.head, size.head, true, occupation.vacant ? colors.muted : colors.dark, occupation.vacant),
       ...wrapped(occupation.shares, variant.shareLines),
       ...wrapped(title, variant.titleLines),
-      ...(variant.meta ? single(metaText(node, fteTag(node)), size.small, false, TEXT_MUTED) : []),
+      ...(variant.meta ? single(metaText(node, fteTag(node)), size.small, false, colors.muted) : []),
       ...(input.detailSlide === undefined
         ? []
-        : [{ ...line(`→ Detail: Folie ${input.detailSlide}`, size.small, true, REF_COLOR), link: input.detailSlide }]),
+        : [{ ...line(`→ Detail: Folie ${input.detailSlide}`, size.small, true, colors.link), link: input.detailSlide }]),
     ]
     if (heightOf(lines) <= bodyHeight(height)) break
   }
-  return { kind, style: styleOf(kind), lines }
+  return { kind, style: styleOf(kind, palette), lines }
 }
 
 export interface PoolTileInput {
@@ -336,16 +346,20 @@ export interface PoolTileInput {
   fte?: number
   width: number
   height: number
+  /** Farben und Schriftbreite; Standard: der Standardentwurf */
+  style?: PptxStyle
 }
 
 /** Baut die Kachel einer Person im Mitarbeiter-Pool: Pool 1 (Verbleib ungeklärt) bernsteinfarben, Pool 2 (Übergang) indigo. */
-export function buildPoolTile({ finding, fte, width, height }: PoolTileInput): Tile {
+export function buildPoolTile({ finding, fte, width, height, style: look = DEFAULT_STYLE }: PoolTileInput): Tile {
+  const { palette, widthFactor } = look
+  const colors = palette.tile
   const size = fontSizes(width)
   const textWidth = innerWidth(width)
   const transfer = finding.transfer === true
   const objection = !transfer && finding.objected613a === true
   const kind: TileKind = !finding.brRelevant ? 'outside' : transfer ? 'pool2' : objection ? 'pool1Objection' : 'pool1'
-  const style = KIND_STYLES[kind]
+  const style = kindStyle(kind, palette)
 
   const status = transfer
     ? [TRANSFER_CONSENT_LABELS[transferConsentOf(finding)], finding.suggestedTargetId ? `Zielstelle ${finding.suggestedTargetId}` : '']
@@ -366,7 +380,7 @@ export function buildPoolTile({ finding, fte, width, height }: PoolTileInput): T
 
   const line = (text: string, lineSize: number, bold: boolean, color: string, italic = false): TileLine[] => {
     const clean = cleanText(text)
-    return clean === '' ? [] : [{ text: truncateText(clean, textWidth, lineSize, bold), size: lineSize, bold, italic, color }]
+    return clean === '' ? [] : [{ text: truncateText(clean, textWidth, lineSize, bold, widthFactor), size: lineSize, bold, italic, color }]
   }
   // Zu viel Text: der Hinweis fällt zuerst weg, dann die Merkmale.
   const variants = [
@@ -377,13 +391,13 @@ export function buildPoolTile({ finding, fte, width, height }: PoolTileInput): T
   let lines: TileLine[] = []
   for (const variant of variants) {
     lines = [
-      ...line(finding.personName, size.head, true, TEXT_DARK),
-      ...line(`bisher ${former}`, size.body, false, TEXT_MEDIUM),
-      ...(variant.meta ? line(meta, size.small, false, TEXT_MUTED) : []),
+      ...line(finding.personName, size.head, true, colors.dark),
+      ...line(`bisher ${former}`, size.body, false, colors.medium),
+      ...(variant.meta ? line(meta, size.small, false, colors.muted) : []),
       ...line(status, size.small, true, style.text),
-      ...(variant.note ? line(finding.note ?? '', size.small, false, TEXT_MUTED, true) : []),
+      ...(variant.note ? line(finding.note ?? '', size.small, false, colors.muted, true) : []),
     ]
     if (heightOf(lines) <= bodyHeight(height)) break
   }
-  return { kind, style: styleOf(kind), lines }
+  return { kind, style: styleOf(kind, palette), lines }
 }

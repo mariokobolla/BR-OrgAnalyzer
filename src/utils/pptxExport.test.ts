@@ -14,6 +14,8 @@ import {
   type PlanState,
 } from './pool.ts'
 import { createOrgPowerPoint, downloadOrgPowerPoint, orgChartFileName, type PowerPointScope } from './pptxExport.ts'
+import { contrast, derivePalette } from './pptxStyle.ts'
+import { DESIGN_FORMAT, DESIGN_VERSION, type PptxDesignProfile } from './pptxTheme.ts'
 import { parseQuickInput } from './quickInput.ts'
 import { IST, META, buildSoll } from './testScenario.ts'
 import { reverseEngineerTom } from './tom.ts'
@@ -116,11 +118,12 @@ interface Options {
   scope?: PowerPointScope
   tom?: readonly TomCapability[]
   versionLabel?: string | null
+  design?: PptxDesignProfile | null
 }
 
 /** Erzeugt die Datei und liefert ihre Folien als XML und als Text. */
 async function readPptx(ist: OrgTree, soll: OrgTree, options: Options = {}) {
-  const { pool = [], meta = META, scope = 'both', tom, versionLabel = VERSION } = options
+  const { pool = [], meta = META, scope = 'both', tom, versionLabel = VERSION, design } = options
   const blob = await createOrgPowerPoint({
     ist,
     soll,
@@ -129,6 +132,7 @@ async function readPptx(ist: OrgTree, soll: OrgTree, options: Options = {}) {
     scope,
     tom,
     createdAt: CREATED,
+    ...(design === undefined ? {} : { design }),
     ...(versionLabel === null ? {} : { versionLabel }),
   })
   const files = unzipSync(new Uint8Array(await blob.arrayBuffer()))
@@ -556,6 +560,217 @@ describe('createOrgPowerPoint: große Organisation', () => {
     expect(tomSlides.length).toBeGreaterThanOrEqual(1)
     // Summary + TOM-Folien, danach beginnt das IST-Organigramm
     expect(pptx.titled('IST-Organigramm – Übersicht')).toBe(1 + tomSlides.length)
+  })
+})
+
+describe('createOrgPowerPoint: Design-Profil einer Vorlage', () => {
+  // Erfundene Palette und Maße (keine Werte einer echten Vorlage). „Lato Heavy“ wird auf Lato abgebildet.
+  const DESIGN: PptxDesignProfile = {
+    format: DESIGN_FORMAT,
+    version: DESIGN_VERSION,
+    slide: { width: 13.33, height: 7.5 },
+    fonts: { heading: 'Sample Sans Light', body: 'Lato Heavy' },
+    colors: {
+      dk1: '000000', lt1: 'FFFFFF', dk2: '1A2B3C', lt2: 'F0F0E8', accent1: '7FB3D5', accent2: '2F6F9F', accent3: 'D9822B',
+      accent4: '6B8E23', accent5: '8E44AD', accent6: 'C0392B', hlink: '0563C1', folHlink: '954F72',
+    },
+    layouts: [{ name: 'Frei', area: { x: 0.55, y: 1.45, width: 12.2, height: 4.6 }, headerRight: 12.2 }],
+    layoutIndex: 0,
+    source: { masters: 1, layouts: 1 },
+  }
+  const palette = derivePalette(DESIGN.colors)
+  const inch = (value: number) => Math.round(value * 914400)
+  const TOLERANCE = 1500
+  const AREA = { left: inch(0.55), right: inch(12.75), top: inch(1.45), bottom: inch(6.05) }
+  const soll = addNode(buildSoll(), 'P002', 'P008', {
+    name: 'Gregor Exempel',
+    title: 'Referent Regulatorik',
+    grade: 10,
+    location: 'SBR',
+    department: '',
+    isInternal: true,
+  })
+  let plain: Pptx
+  let designed: Pptx
+
+  beforeAll(async () => {
+    plain = await readPptx(IST, soll)
+    designed = await readPptx(IST, soll, { design: DESIGN })
+  }, 60_000)
+
+  it('ändert ohne Profil nichts (null wie keine Angabe)', async () => {
+    const without = await readPptx(IST, soll, { design: null })
+    expect(without.slides).toEqual(plain.slides)
+  })
+
+  it('setzt die Schrift des Designs in jede Folie und ins Theme der Datei; Calibri kommt nicht mehr vor', () => {
+    for (const [index, xml] of designed.slides.entries()) {
+      expect(xml, `Folie ${index + 1}`).toContain('typeface="Lato"')
+      expect(xml, `Folie ${index + 1}`).not.toContain('typeface="Calibri"')
+    }
+    expect(strFromU8(designed.files['ppt/theme/theme1.xml'])).toContain('typeface="Lato"')
+    for (const xml of plain.slides) expect(xml).toContain('typeface="Calibri"')
+  })
+
+  it('nimmt Calibri, wenn das Design eine Schrift ohne hinterlegte Maße verlangt', async () => {
+    const other = await readPptx(IST, soll, { design: { ...DESIGN, fonts: { heading: 'Sample Serif', body: 'Sample Serif' } } })
+    for (const xml of other.slides) expect(xml).toContain('typeface="Calibri"')
+  })
+
+  it('färbt Titel, Tabellenkopf, Linien und Text mit den Farben des Designs statt der Standardfarben', () => {
+    expect(contrast(palette.primary, 'FFFFFF')).toBeGreaterThanOrEqual(4.5)
+    const all = designed.slides.join('\n')
+    expect(all).toContain(`<a:srgbClr val="${palette.primary}"/>`)
+    expect(all).toContain(`<a:srgbClr val="${palette.rule}"/>`)
+    for (const standard of ['1E3A8A', '1F2937', '64748B', 'CBD5E1', 'E2E8F0']) {
+      expect(all, `Standardfarbe ${standard}`).not.toContain(`"${standard}"`)
+      expect(plain.slides.join('\n'), `Standardfarbe ${standard}`).toContain(`"${standard}"`)
+    }
+    const title = designed.shapes[0].find((shape) => shape.name === 'Titel')
+    expect(title?.xml).toContain(`val="${palette.primary}"`)
+  })
+
+  it('behält die Signalfarben der Prüfpunkte, der OBS-Warnung und der Pools', async () => {
+    const all = designed.slides.join('\n')
+    // Versetzung (gelb), OBS-Konflikt (rot) auf Kachel und Warnkasten.
+    for (const color of ['FEF9C3', 'CA8A04', 'FEE2E2', 'B91C1C']) {
+      expect(plain.slides.join('\n'), `Standard ${color}`).toContain(`"${color}"`)
+      expect(all, `Design ${color}`).toContain(`"${color}"`)
+    }
+    // Pool 1 bernsteinfarben, Pool 2 indigo
+    let plan: PlanState = { soll: IST, sollPool: [] }
+    plan = releasePerson(plan, 'P003', 'VACATE', IST, undefined, true)
+    plan = releasePerson(plan, 'P004', 'DISSOLVE', IST, undefined, true)
+    const pools = await readPptx(IST, plan.soll, { pool: plan.sollPool, scope: 'soll', design: DESIGN })
+    const poolSlide = pools.slides[pools.titled('Mitarbeiter-Pool im SOLL')]
+    expect(poolSlide).toContain('"B45309"')
+    expect(poolSlide).toContain('"4338CA"')
+  })
+
+  it('legt Kopfzeile, Organigramm, Legende und Fußzeile in den sicheren Bereich der Vorlage', () => {
+    const index = designed.titled('SOLL-Organigramm')
+    const shapes = designed.shapes[index]
+    const tiles = shapes.filter((shape) => shape.name.startsWith('Stelle '))
+    expect(tiles.length).toBeGreaterThan(5)
+    for (const tile of tiles) {
+      expect(tile.x, tile.name).toBeGreaterThanOrEqual(AREA.left - TOLERANCE)
+      expect(tile.x + tile.width, tile.name).toBeLessThanOrEqual(AREA.right + TOLERANCE)
+      expect(tile.y, tile.name).toBeGreaterThanOrEqual(AREA.top - TOLERANCE)
+      expect(tile.y + tile.height, tile.name).toBeLessThanOrEqual(AREA.bottom + TOLERANCE)
+      expect(tile.height).toBeCloseTo(inch(0.68), -3)
+    }
+    // Kopfzeile: Titel und Pfad über der Trennlinie, die 0,09 Zoll über dem Inhalt liegt; links bündig mit dem Bereich.
+    const title = shapes.find((shape) => shape.name === 'Titel')
+    const path = shapes.find((shape) => shape.name === 'Pfad')
+    const rule = shapes.find((shape) => shape.name === 'Trennlinie')
+    expect(title?.x).toBeCloseTo(AREA.left, -3)
+    expect(title?.y).toBeCloseTo(inch(0.52), -3)
+    expect(path?.y).toBeCloseTo(inch(1.02), -3)
+    expect(rule?.y).toBeCloseTo(inch(1.36), -3)
+    expect((title?.y ?? 0) + (title?.height ?? 0)).toBeLessThanOrEqual((path?.y ?? 0) + TOLERANCE)
+    expect((path?.y ?? 0) + (path?.height ?? 0)).toBeLessThanOrEqual((rule?.y ?? 0) + TOLERANCE)
+    // Das Vorhaben rechts in der Kopfzeile endet vor der Grenze, die die Vorlage lässt (12,2 Zoll).
+    const side = shapes.find((shape) => shape.name === 'Vorhaben')
+    expect((side?.x ?? 0) + (side?.width ?? 0)).toBeLessThanOrEqual(inch(12.2) + TOLERANCE)
+    // Legende unter dem sicheren Bereich, Fußzeile ganz unten.
+    const legend = shapes.filter((shape) => shape.name === 'Legende')
+    expect(legend.length).toBeGreaterThan(0)
+    for (const shape of legend) expect(shape.y).toBeGreaterThanOrEqual(AREA.bottom - TOLERANCE)
+    const footer = shapes.find((shape) => shape.name === 'Fußzeile')
+    expect(footer?.x).toBeCloseTo(AREA.left, -3)
+    expect(footer?.y).toBeCloseTo(inch(7.1), -3)
+  })
+
+  it('führt die Foliennummer rechtsbündig am rechten Rand des Bereichs', () => {
+    const number = designed.shapes[1].find((shape) => shape.xml.includes('type="sldNum"') || shape.xml.includes('slidenum'))
+    expect(number).toBeDefined()
+    expect((number?.x ?? 0) + (number?.width ?? 0)).toBeCloseTo(AREA.right, -3)
+  })
+
+  it('zeigt fünf Ebenen auf einer Folie, im Bereich und ohne Überlappung', async () => {
+    const tree = parseQuickInput(
+      [
+        'L1; Person Eins; Leitung; FRA; 14; Bereich',
+        '  L2; Person Zwei; Leitung; FRA; 13; Bereich',
+        '    L3; Person Drei; Leitung; FRA; 12; Bereich',
+        '      L4; Person Vier; Leitung; FRA; 11; Bereich',
+        '        L5; Person Fünf; Sachbearbeitung; FRA; 9; Bereich',
+        '        L6; Person Sechs; Sachbearbeitung; FRA; 9; Bereich',
+      ].join('\n'),
+    ).tree
+    const pptx = await readPptx(tree, tree, { scope: 'soll', design: DESIGN })
+    expect(pptx.slides).toHaveLength(1)
+    const tiles = pptx.shapes[0].filter((shape) => shape.name.startsWith('Stelle '))
+    expect(tiles).toHaveLength(6)
+    expect(new Set(tiles.map((shape) => shape.y)).size).toBe(5)
+    for (const tile of tiles) {
+      expect(tile.y).toBeGreaterThanOrEqual(AREA.top - TOLERANCE)
+      expect(tile.y + tile.height).toBeLessThanOrEqual(AREA.bottom + TOLERANCE)
+    }
+    expectCleanGeometry(pptx)
+  })
+
+  it('hält Tabellen der Summary und der TOM-Bilanz im sicheren Bereich und verteilt eine lange TOM-Bilanz auf mehr Folien', async () => {
+    const tom: TomCapability[] = Array.from({ length: 40 }, (_, index) => ({
+      id: `CAP${index + 1}`,
+      name: `Funktionsblock Nummer ${index + 1}`,
+      department: 'Abteilung',
+      location: 'FRA',
+      targetGrade: null,
+      istFte: 4,
+      sollKeepFte: 3,
+      sollTransferFte: 0,
+      sollCutFte: 1,
+      sollNewFte: 0,
+      sourceNodeIds: [],
+      rationale: 'Kurze Begründung',
+    }))
+    const standard = await readPptx(IST, IST, { tom })
+    const pptx = await readPptx(IST, IST, { tom, design: DESIGN })
+    const tomSlides = (p: Pptx) => p.texts.filter((texts) => texts[0] === 'TOM- und FTE-Bilanz').length
+    expect(tomSlides(pptx)).toBeGreaterThan(tomSlides(standard))
+    pptx.slides.forEach((xml, index) => {
+      for (const table of tablesOf(xml)) {
+        expect(table.y, `Folie ${index + 1}`).toBeGreaterThanOrEqual(AREA.top - TOLERANCE)
+        expect(table.y + table.height, `Folie ${index + 1}`).toBeLessThanOrEqual(AREA.bottom + TOLERANCE)
+      }
+    })
+    expectCleanGeometry(pptx)
+  })
+
+  it('zeigt weniger Zeilen von Pool-Kacheln je Folie, weil der Bereich niedriger ist, und verliert keine Person', async () => {
+    const people: PoolPerson[] = Array.from({ length: 25 }, (_, index) => ({
+      oldNodeId: `X${index}`,
+      name: `Person Nummer ${index + 1}`,
+      oldTitle: 'Sachbearbeiter',
+      oldGrade: 9,
+      oldLocation: 'FRA',
+      oldDepartment: 'Abteilung',
+      isInternal: true,
+    }))
+    const standard = await readPptx(IST, IST, { pool: people, scope: 'soll' })
+    const pptx = await readPptx(IST, IST, { pool: people, scope: 'soll', design: DESIGN })
+    const poolSlides = (p: Pptx) => p.texts.filter((texts) => texts[0] === 'Mitarbeiter-Pool im SOLL')
+    expect(poolSlides(standard)).toHaveLength(3)
+    expect(poolSlides(pptx)).toHaveLength(4)
+    const names = poolSlides(pptx).flatMap((texts) => texts.filter((text) => text.startsWith('Person Nummer')))
+    expect(new Set(names).size).toBe(25)
+    for (const shapes of pptx.shapes) {
+      for (const tile of shapes.filter((shape) => shape.name.startsWith('Person '))) {
+        expect(tile.y + tile.height).toBeLessThanOrEqual(AREA.bottom + TOLERANCE)
+        expect(tile.x).toBeGreaterThanOrEqual(AREA.left - TOLERANCE)
+        expect(tile.x + tile.width).toBeLessThanOrEqual(AREA.right + TOLERANCE)
+      }
+    }
+    expectCleanGeometry(pptx)
+  })
+
+  it('bleibt bei Profilen ohne geeignetes Layout beim Standardentwurf der Seitenaufteilung, übernimmt aber Schrift und Farben', async () => {
+    const pptx = await readPptx(IST, soll, { design: { ...DESIGN, layouts: [], layoutIndex: -1 } })
+    const tiles = pptx.shapes[pptx.titled('SOLL-Organigramm')].filter((shape) => shape.name.startsWith('Stelle '))
+    expect(tiles[0].height).toBeCloseTo(inch(0.76), -3)
+    expect(pptx.slides.join('\n')).toContain('typeface="Lato"')
+    expect(pptx.slides.join('\n')).toContain(`val="${palette.primary}"`)
   })
 })
 

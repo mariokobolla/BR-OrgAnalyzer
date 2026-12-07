@@ -135,9 +135,9 @@ Die Kopfzeile bündelt die Aktionen in zwei Menüs, einer Druckvorschau und der 
 | Element                 | Inhalt                                                                                                                                                                 |
 | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Datei / Projekt**     | Vorlage öffnen (.md), XML öffnen (.xml), Markdown (.md) sichern, XML speichern (.xml) bzw. „XML speichern: Fokus-Ausschnitt“, „Teil-XML: Fokus-Teilbaum speichern“, „Teil-XML: Nach Bereichen/Abteilungen zerlegen …“, „Teil-XML: Zusammenführen (Merge) …“ und „Übergangs-Export: Gestrichene / Übergangs-Stellen (Neuer AG) …“ |
-| **Export / Weitergeben**| Word-Beschlussvorlage (.docx; während der Erzeugung dreht sich ein Symbol am Menü), Outlook-Entwurf (.eml), „Als Mail kopieren (Strg+V)“, „PowerPoint: IST & SOLL (.pptx)“, „PowerPoint: Nur SOLL-Organigramm (.pptx)“, „PowerPoint: Nur IST-Organigramm (.pptx)“ (ebenfalls mit Symbol während der Erzeugung), „CSV: Alle Daten für HR (.csv)“ und „CSV: TOM-Bilanz (.csv)“ |
+| **Export / Weitergeben**| Word-Beschlussvorlage (.docx; während der Erzeugung dreht sich ein Symbol am Menü), Outlook-Entwurf (.eml), „Als Mail kopieren (Strg+V)“, „PowerPoint: IST & SOLL (.pptx)“, „PowerPoint: Nur SOLL-Organigramm (.pptx)“, „PowerPoint: Nur IST-Organigramm (.pptx)“ (ebenfalls mit Symbol während der Erzeugung), „PowerPoint-Design aus Vorlage laden …“ (bei aktivem Design „PowerPoint-Design: aktiv (ändern …)“, siehe [PowerPoint im Design Ihrer Vorlage](#powerpoint-im-design-ihrer-vorlage)), „CSV: Alle Daten für HR (.csv)“ und „CSV: TOM-Bilanz (.csv)“ |
 | **Druckvorschau / PDF** | Vorschau mit „Drucken / Als PDF speichern“ (blau hervorgehoben)                                                                                                         |
-| **?** (Hilfe)           | „Kurzanleitung & Farblegende“: der Ablauf in drei Schritten, die Bedeutung der Farben (Gelb, Grün, Lila, Rot, Blau und weitere Kennzeichnungen), die Tastenkürzel und der Hinweis auf die lokale Verarbeitung; unten steht die Version samt Kopierknopf |
+| **?** (Hilfe)           | „Kurzanleitung & Farblegende“: der Ablauf in drei Schritten, die Bedeutung der Farben (Gelb, Grün, Lila, Rot, Blau und weitere Kennzeichnungen), die Tastenkürzel, ein Hinweis zu PowerPoint im Firmendesign und der Hinweis auf die lokale Verarbeitung; unten steht die Version samt Kopierknopf |
 | **Version** (neben dem Titel) | Dezentes Etikett wie `v1.0.3 · 07.12.2026 12:15`; der Knopf daneben kopiert `BR-OrgBoard v1.0.3 (07.12.2026 12:15)` in die Zwischenablage, etwa für eine Fehlermeldung. Siehe [Versionsanzeige](#versionsanzeige-und-automatische-versionierung) |
 
 Die Menüs lassen sich mit der Maus und der Tastatur bedienen (Pfeiltasten, Pos1/Ende, Esc schließt und gibt den Fokus zurück).
@@ -603,7 +603,7 @@ Alle Formate entstehen im Browser. Bis auf die XML-, CSV- und PowerPoint-Dateien
 | Export / Weitergeben → Word-Beschlussvorlage (.docx)        | Word-Datei mit Kopfzeile („Seite X von Y“), Tabellen und anklickbaren Kontrollkästchen          | Beschlussfassung und Protokoll        |
 | Export / Weitergeben → Outlook-Entwurf (.eml)               | E-Mail-Entwurf mit Betreff und formatierter Vorlage; ein Doppelklick öffnet ihn im Mailprogramm | Einladung an das Gremium              |
 | Export / Weitergeben → Als Mail kopieren (Strg+V)           | Formatierte Vorlage in der Zwischenablage, mit Strg+V in eine geöffnete Nachricht einfügen      | Antwort oder vorhandene Nachricht     |
-| Export / Weitergeben → PowerPoint: IST & SOLL / Nur SOLL / Nur IST (.pptx) | Top-Down-Organigramm als bearbeitbare PowerPoint-Formen (16:9), siehe [PowerPoint-Organigramm](#powerpoint-organigramm-ist-und-soll) | Präsentation vor dem Gremium, Abstimmung mit HR |
+| Export / Weitergeben → PowerPoint: IST & SOLL / Nur SOLL / Nur IST (.pptx) | Top-Down-Organigramm als bearbeitbare PowerPoint-Formen (16:9), auf Wunsch im Design einer Vorlage, siehe [PowerPoint-Organigramm](#powerpoint-organigramm-ist-und-soll) | Präsentation vor dem Gremium, Abstimmung mit HR |
 | Export / Weitergeben → CSV: Alle Daten für HR / TOM-Bilanz  | CSV-Dateien, siehe [CSV für Human Resources](#csv-für-human-resources-excel)                    | Weiterverarbeitung durch HR in Excel  |
 | Datei / Projekt → Markdown (.md) sichern                    | Vorlage mit vollständigem Datenstand                                                            | Ablage in Git, späteres Bearbeiten    |
 | Datei / Projekt → XML speichern (.xml)                      | Gesamter Datenstand (IST, SOLL, Pool, TOM, Beschlüsse) ohne Vorlagentext, siehe [Aufbau der XML-Datei](#aufbau-der-xml-datei) | Sicherung, Austausch zwischen Rechnern |
@@ -653,12 +653,58 @@ Legende am Fuß der Folie nennt nur die Farben, die auf ihr vorkommen.
   „Übersicht“, und die Stellen am unteren Rand verweisen mit „→ Detail: Folie N“ (im Präsentationsmodus anklickbar) auf eine
   Detail-Folie, deren Kopfzeile den Pfad nennt („Gesamte Organisation › Bereich › Abteilung“). Sehr breite Reihen verteilt das
   Layout als „Teil i/n“ auf mehrere Folien. Keine zwei Kacheln einer Folie überlappen sich.
-- Texte kürzt der Export vorab mit „…“ auf die Breite der Kachel (Zeichenbreiten von Calibri, [textMetrics.ts](./src/utils/textMetrics.ts)),
+- Texte kürzt der Export vorab mit „…“ auf die Breite der Kachel (Zeichenbreiten von Calibri, bei Lato mit Breitenfaktor, [textMetrics.ts](./src/utils/textMetrics.ts)),
   denn PowerPoint verkleinert Text in Formen erst nach einer Bearbeitung. Die vollständigen Angaben stehen in Word, CSV und XML.
 
 **Grenzen:** Die Verbindungslinien sind einfache Linien, keine an die Kacheln geklebten Verbinder: Wer in PowerPoint eine Kachel
 verschiebt, zieht die Linien nach. Im SOLL-Organigramm fehlen entfallene Stellen (sie stehen im IST-Organigramm und im Abschnitt
 „Weitere Prüfhinweise“ der Vorlage). Die Datei enthält Namen und Stellen, siehe [Datenschutz](#datenschutz).
+
+### PowerPoint im Design Ihrer Vorlage
+
+Ohne weitere Angaben erzeugt der Export ein neutrales Design (Calibri, Blau). Für die Folien im Design einer eigenen
+PowerPoint-Vorlage lädt man diese vorab: **Export / Weitergeben → „PowerPoint-Design aus Vorlage laden …“**
+([PptxDesignDialog.tsx](./src/components/PptxDesignDialog.tsx)). Der Dialog liest eine lokale Vorlage (`.potx`, `.potm`, `.pptx`,
+`.pptm`) im Browser, zeigt eine neutrale Zusammenfassung (Foliengröße, Schrift, Farben, Layout und sicherer Bereich) und übernimmt sie
+für alle folgenden PowerPoint-Exporte. Die drei Export-Einträge sind dieselben; „PowerPoint-Design: aktiv (ändern …)“ im Menü zeigt,
+dass ein Design gilt.
+
+- **Gelesen** werden nur die Foliengröße, die Schriften und Farben des Themes, die Namen der Layouts und die Lage der
+  Platzhalter und Dekorationen von Master und Layouts ([pptxTheme.ts](./src/utils/pptxTheme.ts)). **Nie gelesen** werden Bilder und
+  Medien, Folientexte, Namen und Texte von Formen, die Dokumenteigenschaften (`docProps`), `docMetadata` und `customXml` (dort stehen
+  Vertraulichkeitskennzeichnungen). Der kleine ZIP-Leser ([zipRead.ts](./src/utils/zipRead.ts)) holt per `File.slice()` nur das
+  Inhaltsverzeichnis und die benötigten Teile: Bei einer großen Vorlage im Netzlaufwerk sind das einige hundert Kilobyte statt der
+  ganzen Datei, und das Lesen dauert wenige Sekunden. Das erste Öffnen einer solchen Datei im Netzlaufwerk übernimmt das
+  Betriebssystem und kann bei 30 MB über eine Minute dauern; danach genügt das gesicherte Profil (siehe unten). Die Vorlage wird
+  weder hochgeladen noch gespeichert noch verändert.
+- **Sicherer Bereich:** Aus den Layouts bietet der Dialog nur die an, die mindestens 8 × 3,2 Zoll frei lassen, also ohne Dekoration
+  (Logo, Randstreifen, Bilder) sowie ohne Titel-, Fuß- und Textplatzhalter; Inhaltsplatzhalter zählen nicht als Hindernis. Vorgewählt
+  ist das Layout mit der größten Fläche. Titel und Kopfzeile liegen über, Legende und Fußzeile (Version, Foliennummer) unter dieser
+  Fläche; die Kopfzeile endet vor einem Logo am rechten oberen Rand. Die Zone von Legende und Fußzeile prüft der Reader nicht
+  gesondert: Liegt dort Dekoration der Vorlage, kann sie sich mit der Fußzeile überschneiden. Die Kacheln sind höchstens 0,76 Zoll
+  hoch; die Höhe richtet sich nach der Fläche, damit fünf Ebenen je Folie lesbar Platz finden. Hat die Vorlage ein anderes Format
+  als 16:9, rechnet der Reader die Maße proportional um.
+- **Schrift:** Der Export nimmt die Textschrift des Themes, wenn Textbreiten dafür hinterlegt sind: Calibri und Lato (Breite 10 % über
+  Calibri, [textMetrics.ts](./src/utils/textMetrics.ts)); Strichstärken wie „Light“ oder „Heavy“ zählen zur Familie. Jede andere Schrift
+  ersetzt der Export durch Calibri, damit nichts aus den Kacheln läuft; der Dialog warnt davor.
+- **Farben:** Titel, Tabellenkopf und die neutralen Kacheln (IST, SOLL ohne Prüfpunkt, außerhalb der BR-Zuständigkeit, vakante Stellen)
+  leitet [pptxStyle.ts](./src/utils/pptxStyle.ts) aus der Farbpalette des Themes ab und achtet dabei auf Kontrast. Der Export schreibt die
+  Farben als feste Werte, nicht als Themefarben. Die **Signalfarben** der Prüfpunkte (Gelb § 99, Grün § 93, Lila und Rosé für Grades, Rot
+  für die OBS, die Pool-Farben und die Warnkästen) bleiben in jedem Design gleich.
+- **Profil sichern, laden, merken:** „Profil sichern (.json)“ speichert nur das bereinigte Profil (Schrift, Farben, Maße, Namen der
+  Layouts) als `BR-Design_lokal.json`; dieselbe Datei lässt sich im Dialog wieder laden, auch ohne Zugriff auf die Vorlage. „Im Browser
+  merken“ (nur auf ausdrücklichen Wunsch) legt das Profil im lokalen Speicher dieses Browsers ab (`localStorage`, Schlüssel
+  `br-orgboard:pptx-design`); „Standardentwurf (Profil zurücksetzen)“ vergisst es wieder. Ohne Haken gilt das Design bis zum Neuladen
+  der Seite. `.gitignore` schließt `*.potx`, `*.potm`, `*.thmx` und `BR-Design_*.json` aus.
+- **Nicht enthalten:** Folienmaster, Logo, Fußzeile und Vertraulichkeitskennzeichnung der Vorlage sowie eine Titelfolie und die
+  Untertitelzeile der Vorlage. Wer sie braucht, übernimmt die Folien in PowerPoint: eine neue Präsentation aus der Firmenvorlage
+  beginnen, dann **Start → Neue Folie → „Folien wiederverwenden …“**, die exportierte Datei wählen und „Quellformatierung beibehalten“
+  ausgeschaltet lassen. Die Folien nehmen dann Master, Logo und Fußzeile der Vorlage an. Danach über **Start → Layout** das Layout
+  zuweisen, das der Dialog als „Layout der Vorlage“ nennt: Nur für dieses Layout ist der freie Bereich berechnet, und das passt
+  am besten, wenn beim Export das Design derselben Vorlage geladen war. Die PowerPoint-Funktion selbst ist Standard; der Weg
+  wurde mit einer echten Firmenvorlage noch nicht durchgespielt, daher einmal an einer Probefolie prüfen.
+- **Grenzen:** Gelesen wird nur der erste Folienmaster. Kennwortgeschützte, beschädigte und sehr große Dateien (ZIP64) lehnt der Leser mit
+  einer Meldung ab; `.thmx`-Dateien (nur Farben und Schriften, keine Layouts) liest er nicht.
 
 ### CSV für Human Resources (Excel)
 
@@ -1049,7 +1095,10 @@ und mit Attributnamen statt Werten:
 | PowerPoint-Organigramm: Folien, Kopf- und Fußzeile, Summary, Pool-Folien, Dateiname | [pptxExport.ts](./src/utils/pptxExport.ts) |
 | PowerPoint: Inhalt, Farben und Legende der Kacheln | [pptxTiles.ts](./src/utils/pptxTiles.ts), Rangfolge `TILE_PRIORITY` in [findingText.ts](./src/utils/findingText.ts) |
 | PowerPoint: Anordnung (Zeilen, Stapel, Übersicht und Detail-Folien) | [orgLayout.ts](./src/utils/orgLayout.ts)                |
-| PowerPoint: Textbreiten und Kürzen          | [textMetrics.ts](./src/utils/textMetrics.ts)                            |
+| PowerPoint: Textbreiten und Kürzen          | [textMetrics.ts](./src/utils/textMetrics.ts), weitere Schriften über `FONT_WIDTH_FACTORS` |
+| PowerPoint-Design aus einer Vorlage: Lesen (Schrift, Farben, sicherer Bereich) und Profil-Datei | [pptxTheme.ts](./src/utils/pptxTheme.ts), [zipRead.ts](./src/utils/zipRead.ts) |
+| PowerPoint-Design: Farbpalette, Seitenaufteilung, Kachelhöhe, Wahl der Schrift | [pptxStyle.ts](./src/utils/pptxStyle.ts)                                |
+| PowerPoint-Design: Dialog und gemerktes Profil | [PptxDesignDialog.tsx](./src/components/PptxDesignDialog.tsx), [pptxDesignStore.ts](./src/utils/pptxDesignStore.ts) |
 | Gestaltung von Vorschau und Druck          | `.br-document` in [index.css](./src/index.css)                          |
 | Gestaltung der E-Mail                      | `EMAIL_STYLES` in [markdownHtml.ts](./src/utils/markdownHtml.ts)        |
 | Aufbau der Markdown-Datei                  | [markdownExport.ts](./src/utils/markdownExport.ts)                      |
@@ -1059,6 +1108,8 @@ und mit Attributnamen statt Werten:
 Die App verarbeitet alle Daten ausschließlich im Browser, lokal gestartet ebenso wie über GitHub Pages.
 Vom Server kommen nur die Programmdateien; Organisationsdaten werden weder übertragen noch im Browser
 gespeichert. Der Arbeitsstand existiert nur bis zum Schließen der Seite und in exportierten Dateien.
+Die einzige Ausnahme, und nur auf ausdrücklichen Wunsch, ist das bereinigte PowerPoint-Design-Profil (siehe unten): Es enthält
+keine Organisationsdaten.
 Beim Aufruf über GitHub Pages protokolliert GitHub die IP-Adresse des Aufrufs.
 
 Exportierte Vorlagen und HR-Exporte enthalten Personaldaten, in jedem Format:
@@ -1079,6 +1130,13 @@ Exportierte Vorlagen und HR-Exporte enthalten Personaldaten, in jedem Format:
   „Nur unbesetzte Planstellen“ enthält keine Namen.
 - **PowerPoint:** Die Folien nennen Namen, Stellen, Grades und Teilzeitanteile, auch der Personen im Pool; die Dateieigenschaften
   enthalten nur den Titel des Vorhabens. Wie bei Word vor dem Weitergeben prüfen, wer die Datei sehen darf.
+- **PowerPoint-Vorlagen und Design-Profil:** Eine Firmenvorlage ist vertraulich. Die App liest sie nur lokal und nur die Foliengröße,
+  die Schriften und Farben des Themes, Layout-Namen und die Lage von Platzhaltern (nie Bilder, Folientexte, Dokumenteigenschaften,
+  `docMetadata` und `customXml`), verändert und speichert sie nicht und überträgt nichts. Das daraus abgeleitete Profil
+  (`BR-Design_lokal.json`, auf Wunsch im lokalen Speicher des Browsers) enthält Schriftnamen, Farbwerte, Maße und Layout-Namen der
+  Vorlage: Es gehört, wie die Vorlage, nicht in dieses Repository (`.gitignore`: `*.potx`, `*.potm`, `*.thmx`, `BR-Design_*.json`).
+  Auf einem fremden oder gemeinsam genutzten Rechner „Im Browser merken“ nicht setzen bzw. „Standardentwurf (Profil zurücksetzen)“
+  wählen.
 - **Ablage:** nur dort speichern, wo Personaldaten liegen dürfen. Liegt der Zielordner in einem Cloud-Sync
   (z. B. OneDrive), werden die Dateien dorthin übertragen.
 - **E-Mail:** Outlook-Entwurf und kopierte Mail enthalten die vollständige Vorlage mit Namen. Nur an

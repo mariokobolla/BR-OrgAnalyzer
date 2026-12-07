@@ -15,6 +15,9 @@ import type { EmployeeNode, OrgTree } from '../types.ts'
  *   oberen Ebenen als Übersicht; die Stellen am unteren Rand verweisen auf eigene Detail-Folien. Stehen zu viele
  *   Unterstellte nebeneinander, verteilt der Rechner sie in Teilen auf mehrere Folien.
  * - Keine zwei Kacheln einer Folie überlappen sich.
+ * - Zeichenfläche und Kachelhöhe sind Optionen (Standard: `CHART_AREA`, `TILE_HEIGHT`), etwa um den sicheren Inhaltsbereich
+ *   einer Vorlage zu füllen. Auf einer niedrigeren Fläche rückt der Rechner die Ebenen enger zusammen (nie unter 0,2 Zoll),
+ *   damit fünf Ebenen auf eine Folie passen.
  */
 
 /** Foliengröße in Zoll: 16:9, das Format „Breitbild“ (LAYOUT_WIDE) von PowerPoint. */
@@ -22,6 +25,14 @@ export const SLIDE_SIZE = { width: 13.333, height: 7.5 } as const
 
 /** Zeichenfläche des Organigramms in Zoll: unter der Titelzeile, über Legende und Fußzeile. */
 export const CHART_AREA = { x: 0.4, y: 1.15, width: 12.533, height: 5.35 } as const
+
+/** Lage und Größe der Zeichenfläche in Zoll von der linken oberen Ecke der Folie. */
+export interface OrgLayoutArea {
+  x: number
+  y: number
+  width: number
+  height: number
+}
 
 /** Höhe einer Kachel in Zoll. Die Breite hängt von der Verdichtung ab und steht an jeder Kachel. */
 export const TILE_HEIGHT = 0.76
@@ -31,6 +42,10 @@ export const MAX_TILES_PER_SLIDE = 24
 
 /** Senkrechter Abstand zweier Ebenen; die waagerechte Sammellinie liegt in seiner Mitte. */
 const LEVEL_GAP = 0.3
+/** Ebenen, die eine Folie zeigen können soll (Bereich, Abteilung, Gruppe, Team, Mitarbeitende), ohne Detail-Folien zu brauchen. */
+const WANTED_LEVELS = 5
+/** Weiter als bis hierher rückt der Rechner zwei Ebenen nicht zusammen, damit die Sammellinie lesbar bleibt. */
+const MIN_LEVEL_GAP = 0.2
 /** Abstand übereinander gestapelter Kacheln. */
 const STACK_GAP = 0.08
 /** Abstand der beiden Spalten eines Stapels; dazwischen läuft die senkrechte Linie. */
@@ -41,7 +56,7 @@ const LIST_INDENT = 0.3
 const EPSILON = 1e-6
 
 /** Verdichtungsstufe: Je höher die Stufe, desto schmaler wird das Organigramm. */
-interface Compaction {
+interface CompactionStep {
   tileWidth: number
   /** Waagerechter Abstand zweier Kacheln einer Reihe */
   gap: number
@@ -51,7 +66,16 @@ interface Compaction {
   listMin: number
 }
 
-const COMPACTIONS: readonly Compaction[] = [
+/** Eine Verdichtungsstufe samt den senkrechten Maßen der Folie, mit denen der Rechner arbeitet. */
+interface Compaction extends CompactionStep {
+  tileHeight: number
+  /** Senkrechter Abstand zweier Ebenen */
+  levelGap: number
+  /** Höhe der Zeichenfläche */
+  areaHeight: number
+}
+
+const COMPACTIONS: readonly CompactionStep[] = [
   { tileWidth: 2.05, gap: 0.16, stackMin: 6, listMin: Infinity },
   { tileWidth: 1.85, gap: 0.14, stackMin: 6, listMin: 3 },
   { tileWidth: 1.65, gap: 0.12, stackMin: 5, listMin: 2 },
@@ -97,6 +121,10 @@ export interface OrgLayoutSlide {
 export interface OrgLayoutOptions {
   /** Höchstzahl der Kacheln je Folie; Standard: `MAX_TILES_PER_SLIDE` */
   maxTiles?: number
+  /** Zeichenfläche, etwa der sichere Inhaltsbereich einer Vorlage; Standard: `CHART_AREA` */
+  area?: OrgLayoutArea
+  /** Höhe einer Kachel in Zoll; Standard: `TILE_HEIGHT` */
+  tileHeight?: number
 }
 
 /** Kachel im Block, Maße in Zoll von der linken oberen Ecke des Blocks. */
@@ -131,6 +159,15 @@ interface Fitted {
 
 const round = (value: number) => Math.round(value * 10000) / 10000
 
+/**
+ * Abstand zweier Ebenen, bei dem `WANTED_LEVELS` Ebenen in die Höhe passen: höchstens `LEVEL_GAP`, bei einer niedrigen
+ * Fläche enger, aber nie unter `MIN_LEVEL_GAP`. Auf der Standardfläche bleibt es bei `LEVEL_GAP`.
+ */
+function levelGapFor(areaHeight: number, tileHeight: number): number {
+  const room = (areaHeight - WANTED_LEVELS * tileHeight) / (WANTED_LEVELS - 1)
+  return Math.min(LEVEL_GAP, Math.max(MIN_LEVEL_GAP, round(room)))
+}
+
 function scopeNodes(scope: Scope): readonly EmployeeNode[] {
   return scope.kind === 'node' ? [scope.node] : scope.nodes
 }
@@ -149,17 +186,17 @@ function heightOf(node: EmployeeNode): number {
 }
 
 /** Zeilen, die ein Stapel unter einer Führungskraft auf Ebene `depth` höchstens haben darf, damit er auf die Folie passt. */
-function maxRows(depth: number): number {
-  const below = CHART_AREA.height - (depth + 1) * (TILE_HEIGHT + LEVEL_GAP)
-  return Math.max(1, Math.floor((below + STACK_GAP) / (TILE_HEIGHT + STACK_GAP)))
+function maxRows(depth: number, cfg: Compaction): number {
+  const below = cfg.areaHeight - (depth + 1) * (cfg.tileHeight + cfg.levelGap)
+  return Math.max(1, Math.floor((below + STACK_GAP) / (cfg.tileHeight + STACK_GAP)))
 }
 
-function singleBlock(node: EmployeeNode, level: number, continues: boolean, tileWidth: number): Block {
+function singleBlock(node: EmployeeNode, level: number, continues: boolean, cfg: Compaction): Block {
   return {
-    width: tileWidth,
-    height: TILE_HEIGHT,
-    rootX: tileWidth / 2,
-    boxes: [{ node, x: 0, y: 0, width: tileWidth, level, continues }],
+    width: cfg.tileWidth,
+    height: cfg.tileHeight,
+    rootX: cfg.tileWidth / 2,
+    boxes: [{ node, x: 0, y: 0, width: cfg.tileWidth, level, continues }],
     lines: [],
   }
 }
@@ -172,26 +209,26 @@ const horizontal = (x1: number, x2: number, y: number): OrgLayoutLine => ({ x1, 
  * Eine einzelne Stelle bleibt eine gewöhnliche Kachel.
  */
 function stackGroup(nodes: readonly EmployeeNode[], level: number, continuing: (node: EmployeeNode) => boolean, cfg: Compaction): Block {
-  if (nodes.length === 1) return singleBlock(nodes[0], level, continuing(nodes[0]), cfg.tileWidth)
+  if (nodes.length === 1) return singleBlock(nodes[0], level, continuing(nodes[0]), cfg)
   const width = cfg.tileWidth
   const spineX = width + SPINE_GAP / 2
   const rows = Math.ceil(nodes.length / 2)
   const boxes: BlockBox[] = nodes.map((node, index) => ({
     node,
     x: index % 2 === 0 ? 0 : width + SPINE_GAP,
-    y: Math.floor(index / 2) * (TILE_HEIGHT + STACK_GAP),
+    y: Math.floor(index / 2) * (cfg.tileHeight + STACK_GAP),
     width,
     level,
     continues: continuing(node),
   }))
-  const lines: OrgLayoutLine[] = [vertical(spineX, 0, boxes[boxes.length - 1].y + TILE_HEIGHT / 2)]
+  const lines: OrgLayoutLine[] = [vertical(spineX, 0, boxes[boxes.length - 1].y + cfg.tileHeight / 2)]
   for (const box of boxes) {
-    const y = box.y + TILE_HEIGHT / 2
+    const y = box.y + cfg.tileHeight / 2
     lines.push(box.x === 0 ? horizontal(width, spineX, y) : horizontal(spineX, box.x, y))
   }
   return {
     width: 2 * width + SPINE_GAP,
-    height: rows * TILE_HEIGHT + (rows - 1) * STACK_GAP,
+    height: rows * cfg.tileHeight + (rows - 1) * STACK_GAP,
     rootX: spineX,
     boxes,
     lines,
@@ -200,21 +237,21 @@ function stackGroup(nodes: readonly EmployeeNode[], level: number, continuing: (
 
 /** Blätter einspaltig untereinander, links davon die senkrechte Linie. */
 function listGroup(nodes: readonly EmployeeNode[], level: number, continuing: (node: EmployeeNode) => boolean, cfg: Compaction): Block {
-  if (nodes.length === 1) return singleBlock(nodes[0], level, continuing(nodes[0]), cfg.tileWidth)
+  if (nodes.length === 1) return singleBlock(nodes[0], level, continuing(nodes[0]), cfg)
   const spineX = LIST_INDENT / 2
   const boxes: BlockBox[] = nodes.map((node, index) => ({
     node,
     x: LIST_INDENT,
-    y: index * (TILE_HEIGHT + STACK_GAP),
+    y: index * (cfg.tileHeight + STACK_GAP),
     width: cfg.tileWidth,
     level,
     continues: continuing(node),
   }))
-  const lines: OrgLayoutLine[] = [vertical(spineX, 0, boxes[boxes.length - 1].y + TILE_HEIGHT / 2)]
-  for (const box of boxes) lines.push(horizontal(spineX, LIST_INDENT, box.y + TILE_HEIGHT / 2))
+  const lines: OrgLayoutLine[] = [vertical(spineX, 0, boxes[boxes.length - 1].y + cfg.tileHeight / 2)]
+  for (const box of boxes) lines.push(horizontal(spineX, LIST_INDENT, box.y + cfg.tileHeight / 2))
   return {
     width: LIST_INDENT + cfg.tileWidth,
-    height: nodes.length * TILE_HEIGHT + (nodes.length - 1) * STACK_GAP,
+    height: nodes.length * cfg.tileHeight + (nodes.length - 1) * STACK_GAP,
     rootX: spineX,
     boxes,
     lines,
@@ -251,8 +288,8 @@ function attachToParent(node: EmployeeNode, parts: readonly Block[], depth: numb
   const roots = parts.map((part, index) => offsets[index] + part.rootX)
   const center = (roots[0] + roots[roots.length - 1]) / 2
   const nodeX = center - cfg.tileWidth / 2
-  const childTop = TILE_HEIGHT + LEVEL_GAP
-  const busY = TILE_HEIGHT + LEVEL_GAP / 2
+  const childTop = cfg.tileHeight + cfg.levelGap
+  const busY = cfg.tileHeight + cfg.levelGap / 2
 
   const boxes: BlockBox[] = [{ node, x: nodeX, y: 0, width: cfg.tileWidth, level: depth, continues: false }]
   const lines: OrgLayoutLine[] = []
@@ -263,9 +300,9 @@ function attachToParent(node: EmployeeNode, parts: readonly Block[], depth: numb
     }
   })
   if (parts.length === 1) {
-    lines.push(vertical(center, TILE_HEIGHT, childTop))
+    lines.push(vertical(center, cfg.tileHeight, childTop))
   } else {
-    lines.push(vertical(center, TILE_HEIGHT, busY), horizontal(roots[0], roots[roots.length - 1], busY))
+    lines.push(vertical(center, cfg.tileHeight, busY), horizontal(roots[0], roots[roots.length - 1], busY))
     for (const root of roots) lines.push(vertical(root, busY, childTop))
   }
 
@@ -284,7 +321,7 @@ function attachToParent(node: EmployeeNode, parts: readonly Block[], depth: numb
 /** Baut `node` mit seinen Unterstellten bis `remaining` Ebenen darunter; tiefere Ebenen stehen auf einer anderen Folie. */
 function buildBlock(node: EmployeeNode, remaining: number, depth: number, cfg: Compaction): Block {
   const kids = remaining > 0 ? node.children : []
-  if (kids.length === 0) return singleBlock(node, depth, remaining === 0 && node.children.length > 0, cfg.tileWidth)
+  if (kids.length === 0) return singleBlock(node, depth, remaining === 0 && node.children.length > 0, cfg)
 
   const childRemaining = remaining - 1
   const isLeaf = (kid: EmployeeNode) => childRemaining === 0 || kid.children.length === 0
@@ -292,17 +329,17 @@ function buildBlock(node: EmployeeNode, remaining: number, depth: number, cfg: C
   const leaves = kids.filter(isLeaf)
   const level = depth + 1
   const buildKid = (kid: EmployeeNode) =>
-    isLeaf(kid) ? singleBlock(kid, level, continuing(kid), cfg.tileWidth) : buildBlock(kid, childRemaining, level, cfg)
+    isLeaf(kid) ? singleBlock(kid, level, continuing(kid), cfg) : buildBlock(kid, childRemaining, level, cfg)
 
   let parts: Block[]
   if (leaves.length >= cfg.stackMin) {
     // Gestapelte Blätter stehen rechts neben den Unterstellten mit eigenen Unterstellten.
     const branches = kids.filter((kid) => !isLeaf(kid)).map(buildKid)
-    const stacks = leafGroups(leaves, maxRows(depth) * 2, (group) => stackGroup(group, level, continuing, cfg))
+    const stacks = leafGroups(leaves, maxRows(depth, cfg) * 2, (group) => stackGroup(group, level, continuing, cfg))
     parts = [...branches, ...stacks]
   } else if (depth >= 1 && leaves.length >= cfg.listMin) {
     const branches = kids.filter((kid) => !isLeaf(kid)).map(buildKid)
-    const lists = leafGroups(leaves, maxRows(depth), (group) => listGroup(group, level, continuing, cfg))
+    const lists = leafGroups(leaves, maxRows(depth, cfg), (group) => listGroup(group, level, continuing, cfg))
     parts = [...branches, ...lists]
   } else {
     parts = kids.map(buildKid)
@@ -332,6 +369,10 @@ function buildScope(scope: Scope, depth: number, cfg: Compaction): Block {
  */
 export function layoutOrgSlides(tree: OrgTree, options: OrgLayoutOptions = {}): OrgLayoutSlide[] {
   const maxTiles = options.maxTiles ?? MAX_TILES_PER_SLIDE
+  const area = options.area ?? CHART_AREA
+  const tileHeight = options.tileHeight ?? TILE_HEIGHT
+  const levelGap = levelGapFor(area.height, tileHeight)
+  const compactions: readonly Compaction[] = COMPACTIONS.map((step) => ({ ...step, tileHeight, levelGap, areaHeight: area.height }))
   const slides: OrgLayoutSlide[] = []
 
   const countScope = (scope: Scope, depth: number) =>
@@ -340,9 +381,9 @@ export function layoutOrgSlides(tree: OrgTree, options: OrgLayoutOptions = {}): 
   /** Passt der Inhalt bis `depth` Ebenen darunter auf eine Folie? Probiert die Verdichtungsstufen der Reihe nach. */
   const fit = (scope: Scope, depth: number): Fitted | null => {
     if (countScope(scope, depth) > maxTiles) return null
-    for (const cfg of COMPACTIONS) {
+    for (const cfg of compactions) {
       const block = buildScope(scope, depth, cfg)
-      if (block.width <= CHART_AREA.width + EPSILON && block.height <= CHART_AREA.height + EPSILON) return { block }
+      if (block.width <= area.width + EPSILON && block.height <= area.height + EPSILON) return { block }
     }
     return null
   }
@@ -353,14 +394,14 @@ export function layoutOrgSlides(tree: OrgTree, options: OrgLayoutOptions = {}): 
     trail: readonly EmployeeNode[],
     part?: { index: number; count: number },
   ): OrgLayoutSlide => {
-    const left = CHART_AREA.x + (CHART_AREA.width - block.width) / 2
-    const top = CHART_AREA.y
+    const left = area.x + (area.width - block.width) / 2
+    const top = area.y
     const boxes: OrgLayoutBox[] = block.boxes.map((box) => ({
       node: scope.kind === 'node' && box.node === scope.node ? scope.original : box.node,
       x: round(left + box.x),
       y: round(top + box.y),
       width: box.width,
-      height: TILE_HEIGHT,
+      height: tileHeight,
       level: box.level,
       ...(box.continues ? { detailSlide: -1 } : {}),
     }))

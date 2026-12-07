@@ -5,6 +5,7 @@ import { analyzeDiff, groupFindingsByNode } from './betrvg.ts'
 import { analyzeObsConflicts } from './governance.ts'
 import { TILE_HEIGHT } from './orgLayout.ts'
 import { OBJECTION_LABEL, TRANSFER_CONSENT_LABELS } from './pool.ts'
+import { DEFAULT_STYLE, derivePalette, type PptxStyle } from './pptxStyle.ts'
 import {
   LINE_FACTOR,
   TILE_MARGIN,
@@ -260,5 +261,87 @@ describe('buildPoolTile', () => {
     const low = buildPoolTile({ finding: { ...base, note: 'Hinweis' }, width: 3, height: 0.6 })
     expect(texts(low)).not.toContain('Hinweis')
     expect(texts(low)).toContain('Verbleib ungeklärt')
+  })
+})
+
+describe('Kacheln mit dem Stil eines Design-Profils', () => {
+  const palette = derivePalette({
+    dk1: '000000', lt1: 'FFFFFF', dk2: '1A2B3C', lt2: 'F0F0E8', accent1: '7FB3D5', accent2: '2F6F9F', accent3: 'D9822B',
+    accent4: '6B8E23', accent5: '8E44AD', accent6: 'C0392B', hlink: '0563C1', folHlink: '954F72',
+  })
+  const wide: PptxStyle = { ...DEFAULT_STYLE, font: 'Lato', widthFactor: 1.1, palette }
+
+  it('färbt die neutralen Arten mit den abgeleiteten Farben der Vorlage, die Signalarten nicht', () => {
+    const neutral = istTile(BANK, 'ZV02', { style: wide })
+    expect(neutral.kind).toBe('plainIst')
+    expect(neutral.style.fill).toBe(palette.kinds.plainIst.fill)
+    expect(neutral.style.border).toBe(palette.kinds.plainIst.border)
+    expect(neutral.style.fill).not.toBe(istTile(BANK, 'ZV02').style.fill)
+    expect(neutral.lines.some((line) => line.color === palette.tile.dark)).toBe(true)
+
+    const soll = sollWithObs()
+    const neutralKinds = ['plain', 'plainIst', 'notBr', 'vacant', 'outside']
+    const signalKinds = new Set<string>()
+    let neutralChecked = 0
+    for (const { id } of flattenTree(soll)) {
+      const standard = sollTile(soll, id)
+      const designed = sollTile(soll, id, { style: wide })
+      expect(designed.kind).toBe(standard.kind)
+      if (neutralKinds.includes(designed.kind)) {
+        expect(designed.style.fill, `${id} (${designed.kind})`).toBe(palette.kinds[designed.kind as keyof typeof palette.kinds].fill)
+        neutralChecked++
+      } else {
+        // Die Farben der Prüfpunkte (Versetzung, Vakanz, OBS …) gelten in jedem Design.
+        expect(designed.style, `${id} (${designed.kind})`).toEqual(standard.style)
+        signalKinds.add(designed.kind)
+      }
+    }
+    expect(neutralChecked).toBeGreaterThan(0)
+    expect(signalKinds).toContain('obs')
+    expect(signalKinds.size).toBeGreaterThanOrEqual(2)
+  })
+
+  it('lässt die Farben der Pools und der Pool-Hinweise unverändert', () => {
+    const finding: PoolFinding = {
+      kind: 'VERBLEIB_POOL', nodeId: 'ZV05', brRelevant: true, poolIndex: 0, personName: 'Jan Klein', personnelNumber: '', oldTitle: 'Sachbearbeiter',
+      oldGrade: 8, oldLocation: 'FRA', oldDepartment: 'Zahlungsverkehr', isInternal: true,
+    }
+    const standard = buildPoolTile({ finding, width: 3, height: 0.84 })
+    const designed = buildPoolTile({ finding, width: 3, height: 0.84, style: wide })
+    expect(designed.style).toEqual(standard.style)
+    expect(buildPoolTile({ finding: { ...finding, transfer: true }, width: 3, height: 0.84, style: wide }).style.border).toBe('4F46E5')
+  })
+
+  it('färbt die Legende der neutralen Arten mit dem Stil, die der Signalarten nicht', () => {
+    const entries = legendEntries(['vacant', 'VERSETZUNG_99', 'notBr'], palette)
+    const standard = legendEntries(['vacant', 'VERSETZUNG_99', 'notBr'])
+    expect(entries.map((entry) => entry.label)).toEqual(standard.map((entry) => entry.label))
+    expect(entries.find((entry) => entry.kind === 'VERSETZUNG_99')?.style).toEqual(standard.find((entry) => entry.kind === 'VERSETZUNG_99')?.style)
+    expect(entries.find((entry) => entry.kind === 'vacant')?.style.border).toBe(palette.kinds.vacant.border)
+    expect(entries.find((entry) => entry.kind === 'vacant')?.style.dashed).toBe(true)
+  })
+
+  it('kürzt Text mit dem Breitenfaktor der Schrift: Jede Zeile passt auch in der breiteren Schrift in die Kachel', () => {
+    const soll = sollWithObs()
+    let checked = 0
+    for (const { id } of flattenTree(soll)) {
+      for (const width of [1.5, 1.85, 2.05]) {
+        const tile = sollTile(soll, id, { width, style: wide, department: 'Abteilung mit langem Namen' })
+        for (const line of tile.lines) {
+          expect(textWidth(line.text, line.size, line.bold, 1.1), `${id} ${width}: ${line.text}`).toBeLessThanOrEqual(width - (2 * TILE_MARGIN.x) / 72)
+          checked++
+        }
+      }
+    }
+    expect(checked).toBeGreaterThan(30)
+  })
+
+  it('kürzt mit dem Breitenfaktor früher als ohne', () => {
+    const node = { ...(indexTree(BANK).get('ZV02') as EmployeeNode), title: 'Sachbearbeiterin Inlands- und SEPA-Zahlungsverkehr der Zentrale Süd' }
+    const standard = buildTile({ node, mode: 'ist', width: 1.5 })
+    const designed = buildTile({ node, mode: 'ist', width: 1.5, style: wide })
+    const characters = (tile: Tile) => tile.lines.reduce((sum, line) => sum + line.text.length, 0)
+    expect(characters(designed)).toBeLessThanOrEqual(characters(standard))
+    expect(designed.lines.some((line) => line.text.endsWith('…')) || characters(designed) < characters(standard)).toBe(true)
   })
 })

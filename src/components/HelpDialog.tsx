@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef } from 'react'
-import { BookOpen, ExternalLink, Keyboard, ListOrdered, Palette } from 'lucide-react'
+import { BookOpen, ExternalLink, Keyboard, ListOrdered, Palette, Presentation } from 'lucide-react'
 import type { FindingKind } from '../types.ts'
 import { FINDING_STYLES, OUTSIDE_BADGE } from './findingStyles.ts'
 import { BUTTON_PRIMARY, TAG } from './ui.ts'
@@ -165,6 +165,26 @@ export function HelpDialog({ onClose }: HelpDialogProps) {
             ))}
           </dl>
           <p className="mt-1.5 text-xs text-slate-500">In Eingabefeldern und bei geöffnetem Dialog gelten die Kürzel für den Text bzw. gar nicht.</p>
+        </section>
+
+        <section aria-labelledby={`${id}-pptx`}>
+          <h3 id={`${id}-pptx`} className="flex items-center gap-1.5 text-sm font-bold">
+            <Presentation size={15} className="text-blue-800" aria-hidden />
+            PowerPoint im Firmendesign
+          </h3>
+          <ul className="mt-2 space-y-1.5 text-sm text-slate-700">
+            <li>
+              <strong>Design laden:</strong> „Export / Weitergeben“ → „PowerPoint-Design aus Vorlage laden …“ liest Schrift, Farben und den
+              freien Bereich einer lokalen Vorlage (.potx, .pptx). Die Vorlage wird nur im Browser gelesen; Logo, Texte und Eigenschaften
+              der Vorlage bleiben unberührt, die Signalfarben der Prüfpunkte in jedem Design gleich.
+            </li>
+            <li>
+              <strong>Logo und Master der Vorlage:</strong> In PowerPoint eine neue Präsentation aus der Firmenvorlage beginnen, dann
+              Start → Neue Folie → „Folien wiederverwenden …“, die exportierte Datei wählen und „Quellformatierung beibehalten“
+              ausgeschaltet lassen. Die Folien übernehmen dann Master, Logo und Fußzeile der Vorlage. Danach über Start → Layout das
+              Layout zuweisen, das der Dialog nennt: Nur für dieses ist der freie Bereich berechnet.
+            </li>
+          </ul>
         </section>
 
         <p className="rounded-md bg-slate-50 px-3 py-2 text-xs text-slate-600 ring-1 ring-slate-200 ring-inset">

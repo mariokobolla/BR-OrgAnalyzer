@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { cleanText, fitLines, fitsWidth, textWidth, truncateText, wrapText } from './textMetrics.ts'
+import { cleanText, fitLines, fitsWidth, fontFamilyOf, resolveFont, textWidth, truncateText, wrapText } from './textMetrics.ts'
 
 describe('textWidth', () => {
   it('summiert die Zeichenbreiten von Calibri (Tausendstel des Schriftgrads)', () => {
@@ -95,5 +95,65 @@ describe('cleanText', () => {
 
   it('behält das geschützte Leerzeichen', () => {
     expect(cleanText(' 60\u00A0% ')).toBe('60\u00A0%')
+  })
+})
+
+describe('Breitenfaktor einer anderen Schrift', () => {
+  const text = 'Sachbearbeiter Inlands- & SEPA-Zahlungsverkehr'
+
+  it('macht den Text im Verhältnis des Faktors breiter, in Normal wie in Fett', () => {
+    expect(textWidth(text, 9, false, 1.1)).toBeCloseTo(textWidth(text, 9) * 1.1, 9)
+    expect(textWidth(text, 9, true, 1.1)).toBeCloseTo(textWidth(text, 9, true) * 1.1, 9)
+  })
+
+  it('kürzt und bricht mit der breiteren Schrift früher, und das Ergebnis passt dann auch in der breiteren Schrift', () => {
+    const narrow = truncateText(text, 1.6, 8)
+    const wide = truncateText(text, 1.6, 8, false, 1.1)
+    expect(wide.length).toBeLessThan(narrow.length)
+    expect(fitsWidth(wide, 1.6, 8, false, 1.1)).toBe(true)
+    expect(fitsWidth(narrow, 1.6, 8, false, 1.1)).toBe(false)
+
+    const wrapped = wrapText(text, 1.4, 8, false, 1.1)
+    for (const line of wrapped) expect(fitsWidth(line, 1.4, 8, false, 1.1)).toBe(true)
+    expect(wrapped.length).toBeGreaterThanOrEqual(wrapText(text, 1.4, 8).length)
+
+    const lines = fitLines('Spezialist Kredit- & Darlehensabwicklung im Zahlungsverkehr der Bank mit Sitz in Frankfurt', 1.4, 8, false, 2, 1.1)
+    for (const line of lines) expect(fitsWidth(line, 1.4, 8, false, 1.1)).toBe(true)
+  })
+
+  it('ändert ohne Faktor nichts', () => {
+    expect(textWidth(text, 9)).toBe(textWidth(text, 9, false, 1))
+    expect(truncateText(text, 1.6, 8)).toBe(truncateText(text, 1.6, 8, false, 1))
+  })
+})
+
+describe('fontFamilyOf und resolveFont', () => {
+  it('streicht Strichstärke und Stil aus dem Namen der Familie', () => {
+    expect(fontFamilyOf('Lato Heavy')).toBe('Lato')
+    expect(fontFamilyOf('Lato-Light')).toBe('Lato')
+    expect(fontFamilyOf('Calibri Light')).toBe('Calibri')
+    expect(fontFamilyOf('Sample Sans Bold Italic')).toBe('Sample Sans')
+    // Ein Name, der nur aus einem solchen Wort besteht, bleibt erhalten.
+    expect(fontFamilyOf('Black')).toBe('Black')
+  })
+
+  it('nimmt Lato mit dem gemessenen Breitenfaktor 1,10, auch als Heavy, Light oder Regular', () => {
+    for (const name of ['Lato', 'Lato Light', 'Lato Heavy', 'lato regular']) {
+      expect(resolveFont(name)).toEqual({ fontFace: 'Lato', widthFactor: 1.1, substituted: false })
+    }
+  })
+
+  it('nimmt Calibri samt Varianten ohne Änderung', () => {
+    expect(resolveFont('Calibri Light')).toEqual({ fontFace: 'Calibri', widthFactor: 1, substituted: false })
+  })
+
+  it('ersetzt jede Schrift ohne hinterlegte Maße durch Calibri und meldet das', () => {
+    expect(resolveFont('Sample Serif')).toEqual({ fontFace: 'Calibri', widthFactor: 1, substituted: true })
+    expect(resolveFont('Lato Condensed')).toMatchObject({ fontFace: 'Calibri', substituted: true })
+  })
+
+  it('nimmt ohne Angabe Calibri, ohne es als Ersatz zu melden', () => {
+    expect(resolveFont('')).toEqual({ fontFace: 'Calibri', widthFactor: 1, substituted: false })
+    expect(resolveFont(undefined)).toEqual({ fontFace: 'Calibri', widthFactor: 1, substituted: false })
   })
 })

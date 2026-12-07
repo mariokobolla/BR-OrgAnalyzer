@@ -13,6 +13,7 @@ import {
   LoaderCircle,
   Mail,
   Merge,
+  Palette,
   Presentation,
   Printer,
   Scissors,
@@ -34,6 +35,10 @@ interface ExportButtonsProps {
   onWord: () => void
   /** Organigramm als PowerPoint-Datei: IST und SOLL mit Management Summary, nur das SOLL oder nur das IST */
   onPowerPoint: (scope: PowerPointScope) => void
+  /** Öffnet den Dialog „PowerPoint-Design aus Vorlage“ */
+  onPowerPointDesign: () => void
+  /** Die PowerPoint-Exporte verwenden zurzeit das Design einer Vorlage */
+  powerPointDesignActive: boolean
   onOutlookDraft: () => void
   onCopyMail: () => void
   onMarkdown: () => void
@@ -236,6 +241,8 @@ export function ExportButtons({
   onPreview,
   onWord,
   onPowerPoint,
+  onPowerPointDesign,
+  powerPointDesignActive,
   onOutlookDraft,
   onCopyMail,
   onMarkdown,
@@ -363,6 +370,16 @@ export function ExportButtons({
             onSelect: () => onPowerPoint('ist'),
             disabled: pptxBusy,
             title: 'Nur das IST-Organigramm',
+          },
+          {
+            icon: Palette,
+            iconClassName: powerPointDesignActive ? 'text-emerald-700' : 'text-orange-700',
+            label: powerPointDesignActive ? 'PowerPoint-Design: aktiv (ändern …)' : 'PowerPoint-Design aus Vorlage laden …',
+            onSelect: onPowerPointDesign,
+            title: powerPointDesignActive
+              ? 'Die PowerPoint-Exporte verwenden das Design einer lokal gelesenen Vorlage: ändern oder zum Standardentwurf zurückkehren'
+              : 'Liest eine lokale PowerPoint-Vorlage (.potx, .pptx) im Browser und übernimmt Schrift, Farben und den sicheren Bereich für die ' +
+                'PowerPoint-Exporte; Logo, Master und Texte der Vorlage bleiben außen vor',
           },
           'separator',
           {

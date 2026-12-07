@@ -9,6 +9,8 @@ const POWERPOINT_LABELS = [
   'PowerPoint: Nur SOLL-Organigramm (.pptx)',
   'PowerPoint: Nur IST-Organigramm (.pptx)',
 ]
+const DESIGN_LABEL = 'PowerPoint-Design aus Vorlage laden …'
+const DESIGN_ACTIVE_LABEL = 'PowerPoint-Design: aktiv (ändern …)'
 
 describe('ExportButtons: PowerPoint im Menü „Export / Weitergeben“', () => {
   let container: HTMLDivElement
@@ -27,8 +29,9 @@ describe('ExportButtons: PowerPoint im Menü „Export / Weitergeben“', () => 
   })
 
   const onPowerPoint = vi.fn()
+  const onPowerPointDesign = vi.fn()
 
-  const show = (overrides: { disabled?: boolean; pptxBusy?: boolean } = {}) =>
+  const show = (overrides: { disabled?: boolean; pptxBusy?: boolean; designActive?: boolean } = {}) =>
     act(() =>
       root.render(
         <ExportButtons
@@ -40,6 +43,8 @@ describe('ExportButtons: PowerPoint im Menü „Export / Weitergeben“', () => 
           onPreview={vi.fn()}
           onWord={vi.fn()}
           onPowerPoint={onPowerPoint}
+          onPowerPointDesign={onPowerPointDesign}
+          powerPointDesignActive={overrides.designActive ?? false}
           onOutlookDraft={vi.fn()}
           onCopyMail={vi.fn()}
           onMarkdown={vi.fn()}
@@ -65,17 +70,48 @@ describe('ExportButtons: PowerPoint im Menü „Export / Weitergeben“', () => 
   const items = () => [...container.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
   const item = (label: string) => items().find((button) => button.textContent === label)!
 
-  beforeEach(() => onPowerPoint.mockClear())
+  beforeEach(() => {
+    onPowerPoint.mockClear()
+    onPowerPointDesign.mockClear()
+  })
 
-  it('bietet die drei Einträge zwischen den Mail-Einträgen und den CSV-Einträgen an', () => {
+  it('bietet die drei Einträge und danach den Design-Eintrag zwischen den Mail-Einträgen und den CSV-Einträgen an', () => {
     show()
     openMenu()
 
     const labels = items().map((button) => button.textContent)
-    expect(labels.slice(labels.indexOf('Als Mail kopieren (Strg+V)') + 1, labels.indexOf('CSV: Alle Daten für HR (.csv)'))).toEqual(
-      POWERPOINT_LABELS,
-    )
+    expect(labels.slice(labels.indexOf('Als Mail kopieren (Strg+V)') + 1, labels.indexOf('CSV: Alle Daten für HR (.csv)'))).toEqual([
+      ...POWERPOINT_LABELS,
+      DESIGN_LABEL,
+    ])
     for (const label of POWERPOINT_LABELS) expect(item(label).disabled).toBe(false)
+  })
+
+  it('öffnet mit dem Design-Eintrag den Dialog und schließt das Menü; der Eintrag erzeugt keine Datei', () => {
+    show()
+    openMenu()
+
+    act(() => item(DESIGN_LABEL).click())
+
+    expect(onPowerPointDesign).toHaveBeenCalledOnce()
+    expect(onPowerPoint).not.toHaveBeenCalled()
+    expect(items()).toHaveLength(0)
+  })
+
+  it('zeigt bei aktivem Design „aktiv“ im Eintrag und erklärt im Tooltip, dass die Exporte das Design verwenden', () => {
+    show({ designActive: true })
+    openMenu()
+
+    expect(item(DESIGN_ACTIVE_LABEL)).toBeDefined()
+    expect(item(DESIGN_ACTIVE_LABEL).title).toContain('verwenden das Design')
+    expect(items().some((button) => button.textContent === DESIGN_LABEL)).toBe(false)
+  })
+
+  it('lässt den Design-Eintrag bedienbar, auch während eine Datei erzeugt wird', () => {
+    show({ pptxBusy: true })
+    openMenu()
+
+    expect(item(DESIGN_LABEL).disabled).toBe(false)
   })
 
   it.each([

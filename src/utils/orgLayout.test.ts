@@ -4,6 +4,7 @@ import { SAMPLE_HYBRID_BANK, SAMPLE_QUICK_INPUT } from '../sampleData.ts'
 import {
   CHART_AREA,
   MAX_TILES_PER_SLIDE,
+  TILE_HEIGHT,
   layoutOrgSlides,
   type OrgLayoutBox,
   type OrgLayoutSlide,
@@ -270,6 +271,78 @@ describe('layoutOrgSlides: große Organisationen', () => {
     })
     const children = wide.flatMap((slide) => slide.boxes.filter((box) => box.level === 1).map((box) => box.node.id))
     expect(new Set(children).size).toBe(60)
+  })
+})
+
+describe('layoutOrgSlides: Zeichenfläche und Kachelhöhe als Optionen', () => {
+  /** Chef > 4 Ebenen darunter: fünf Ebenen, mit je einer Stelle in den mittleren und zwei in der letzten. */
+  function fiveLevels(): OrgTree {
+    return [node('L0', 'Ebene 0', [node('L1', 'Ebene 1', [node('L2', 'Ebene 2', [node('L3', 'Ebene 3', [node('L4a', 'Ebene 4'), node('L4b', 'Ebene 4')])])])])]
+  }
+
+  /** Ein sicherer Inhaltsbereich einer Vorlage (erfundene Maße): schmaler und niedriger als die Standardfläche. */
+  const SAFE = { x: 0.55, y: 1.45, width: 12.2, height: 4.6 }
+
+  it('ändert ohne Optionen nichts: die Standardwerte sind die Konstanten', () => {
+    const tree = parseQuickInput(SAMPLE_QUICK_INPUT).tree
+    expect(layoutOrgSlides(tree, { area: CHART_AREA, tileHeight: TILE_HEIGHT })).toEqual(layoutOrgSlides(tree))
+  })
+
+  it('legt alle Kacheln und Linien in die angegebene Fläche, mit der angegebenen Kachelhöhe', () => {
+    const slides = layoutOrgSlides(midSizedOrg(), { area: SAFE, tileHeight: 0.68 })
+    expect(slides.length).toBeGreaterThan(0)
+    for (const slide of slides) {
+      expectNoOverlap(slide)
+      for (const box of slide.boxes) {
+        expect(box.height).toBe(0.68)
+        expect(box.x).toBeGreaterThanOrEqual(SAFE.x - EPS)
+        expect(box.x + box.width).toBeLessThanOrEqual(SAFE.x + SAFE.width + EPS)
+        expect(box.y).toBeGreaterThanOrEqual(SAFE.y - EPS)
+        expect(box.y + box.height).toBeLessThanOrEqual(SAFE.y + SAFE.height + EPS)
+      }
+      for (const line of slide.lines) {
+        expect(Math.min(line.y1, line.y2)).toBeGreaterThanOrEqual(SAFE.y - EPS)
+        expect(Math.max(line.y1, line.y2)).toBeLessThanOrEqual(SAFE.y + SAFE.height + EPS)
+      }
+    }
+    expect(regularIds(slides)).toEqual(new Set(flattenTree(midSizedOrg()).map((entry) => entry.id)))
+  })
+
+  it('zeigt fünf Ebenen auf einer Folie, wenn die Fläche 4,6 Zoll hoch und die Kachel 0,68 Zoll hoch ist', () => {
+    const slides = layoutOrgSlides(fiveLevels(), { area: SAFE, tileHeight: 0.68 })
+    expect(slides).toHaveLength(1)
+    expect(slides[0].levels).toEqual({ from: 1, to: 5 })
+    expect(slides[0].overview).toBe(false)
+    expect(slides[0].boxes).toHaveLength(6)
+  })
+
+  it('rückt die Ebenen enger zusammen, damit fünf Ebenen auch auf eine noch niedrigere Fläche passen, nie unter 0,2 Zoll', () => {
+    // Mit dem Standardabstand von 0,3 Zoll brauchten fünf Ebenen 5 x 0,68 + 4 x 0,3 = 4,6 Zoll; die Fläche hat nur 4,4.
+    const low = { ...SAFE, height: 4.4 }
+    const slides = layoutOrgSlides(fiveLevels(), { area: low, tileHeight: 0.68 })
+    expect(slides).toHaveLength(1)
+    expect(slides[0].levels.to).toBe(5)
+    const rows = [...new Set(slides[0].boxes.map((box) => box.y))].sort((a, b) => a - b)
+    expect(rows).toHaveLength(5)
+    for (let index = 1; index < rows.length; index++) {
+      const gap = rows[index] - rows[index - 1] - 0.68
+      expect(gap).toBeGreaterThanOrEqual(0.2 - EPS)
+      expect(gap).toBeLessThan(0.3)
+    }
+    expect(rows[4] + 0.68).toBeLessThanOrEqual(low.y + low.height + EPS)
+
+    // Auf einer Fläche, die dafür zu niedrig ist, folgen Detail-Folien statt zusammengedrückter Ebenen.
+    const tooLow = layoutOrgSlides(fiveLevels(), { area: { ...SAFE, height: 3.9 }, tileHeight: 0.68 })
+    expect(tooLow.length).toBeGreaterThan(1)
+  })
+
+  it('bleibt auch auf der schmaleren Fläche überlappungsfrei, indem es früher verdichtet', () => {
+    const wide = layoutOrgSlides([team('W', 12)], { area: CHART_AREA })
+    const narrow = layoutOrgSlides([team('W', 12)], { area: { ...CHART_AREA, width: 8 } })
+    for (const slide of [...wide, ...narrow]) expectNoOverlap(slide)
+    for (const slide of narrow) {
+      for (const box of slide.boxes) expect(box.x + box.width).toBeLessThanOrEqual(CHART_AREA.x + 8 + EPS)
+    }
   })
 })
 

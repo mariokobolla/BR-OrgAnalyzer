@@ -19,6 +19,12 @@ BR-OrgBoard_*.xml
 BR-OrgChart_*.pptx
 *.csv
 
+# Firmenvorlagen und daraus gelesene Design-Profile gehören ebenfalls nicht hinein (Corporate Design, Vertraulichkeit)
+*.potx
+*.potm
+*.thmx
+BR-Design_*.json
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json
