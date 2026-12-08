@@ -1,5 +1,6 @@
-import { useState, useTransition } from 'react'
+import { useMemo, useState, useTransition } from 'react'
 import { ChevronRight, ChevronsDownUp, ChevronsUpDown, Focus, GitBranch, House, Search, X } from 'lucide-react'
+import { LOCALE_TAGS, useI18n } from '../i18n/index.ts'
 import { NO_TREE_FILTER, TREE_FILTER_MODES, isTreeFilterActive, type TreeFilterState } from '../utils/treeFilter.ts'
 import { BUTTON_SMALL, CARD, INPUT } from './ui.ts'
 
@@ -36,8 +37,6 @@ interface TreeToolbarProps {
   onFocusCrumb: (id: string | null) => void
 }
 
-const number = new Intl.NumberFormat('de-DE')
-
 /** Kennung des Suchfelds: Das Tastenkürzel Strg+F in App.tsx springt dorthin. */
 export const TREE_SEARCH_ID = 'tree-search'
 
@@ -62,13 +61,16 @@ export function TreeToolbar({
   focusPath,
   onFocusCrumb,
 }: TreeToolbarProps) {
+  const { locale, t } = useI18n()
+  const text = t.tree.toolbar
+  const number = useMemo(() => new Intl.NumberFormat(LOCALE_TAGS[locale]), [locale])
   const active = isTreeFilterActive(filter)
   const [pending, startTransition] = useTransition()
   const [draft, setDraft] = useState(filter.query)
-  const whileFiltering = 'Beim Filtern stehen alle Treffer aufgeklappt.'
+  const whileFiltering = text.whileFiltering
 
   return (
-    <section aria-label="Suche, Filter und Navigation" className={`${CARD} space-y-2.5 px-4 py-3`}>
+    <section aria-label={text.region} className={`${CARD} space-y-2.5 px-4 py-3`}>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <div className="relative min-w-64 flex-1">
           <Search size={15} className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-slate-400" aria-hidden />
@@ -82,22 +84,23 @@ export function TreeToolbar({
               setDraft(query)
               startTransition(() => onFilterChange({ query, mode: filter.mode }))
             }}
-            placeholder="Suchen: Name, Personalnummer, Stellen-ID, Jobtitel oder Abteilung"
-            aria-label="Stellen suchen"
-            title="Mehrere Wörter müssen alle vorkommen; Groß-/Kleinschreibung und Umlaute spielen keine Rolle. Tastenkürzel: Strg+F"
+            placeholder={text.search.placeholder}
+            aria-label={text.search.label}
+            title={text.search.title}
             autoComplete="off"
             spellCheck={false}
           />
         </div>
-        <div role="group" aria-label="Filtermodus" className="flex flex-wrap gap-1">
+        <div role="group" aria-label={text.modeGroup} className="flex flex-wrap gap-1">
           {TREE_FILTER_MODES.map((mode) => {
             const selected = filter.mode === mode.id
+            const modeText = text.modes[mode.id]
             return (
               <button
                 key={mode.id}
                 type="button"
                 aria-pressed={selected}
-                title={mode.hint}
+                title={modeText.hint}
                 onClick={() => onFilterChange({ query: draft, mode: mode.id })}
                 className={`cursor-pointer rounded-full border px-2.5 py-1 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 ${
                   selected
@@ -105,7 +108,7 @@ export function TreeToolbar({
                     : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
                 }`}
               >
-                {mode.label}
+                {modeText.label}
               </button>
             )
           })}
@@ -118,50 +121,50 @@ export function TreeToolbar({
           className={BUTTON_SMALL}
           onClick={onExpandAll}
           disabled={active}
-          title={active ? whileFiltering : 'Alle Äste in IST und SOLL aufklappen'}
+          title={active ? whileFiltering : text.expandAll.title}
         >
           <ChevronsUpDown size={14} aria-hidden />
-          Alles aufklappen
+          {text.expandAll.label}
         </button>
         <button
           type="button"
           className={BUTTON_SMALL}
           onClick={onCollapseAll}
           disabled={active}
-          title={active ? whileFiltering : 'Alle Äste in IST und SOLL zuklappen'}
+          title={active ? whileFiltering : text.collapseAll.title}
         >
           <ChevronsDownUp size={14} aria-hidden />
-          Alles zuklappen
+          {text.collapseAll.label}
         </button>
         <button
           type="button"
           className={BUTTON_SMALL}
           onClick={onExpandChanges}
           disabled={active || !hasChanges}
-          title={
-            active
-              ? whileFiltering
-              : hasChanges
-                ? 'Klappt nur die Äste auf, unter denen etwas geändert ist (§ 99, § 93, Wegfall, Zugang …); alles andere wird zugeklappt'
-                : 'Es gibt noch keine geplanten Änderungen'
-          }
+          title={active ? whileFiltering : hasChanges ? text.expandChanges.title : text.expandChanges.titleNoChanges}
         >
           <GitBranch size={14} aria-hidden />
-          Nur geänderte Äste aufklappen
+          {text.expandChanges.label}
         </button>
 
         <div className="ml-auto flex flex-wrap items-center gap-x-3 gap-y-1">
           {pending ? (
             <p role="status" className="text-xs text-slate-500">
-              Filter wird angewandt …
+              {text.applying}
             </p>
           ) : (
             active &&
             counts && (
               <p role="status" className="text-xs text-slate-600">
-                <strong>Treffer:</strong> IST {number.format(counts.ist.shown)} von {number.format(counts.ist.total)} · SOLL{' '}
-                {number.format(counts.soll.shown)} von {number.format(counts.soll.total)} Stellen
-                <span className="text-slate-500"> · Führungskräfte über Treffern bleiben gedimmt sichtbar</span>
+                <strong>{text.matches.label}</strong>{' '}
+                {text.matches.count(
+                  number.format(counts.ist.shown),
+                  number.format(counts.ist.total),
+                  number.format(counts.soll.shown),
+                  number.format(counts.soll.total),
+                  counts.soll.total,
+                )}
+                <span className="text-slate-500"> · {text.matches.context}</span>
               </p>
             )
           )}
@@ -173,24 +176,24 @@ export function TreeToolbar({
                 setDraft('')
                 onFilterChange(NO_TREE_FILTER)
               }}
-              title="Suche und Filter zurücksetzen"
+              title={text.reset.title}
             >
               <X size={13} aria-hidden />
-              Filter zurücksetzen
+              {text.reset.label}
             </button>
           )}
         </div>
       </div>
 
       {focusPath.length > 0 && (
-        <nav aria-label="Fokus-Pfad" className="flex flex-wrap items-center gap-x-1 gap-y-1 border-t border-slate-200 pt-2 text-xs">
+        <nav aria-label={text.focus.region} className="flex flex-wrap items-center gap-x-1 gap-y-1 border-t border-slate-200 pt-2 text-xs">
           <Focus size={14} className="shrink-0 text-blue-800" aria-hidden />
-          <span className="mr-1 font-semibold text-slate-600">Fokus:</span>
+          <span className="mr-1 font-semibold text-slate-600">{text.focus.label}</span>
           <ol className="flex flex-wrap items-center gap-x-0.5 gap-y-1">
             <li>
-              <button type="button" className={CRUMB_BUTTON} onClick={() => onFocusCrumb(null)} title="Fokus aufheben: gesamte Organisation">
+              <button type="button" className={CRUMB_BUTTON} onClick={() => onFocusCrumb(null)} title={text.focus.rootTitle}>
                 <House size={12} aria-hidden />
-                Gesamtbank
+                {text.focus.root}
               </button>
             </li>
             {focusPath.map((crumb, index) => (
@@ -210,7 +213,7 @@ export function TreeToolbar({
           </ol>
           <button type="button" className={`${BUTTON_SMALL} ml-auto`} onClick={() => onFocusCrumb(null)}>
             <X size={13} aria-hidden />
-            Fokus aufheben
+            {text.focus.clear}
           </button>
         </nav>
       )}

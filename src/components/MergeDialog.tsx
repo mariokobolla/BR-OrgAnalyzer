@@ -1,5 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { CircleAlert, Info, TriangleAlert, type LucideIcon } from 'lucide-react'
+import { useI18n, type Messages } from '../i18n/index.ts'
 import {
   planXmlMerge,
   type MergeConflictSeverity,
@@ -26,46 +27,48 @@ interface MergeDialogProps {
   onClose: () => void
 }
 
-const GROUPS: readonly { severity: MergeConflictSeverity; title: string; icon: LucideIcon; box: string }[] = [
-  { severity: 'error', title: 'Fehler: So lässt sich nicht zusammenführen', icon: CircleAlert, box: 'border-red-300 bg-red-50 text-red-900' },
-  { severity: 'warning', title: 'Warnungen', icon: TriangleAlert, box: 'border-amber-300 bg-amber-50 text-amber-900' },
-  { severity: 'info', title: 'Hinweise', icon: Info, box: 'border-slate-200 bg-slate-50 text-slate-700' },
+type MergeItemTexts = Messages['transfer']['merge']['item']
+
+const GROUPS: readonly { severity: MergeConflictSeverity; icon: LucideIcon; box: string }[] = [
+  { severity: 'error', icon: CircleAlert, box: 'border-red-300 bg-red-50 text-red-900' },
+  { severity: 'warning', icon: TriangleAlert, box: 'border-amber-300 bg-amber-50 text-amber-900' },
+  { severity: 'info', icon: Info, box: 'border-slate-200 bg-slate-50 text-slate-700' },
 ]
 
-function positions({ replaced, changed, added, removed }: PositionChange): string {
-  return `${replaced} Stellen übernommen (davon ${changed} geändert), ${added} neu, ${removed} entfallen`
+function positions(text: MergeItemTexts, { replaced, changed, added, removed }: PositionChange): string {
+  return text.positions(replaced, changed, added, removed)
 }
 
 /** Was mit dem Teilstand geschieht, in einem Satz. */
-function actionText(item: MergeItem): string {
+function actionText(text: MergeItemTexts, item: MergeItem): string {
   switch (item.action) {
     case 'replace':
-      return `Ersetzt den Teilbaum ${item.label}${item.parentId === null ? '' : ` (unter ${item.parentId})`}`
+      return item.parentId === null ? text.replace(item.label) : text.replaceUnder(item.label, item.parentId)
     case 'add':
-      return `Hängt den neuen Teilbaum ${item.label} ${item.parentId === null ? 'auf oberster Ebene' : `unter ${item.parentId}`} ein`
+      return item.parentId === null ? text.addTop(item.label) : text.addUnder(item.label, item.parentId)
     case 'remove':
-      return `Entfernt den Teilbaum ${item.label}`
+      return text.remove(item.label)
     default:
-      return 'Wird nicht übernommen'
+      return text.skipped
   }
 }
 
 function ItemSummary({ item }: { item: MergeItem }) {
+  const text = useI18n().t.transfer.merge.item
   const { capabilities, pool } = item
   return (
     <span className="mt-0.5 block space-y-0.5 text-xs text-slate-600">
-      <span className="block font-semibold text-slate-800">{actionText(item)}</span>
+      <span className="block font-semibold text-slate-800">{actionText(text, item)}</span>
       {item.action !== 'skipped' && (
         <>
           <span className="block">
-            SOLL: {positions(item.soll)} · IST: {item.ist ? positions(item.ist) : 'bleibt unverändert'}
+            {text.targetAndCurrent(positions(text, item.soll), item.ist ? positions(text, item.ist) : text.currentUnchanged)}
           </span>
           <span className="block">
-            Funktionsblöcke: {capabilities.replaced} ersetzt, {capabilities.added} neu, {capabilities.removed} entfallen · Pool:{' '}
-            {pool.added} hinzu, {pool.removed} entfallen
+            {text.blocksAndPool(capabilities.replaced, capabilities.added, capabilities.removed, pool.added, pool.removed)}
           </span>
           {item.renumbered.length > 0 && (
-            <span className="block">Neu vergebene Stellen-Kennungen: {item.renumbered.map(([from, to]) => `${from} → ${to}`).join(', ')}</span>
+            <span className="block">{text.renumbered(item.renumbered.map(([from, to]) => `${from} → ${to}`).join(', '))}</span>
           )}
         </>
       )}
@@ -79,6 +82,8 @@ function ItemSummary({ item }: { item: MergeItem }) {
  * Plan; das Board nimmt es in einem einzigen Schritt über „Rückgängig“ zurück.
  */
 export function MergeDialog({ master, files, onConfirm, onClose }: MergeDialogProps) {
+  const { locale, t } = useI18n()
+  const text = t.transfer.merge
   const dialogRef = useRef<HTMLDialogElement>(null)
   const id = useId()
   /** Abgewählte Dateien (Position in `files`) */
@@ -104,9 +109,9 @@ export function MergeDialog({ master, files, onConfirm, onClose }: MergeDialogPr
       planXmlMerge(
         master,
         used.map((entry) => entry.state),
-        { updateIst, renumber, missingAnchor, labels: used.map((entry) => entry.name) },
+        { updateIst, renumber, missingAnchor, labels: used.map((entry) => entry.name), locale },
       ),
-    [master, used, updateIst, renumber, missingAnchor],
+    [master, used, updateIst, renumber, missingAnchor, locale],
   )
   const itemOf = new Map(used.map((entry, position) => [entry.index, plan.items[position]]))
 
@@ -142,17 +147,14 @@ export function MergeDialog({ master, files, onConfirm, onClose }: MergeDialogPr
         }}
       >
         <h2 id={`${id}-heading`} className="border-b border-slate-200 px-5 py-3 text-base font-bold">
-          Teil-XML zusammenführen (Merge)
+          {text.title}
         </h2>
 
         <div className="max-h-[68vh] space-y-4 overflow-auto px-5 py-4">
-          <p className="text-sm text-slate-700">
-            Jeder Teilstand ersetzt den Teilbaum seiner Wurzel im aktuellen Stand; andere Abteilungen bleiben unberührt.
-            Übernommen wird erst mit „Zusammenführen“; „Rückgängig“ nimmt es in einem Schritt zurück.
-          </p>
+          <p className="text-sm text-slate-700">{text.intro}</p>
 
           <fieldset>
-            <legend className={LABEL}>Dateien ({used.length} von {readable} lesbaren gewählt)</legend>
+            <legend className={LABEL}>{text.files(used.length, readable)}</legend>
             <ul className="space-y-2">
               {files.map((file, index) => {
                 const item = itemOf.get(index)
@@ -182,63 +184,56 @@ export function MergeDialog({ master, files, onConfirm, onClose }: MergeDialogPr
           </fieldset>
 
           <fieldset className="space-y-2">
-            <legend className={LABEL}>Optionen</legend>
+            <legend className={LABEL}>{text.options.legend}</legend>
             <label className="flex cursor-pointer items-start gap-2 text-sm">
               <input type="checkbox" className="mt-1" checked={updateIst} onChange={(event) => setUpdateIst(event.target.checked)} />
               <span>
-                Auch das IST der Teilbäume ersetzen
-                <span className={HINT_TEXT}>
-                  Standard: Nur das SOLL (die Planung) wird ersetzt, das IST bleibt. Ein neuer Teilbaum bringt sein IST immer
-                  mit.
-                </span>
+                {text.options.updateIst.label}
+                <span className={HINT_TEXT}>{text.options.updateIst.hint}</span>
               </span>
             </label>
             <label className="flex cursor-pointer items-start gap-2 text-sm">
               <input type="checkbox" className="mt-1" checked={renumber} onChange={(event) => setRenumber(event.target.checked)} />
               <span>
-                Kollidierende neue Stellen-Kennungen automatisch neu vergeben
-                <span className={HINT_TEXT}>
-                  Teilstände zählen neue Kennungen oft unabhängig voneinander weiter, so dass dieselbe Kennung zweimal
-                  entsteht. Ohne diese Option gilt das als Fehler.
-                </span>
+                {text.options.renumber.label}
+                <span className={HINT_TEXT}>{text.options.renumber.hint}</span>
               </span>
             </label>
-            <div role="radiogroup" aria-label="Fehlende Führungskraft im aktuellen Stand" className="space-y-1">
-              <span className="block text-sm">Fehlt die Führungskraft eines neuen Teilbaums im aktuellen Stand (z. B. gelöscht):</span>
+            <div role="radiogroup" aria-label={text.options.missingAnchor.label} className="space-y-1">
+              <span className="block text-sm">{text.options.missingAnchor.question}</span>
               <label className="flex cursor-pointer items-start gap-2 text-sm">
                 <input type="radio" name={`${id}-anchor`} checked={missingAnchor === 'root'} onChange={() => setMissingAnchor('root')} />
-                Teilbaum auf oberster Ebene einhängen (mit Warnung)
+                {text.options.missingAnchor.root}
               </label>
               <label className="flex cursor-pointer items-start gap-2 text-sm">
                 <input type="radio" name={`${id}-anchor`} checked={missingAnchor === 'skip'} onChange={() => setMissingAnchor('skip')} />
-                Teilbaum überspringen
+                {text.options.missingAnchor.skip}
               </label>
             </div>
           </fieldset>
 
           <div role="status" className={`rounded-md border px-3 py-2 text-sm ${plan.canApply ? 'border-emerald-300 bg-emerald-50 text-emerald-900' : 'border-slate-300 bg-slate-50 text-slate-800'}`}>
             {used.length === 0 ? (
-              <strong>Es ist keine Datei gewählt.</strong>
+              <strong>{text.status.noFile}</strong>
             ) : plan.canApply ? (
               <>
-                <strong>Bereit zum Zusammenführen:</strong> {used.length} {used.length === 1 ? 'Teilstand' : 'Teilstände'}. SOLL:{' '}
-                {positions(total)}.
+                <strong>{text.status.readyLead}</strong> {text.status.ready(used.length, positions(text.item, total))}
               </>
             ) : errors > 0 ? (
               <>
-                <strong>Das Zusammenführen ist nicht möglich:</strong> {errors} Fehler, siehe unten. Die Dateien oder
-                Optionen anpassen, bis kein Fehler mehr bleibt.
+                <strong>{text.status.blockedLead}</strong> {text.status.blocked(errors)}
               </>
             ) : (
               <>
-                <strong>Es gibt nichts zu übernehmen:</strong> Alle gewählten Teilstände werden übersprungen.
+                <strong>{text.status.nothingLead}</strong> {text.status.nothing}
               </>
             )}
           </div>
 
-          {GROUPS.map(({ severity, title, icon: Icon, box }) => {
+          {GROUPS.map(({ severity, icon: Icon, box }) => {
             const conflicts = plan.conflicts.filter((conflict) => conflict.severity === severity)
             if (conflicts.length === 0) return null
+            const title = text.groups[severity]
             return (
               <section key={severity} aria-label={title} className={`rounded-md border px-3 py-2 ${box}`}>
                 <h3 className="flex items-center gap-1.5 text-sm font-bold">
@@ -257,10 +252,10 @@ export function MergeDialog({ master, files, onConfirm, onClose }: MergeDialogPr
 
         <div className="flex justify-end gap-2 rounded-b-xl border-t border-slate-200 bg-slate-50 px-5 py-3">
           <button type="button" className={BUTTON_SECONDARY} onClick={onClose}>
-            Abbrechen
+            {t.common.cancel}
           </button>
           <button type="submit" className={BUTTON_PRIMARY} disabled={!plan.canApply}>
-            Zusammenführen
+            {text.submit}
           </button>
         </div>
       </form>

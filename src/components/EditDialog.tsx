@@ -1,12 +1,11 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import { Lightbulb, Plus, Trash2, User, Users } from 'lucide-react'
+import { formatFteFor, formatPercentFor, useI18n, type Locale } from '../i18n/index.ts'
 import type { PositionOccupant, StructureRole } from '../types.ts'
 import { BR_LOCATIONS, isVacancyMarker } from '../utils/betrvg.ts'
 import {
   FTE_MAX,
   FTE_MIN,
-  formatFte,
-  formatPercent,
   formatShareInput,
   normalizeFte,
   parseFteText,
@@ -21,14 +20,7 @@ import {
   normalizePersonnelNumber,
   positionCapacityOf,
 } from '../utils/occupancy.ts'
-import {
-  LEADERSHIP_LEVELS,
-  STRUCTURE_ROLES,
-  STRUCTURE_ROLE_HINTS,
-  STRUCTURE_ROLE_LABELS,
-  detectStructureRole,
-  isStructureRole,
-} from '../utils/structureRole.ts'
+import { LEADERSHIP_LEVELS, STRUCTURE_ROLES, detectStructureRole, isStructureRole } from '../utils/structureRole.ts'
 import type { NodeAttributes } from '../utils/treeEdit.ts'
 import { BUTTON_PRIMARY, BUTTON_SECONDARY, BUTTON_SMALL, INPUT, LABEL } from './ui.ts'
 
@@ -66,9 +58,15 @@ interface OccupantRow {
 }
 
 /** Auswahltext der Rolle; die Führungsebenen unter dem Vorstand tragen ihre Ebene (Ziff. 5.2.1). */
-function roleOptionLabel(role: StructureRole): string {
+function roleOptionLabel(role: StructureRole, name: string, withLevel: (name: string, level: number) => string): string {
   const level = LEADERSHIP_LEVELS[role]
-  return level === undefined ? STRUCTURE_ROLE_LABELS[role] : `${STRUCTURE_ROLE_LABELS[role]} (Ebene ${level})`
+  return level === undefined ? name : withLevel(name, level)
+}
+
+/** Anteil als Prozent in der Schreibweise der Sprache; französisch mit geschütztem Leerzeichen, damit „%“ nicht allein umbricht. */
+function percentText(value: number, locale: Locale): string {
+  const formatted = formatPercentFor(value, locale)
+  return locale === 'fr' ? formatted.replace(' ', '\u00A0') : formatted
 }
 
 /** Anteil als Text in der gewählten Einheit; ungültige Eingaben bleiben beim Wechsel der Einheit unverändert. */
@@ -100,6 +98,8 @@ export function EditDialog({
   onSave,
   onClose,
 }: EditDialogProps) {
+  const { locale, t } = useI18n()
+  const text = t.edit
   const dialogRef = useRef<HTMLDialogElement>(null)
   const id = useId()
   const [form, setForm] = useState<NodeAttributes>(initial)
@@ -138,38 +138,42 @@ export function EditDialog({
   const personnelNumber = (form.personnelNumber ?? '').trim()
   // Eine Vakanz-Kennzeichnung im Namen verwirft die Personalnummer; dann ist sie auch nicht zu prüfen.
   const owner = personnelNumber === '' || isVacancyMarker(form.name) ? null : findPersonnelNumberOwner(personnelNumber)
-  const personnelNumberError = owner === null ? null : `Diese Personalnummer ist bereits an Stelle ${owner} vergeben.`
+  const personnelNumberError = owner === null ? null : text.fields.personnelNumber.taken(owner)
 
   // Ohne ausdrückliche Rolle zeigt der Dialog, was die Prüfung aus dem Titel ableitet.
   const detectedRole = form.structureRole ? undefined : detectStructureRole(form.title)
+  const roleTexts = text.fields.structureRole
   const roleHint = form.structureRole
-    ? STRUCTURE_ROLE_HINTS[form.structureRole]
+    ? roleTexts.hints[form.structureRole]
     : detectedRole
-      ? `Aus dem Titel erkannt: ${STRUCTURE_ROLE_LABELS[detectedRole]}. ${STRUCTURE_ROLE_HINTS[detectedRole]}`
-      : 'Im Titel nicht erkannt: Die Prüfung schätzt die Rolle aus Unterstellten und Grade.'
+      ? roleTexts.detected(t.structureRoles[detectedRole], roleTexts.hints[detectedRole])
+      : roleTexts.notDetected
 
   const fteValue = parseFteText(fteText)
   const fteError =
-    fteValue === undefined ? `Der Stellenanteil muss zwischen ${formatFte(FTE_MIN)} und ${formatFte(FTE_MAX)} liegen.` : null
+    fteValue === undefined ? text.fields.fte.invalid(formatFteFor(FTE_MIN, locale), formatFteFor(FTE_MAX, locale)) : null
 
   // Mehrere Personen: Nur Zeilen mit Name oder Personalnummer zählen; leere Zeilen werden beim Übernehmen ignoriert.
   const filled = rows.filter((row) => hasOccupantIdentity({ name: row.name.trim(), personnelNumber: row.personnelNumber }))
   const shares = filled.map((row) => parseShareInput(row.share, unit))
   const capacity = parseShareInput(capacityText, unit)
-  const unitLabel = unit === 'percent' ? 'Prozent (10 bis 100 %)' : `FTE (${formatFte(FTE_MIN)} bis ${formatFte(FTE_MAX)})`
-  const capacityError = capacity === undefined ? `Die Stellenkapazität muss in ${unitLabel} angegeben werden.` : null
+  const unitLabel =
+    unit === 'percent'
+      ? text.shared.unit.percentRange
+      : text.shared.unit.fteRange(formatFteFor(FTE_MIN, locale), formatFteFor(FTE_MAX, locale))
+  const capacityError = capacity === undefined ? text.shared.capacityInvalid(unitLabel) : null
   /** Fehler je Zeile: Anteil ungültig oder Personalnummer doppelt bzw. an einer anderen Stelle vergeben */
   const rowError = (row: OccupantRow): string | null => {
     const number = normalizePersonnelNumber(row.personnelNumber)
     const identified = hasOccupantIdentity({ name: row.name.trim(), personnelNumber: row.personnelNumber })
     if (!identified) return null
-    if (parseShareInput(row.share, unit) === undefined) return `Der Anteil muss in ${unitLabel} angegeben werden.`
+    if (parseShareInput(row.share, unit) === undefined) return text.shared.row.shareInvalid(unitLabel)
     if (number === '') return null
     if (filled.some((other) => other.key !== row.key && normalizePersonnelNumber(other.personnelNumber) === number)) {
-      return 'Diese Personalnummer steht in einer anderen Zeile derselben Stelle.'
+      return text.fields.personnelNumber.duplicate
     }
     const elsewhere = findPersonnelNumberOwner(row.personnelNumber.trim())
-    return elsewhere === null ? null : `Diese Personalnummer ist bereits an Stelle ${elsewhere} vergeben.`
+    return elsewhere === null ? null : text.fields.personnelNumber.taken(elsewhere)
   }
   const sharedInvalid = shared && (capacityError !== null || rows.some((row) => rowError(row) !== null))
   const occupiedFte = sumFte(shares.map((share) => share ?? 0))
@@ -184,7 +188,7 @@ export function EditDialog({
   const suggestionError = (row: OccupantRow): string | null =>
     hasOccupantIdentity({ name: row.name.trim(), personnelNumber: row.personnelNumber }) &&
     parseShareInput(row.share, 'percent') === undefined
-      ? 'Der Anteil muss in Prozent (10 bis 100 %) angegeben werden.'
+      ? text.shared.row.shareInvalid(text.shared.unit.percentRange)
       : null
   const suggestionsInvalid = allowSuggestions && suggestionRows.some((row) => suggestionError(row) !== null)
   const suggestionPatch = (): { suggestedOccupants?: PositionOccupant[] } => {
@@ -316,17 +320,14 @@ export function EditDialog({
             <fieldset className="space-y-2.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 sm:col-span-2">
               <legend className="flex items-center gap-1.5 px-1 text-xs font-semibold text-slate-700">
                 <Users size={13} aria-hidden />
-                Besetzung der Planstelle (n:1, Teilzeit / Job-Sharing)
+                {text.shared.legend}
               </legend>
-              <p className={HINT}>
-                Die Kapazität einer Stelle beträgt höchstens 1,0 FTE (100 %); mehrere Personen teilen sie sich mit ihrem
-                Arbeitszeitanteil. Eine Überbelegung wird als Governance-Warnung gemeldet, sperrt aber nichts.
-              </p>
+              <p className={HINT}>{text.shared.hint}</p>
 
               <div className="flex flex-wrap items-end gap-x-5 gap-y-2">
                 <div>
                   <label htmlFor={`${id}-capacity`} className={LABEL}>
-                    Stellenkapazität ({unit === 'percent' ? '%' : 'FTE'})
+                    {text.shared.capacity(text.shared.unit.short[unit])}
                   </label>
                   <input
                     id={`${id}-capacity`}
@@ -341,8 +342,8 @@ export function EditDialog({
                   />
                 </div>
                 <fieldset className="flex items-center gap-3 pb-1.5 text-xs text-slate-700">
-                  <legend className="sr-only">Einheit der Eingabe</legend>
-                  <span className="font-semibold">Eingabe in:</span>
+                  <legend className="sr-only">{text.shared.unit.legend}</legend>
+                  <span className="font-semibold">{text.shared.unit.prefix}</span>
                   {(['percent', 'fte'] as const).map((option) => (
                     <label key={option} className="flex cursor-pointer items-center gap-1">
                       <input
@@ -351,7 +352,7 @@ export function EditDialog({
                         checked={unit === option}
                         onChange={() => changeUnit(option)}
                       />
-                      {option === 'percent' ? 'Prozent (10–100 %)' : 'FTE (0,1–1,0)'}
+                      {text.shared.unit.option[option]}
                     </label>
                   ))}
                 </fieldset>
@@ -363,10 +364,10 @@ export function EditDialog({
               )}
 
               <div className="hidden gap-2 text-[11px] font-semibold text-slate-600 sm:grid sm:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_5.5rem_6.5rem_2rem]">
-                <span>Name</span>
-                <span>Personalnummer</span>
-                <span>Anteil ({unit === 'percent' ? '%' : 'FTE'})</span>
-                <span>Beschäftigung</span>
+                <span>{text.shared.columns.name}</span>
+                <span>{text.shared.columns.personnelNumber}</span>
+                <span>{text.shared.columns.share(text.shared.unit.short[unit])}</span>
+                <span>{text.shared.columns.employment}</span>
                 <span />
               </div>
               <ul className="space-y-2">
@@ -382,18 +383,18 @@ export function EditDialog({
                         className={INPUT}
                         value={row.name}
                         onChange={(event) => updateRow(row.key, { name: event.target.value })}
-                        placeholder="Name"
-                        aria-label={`Name der Besetzung ${position}`}
+                        placeholder={text.shared.columns.name}
+                        aria-label={text.shared.row.name(position)}
                       />
                       <input
                         className={INPUT}
                         value={row.personnelNumber}
                         onChange={(event) => updateRow(row.key, { personnelNumber: event.target.value })}
-                        placeholder="Personalnummer"
+                        placeholder={text.shared.columns.personnelNumber}
                         autoComplete="off"
                         spellCheck={false}
                         maxLength={32}
-                        aria-label={`Personalnummer der Besetzung ${position}`}
+                        aria-label={text.shared.row.personnelNumber(position)}
                         aria-invalid={error !== null}
                       />
                       <input
@@ -403,24 +404,24 @@ export function EditDialog({
                         className={`${INPUT} tabular-nums`}
                         value={row.share}
                         onChange={(event) => updateRow(row.key, { share: event.target.value })}
-                        aria-label={`Arbeitszeitanteil der Besetzung ${position} in ${unit === 'percent' ? 'Prozent' : 'FTE'}`}
+                        aria-label={text.shared.row.share(position, text.shared.unit.name[unit])}
                         aria-invalid={error !== null}
                       />
                       <select
                         className={INPUT}
                         value={row.isInternal ? 'INT' : 'EXT'}
                         onChange={(event) => updateRow(row.key, { isInternal: event.target.value === 'INT' })}
-                        aria-label={`Beschäftigung der Besetzung ${position}`}
+                        aria-label={text.shared.row.employment(position)}
                       >
-                        <option value="INT">intern</option>
-                        <option value="EXT">extern</option>
+                        <option value="INT">{text.fields.employment.internal}</option>
+                        <option value="EXT">{text.fields.employment.external}</option>
                       </select>
                       <button
                         type="button"
                         className="grid size-8 cursor-pointer place-items-center rounded text-slate-500 hover:bg-red-50 hover:text-red-700 focus-visible:outline-2 focus-visible:outline-blue-600"
                         onClick={() => setRows((current) => current.filter((candidate) => candidate.key !== row.key))}
-                        aria-label={`Besetzung ${position} entfernen`}
-                        title="Besetzung entfernen"
+                        aria-label={text.shared.row.remove(position)}
+                        title={text.shared.row.removeTitle}
                       >
                         <Trash2 size={15} aria-hidden />
                       </button>
@@ -436,7 +437,7 @@ export function EditDialog({
               <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
                 <button type="button" className={BUTTON_SMALL} onClick={addRow}>
                   <Plus size={13} aria-hidden />
-                  Weitere Person / Teilzeitkraft
+                  {text.shared.add}
                 </button>
                 {filled.length <= 1 && (
                   <button
@@ -444,14 +445,10 @@ export function EditDialog({
                     className={BUTTON_SMALL}
                     onClick={stopSharing}
                     disabled={!canReturnToSingle}
-                    title={
-                      canReturnToSingle
-                        ? 'Zurück zur Eingabe einer einzelnen Person bzw. einer Vakanz'
-                        : 'Nicht möglich: Die Person nimmt nicht die ganze Stellenkapazität ein (Teilvakanz) oder die Angaben sind ungültig. Anteil und Kapazität angleichen.'
-                    }
+                    title={canReturnToSingle ? text.shared.back.title : text.shared.back.blocked}
                   >
                     <User size={13} aria-hidden />
-                    Zurück zur Einzelansicht
+                    {text.shared.back.label}
                   </button>
                 )}
                 <p
@@ -461,12 +458,16 @@ export function EditDialog({
                     overbooked ? 'font-semibold text-red-700' : freeFte > 0 && filled.length > 0 ? 'text-amber-900' : 'text-slate-600',
                   ].join(' ')}
                 >
-                  {filled.length} {filled.length === 1 ? 'Person' : 'Personen'} · belegt {formatPercent(occupiedFte)} (
-                  {formatFte(occupiedFte)} FTE) von {formatPercent(capacityFte)} Kapazität
+                  {text.shared.status.occupied(
+                    text.shared.status.persons(filled.length),
+                    percentText(occupiedFte, locale),
+                    formatFteFor(occupiedFte, locale),
+                    percentText(capacityFte, locale),
+                  )}
                   {overbooked
-                    ? ' – Überbelegung (Ziff. 6 Kompetenzordnung), wird als Warnung gemeldet.'
+                    ? text.shared.status.overbooked
                     : freeFte > 0 && filled.length > 0
-                      ? ` – Teilvakanz: ${formatPercent(freeFte)} frei (Ausschreibung § 93 BetrVG / Aufstockung § 9 TzBfG prüfen).`
+                      ? text.shared.status.partVacancy(percentText(freeFte, locale))
                       : ''}
                 </p>
               </div>
@@ -475,27 +476,27 @@ export function EditDialog({
             <>
               <div>
                 <label htmlFor={`${id}-name`} className={LABEL}>
-                  Name
+                  {text.fields.name.label}
                 </label>
                 <input
                   id={`${id}-name`}
                   className={INPUT}
                   value={form.name}
                   onChange={(event) => set('name', event.target.value)}
-                  placeholder="leer, „vakant“ oder „N.N.“ = vakante Stelle"
+                  placeholder={text.fields.name.placeholder}
                 />
               </div>
 
               <div>
                 <label htmlFor={`${id}-personnel`} className={LABEL}>
-                  Personalnummer
+                  {text.fields.personnelNumber.label}
                 </label>
                 <input
                   id={`${id}-personnel`}
                   className={INPUT}
                   value={form.personnelNumber ?? ''}
                   onChange={(event) => set('personnelNumber', event.target.value)}
-                  placeholder="optional, z. B. b10003"
+                  placeholder={text.fields.personnelNumber.placeholder}
                   autoComplete="off"
                   spellCheck={false}
                   maxLength={32}
@@ -507,8 +508,7 @@ export function EditDialog({
                   role={personnelNumberError === null ? undefined : 'alert'}
                   className={personnelNumberError === null ? HINT : 'mt-1 text-xs font-semibold text-red-700'}
                 >
-                  {personnelNumberError ??
-                    'Ordnet die Person im Vergleich eindeutig zu, auch bei einem Stellenwechsel. Name und Personalnummer leer = vakant.'}
+                  {personnelNumberError ?? text.fields.personnelNumber.hint}
                 </p>
               </div>
             </>
@@ -516,7 +516,7 @@ export function EditDialog({
 
           <div>
             <label htmlFor={`${id}-title`} className={LABEL}>
-              Titel / Funktion
+              {text.fields.title.label}
             </label>
             <input
               id={`${id}-title`}
@@ -528,7 +528,7 @@ export function EditDialog({
 
           <div>
             <label htmlFor={`${id}-manager`} className={LABEL}>
-              Führungskraft
+              {text.fields.manager.label}
             </label>
             <select
               id={`${id}-manager`}
@@ -536,7 +536,7 @@ export function EditDialog({
               value={managerId ?? ''}
               onChange={(event) => setManagerId(event.target.value === '' ? null : event.target.value)}
             >
-              <option value="">– keine (oberste Ebene) –</option>
+              <option value="">{text.fields.manager.none}</option>
               {managerOptions.map((option) => (
                 <option key={option.id} value={option.id}>
                   {option.label}
@@ -547,21 +547,23 @@ export function EditDialog({
 
           <div>
             <label htmlFor={`${id}-department`} className={LABEL}>
-              Abteilung / Einheit
+              {text.fields.department.label}
             </label>
             <input
               id={`${id}-department`}
               className={INPUT}
               value={form.department}
               onChange={(event) => set('department', event.target.value)}
-              placeholder={inheritedDepartment ? `geerbt: ${inheritedDepartment}` : 'keine Angabe'}
+              placeholder={
+                inheritedDepartment ? text.fields.department.inherited(inheritedDepartment) : text.fields.department.none
+              }
             />
-            <p className={HINT}>Leer lassen, um die Abteilung der Führungskraft zu übernehmen.</p>
+            <p className={HINT}>{text.fields.department.hint}</p>
           </div>
 
           <div>
             <label htmlFor={`${id}-location`} className={LABEL}>
-              Standort
+              {text.fields.location.label}
             </label>
             <input
               id={`${id}-location`}
@@ -577,13 +579,13 @@ export function EditDialog({
                 <option key={location} value={location} />
               ))}
             </datalist>
-            <p className={HINT}>BR-Zuständigkeit: {BR_LOCATIONS.join(', ')}</p>
+            <p className={HINT}>{text.fields.location.hint(BR_LOCATIONS.join(', '))}</p>
           </div>
 
           <div className={shared ? undefined : 'grid grid-cols-2 gap-4'}>
             <div>
               <label htmlFor={`${id}-grade`} className={LABEL}>
-                Grade
+                {text.fields.grade.label}
               </label>
               <select
                 id={`${id}-grade`}
@@ -591,7 +593,7 @@ export function EditDialog({
                 value={form.grade ?? ''}
                 onChange={(event) => set('grade', event.target.value === '' ? null : Number(event.target.value))}
               >
-                <option value="">– ohne –</option>
+                <option value="">{text.fields.grade.none}</option>
                 {gradeOptions.map((grade) => (
                   <option key={grade} value={grade}>
                     {grade}
@@ -603,7 +605,7 @@ export function EditDialog({
             {!shared && (
               <div>
                 <label htmlFor={`${id}-status`} className={LABEL}>
-                  Beschäftigung
+                  {text.fields.employment.label}
                 </label>
                 <select
                   id={`${id}-status`}
@@ -611,8 +613,8 @@ export function EditDialog({
                   value={form.isInternal ? 'INT' : 'EXT'}
                   onChange={(event) => set('isInternal', event.target.value === 'INT')}
                 >
-                  <option value="INT">intern</option>
-                  <option value="EXT">extern</option>
+                  <option value="INT">{text.fields.employment.internal}</option>
+                  <option value="EXT">{text.fields.employment.external}</option>
                 </select>
               </div>
             )}
@@ -620,7 +622,7 @@ export function EditDialog({
 
           <div>
             <label htmlFor={`${id}-role`} className={LABEL}>
-              OHB-Strukturrolle
+              {roleTexts.label}
             </label>
             <select
               id={`${id}-role`}
@@ -631,10 +633,10 @@ export function EditDialog({
               }
               aria-describedby={`${id}-role-hint`}
             >
-              <option value="">Automatisch aus Titel ableiten</option>
+              <option value="">{roleTexts.automatic}</option>
               {STRUCTURE_ROLES.map((role) => (
                 <option key={role} value={role}>
-                  {roleOptionLabel(role)}
+                  {roleOptionLabel(role, t.structureRoles[role], roleTexts.withLevel)}
                 </option>
               ))}
             </select>
@@ -647,7 +649,7 @@ export function EditDialog({
             <>
               <div>
                 <label htmlFor={`${id}-fte`} className={LABEL}>
-                  FTE / Stellenanteil
+                  {text.fields.fte.label}
                 </label>
                 <input
                   id={`${id}-fte`}
@@ -667,19 +669,14 @@ export function EditDialog({
                   role={fteError === null ? undefined : 'alert'}
                   className={fteError === null ? HINT : 'mt-1 text-xs font-semibold text-red-700'}
                 >
-                  {fteError ?? 'Kapazität der Stelle: 1,0 = Vollzeit, höchstens 1,0 (z. B. 0,5 = halbe Stelle).'}
+                  {fteError ?? text.fields.fte.hint}
                 </p>
               </div>
 
               <div className="sm:col-span-2">
-                <button
-                  type="button"
-                  className={BUTTON_SMALL}
-                  onClick={startSharing}
-                  title="Mehrere Personen mit Teilzeit teilen sich eine Planstelle (Job-Sharing, Kapazität höchstens 1,0 FTE)"
-                >
+                <button type="button" className={BUTTON_SMALL} onClick={startSharing} title={text.shared.start.title}>
                   <Users size={13} aria-hidden />
-                  Mehrere Personen / Teilzeit (Job-Sharing) erfassen
+                  {text.shared.start.label}
                 </button>
               </div>
             </>
@@ -689,12 +686,9 @@ export function EditDialog({
             <fieldset className="space-y-2 rounded-lg border border-indigo-200 bg-indigo-50/60 px-3 py-2.5 sm:col-span-2">
               <legend className="flex items-center gap-1.5 px-1 text-xs font-semibold text-indigo-900">
                 <Lightbulb size={13} aria-hidden />
-                Besetzungsvorschläge (§ 613a-Zuordnung, optional)
+                {text.suggestions.legend}
               </legend>
-              <p className={HINT}>
-                Vorgeschlagene Personen für diese Stelle, z. B. beim Übergang zu einem neuen Arbeitgeber. Die Stelle bleibt
-                formal vakant (Ausschreibung § 93 BetrVG), bis ein Vorschlag mit „Vorschlag übernehmen“ besetzt wird.
-              </p>
+              <p className={HINT}>{text.suggestions.hint}</p>
               {suggestionRows.length > 0 && (
                 <ul className="space-y-2">
                   {suggestionRows.map((row, index) => {
@@ -709,18 +703,18 @@ export function EditDialog({
                           className={INPUT}
                           value={row.name}
                           onChange={(event) => updateSuggestion(row.key, { name: event.target.value })}
-                          placeholder="Name"
-                          aria-label={`Name des Besetzungsvorschlags ${position}`}
+                          placeholder={text.shared.columns.name}
+                          aria-label={text.suggestions.name(position)}
                         />
                         <input
                           className={INPUT}
                           value={row.personnelNumber}
                           onChange={(event) => updateSuggestion(row.key, { personnelNumber: event.target.value })}
-                          placeholder="Personalnummer"
+                          placeholder={text.shared.columns.personnelNumber}
                           autoComplete="off"
                           spellCheck={false}
                           maxLength={32}
-                          aria-label={`Personalnummer des Besetzungsvorschlags ${position}`}
+                          aria-label={text.suggestions.personnelNumber(position)}
                         />
                         <input
                           type="number"
@@ -729,24 +723,24 @@ export function EditDialog({
                           className={`${INPUT} tabular-nums`}
                           value={row.share}
                           onChange={(event) => updateSuggestion(row.key, { share: event.target.value })}
-                          aria-label={`Arbeitszeitanteil des Besetzungsvorschlags ${position} in Prozent`}
+                          aria-label={text.suggestions.share(position)}
                           aria-invalid={error !== null}
                         />
                         <select
                           className={INPUT}
                           value={row.isInternal ? 'INT' : 'EXT'}
                           onChange={(event) => updateSuggestion(row.key, { isInternal: event.target.value === 'INT' })}
-                          aria-label={`Beschäftigung des Besetzungsvorschlags ${position}`}
+                          aria-label={text.suggestions.employment(position)}
                         >
-                          <option value="INT">intern</option>
-                          <option value="EXT">extern</option>
+                          <option value="INT">{text.fields.employment.internal}</option>
+                          <option value="EXT">{text.fields.employment.external}</option>
                         </select>
                         <button
                           type="button"
                           className="grid size-8 cursor-pointer place-items-center rounded text-slate-500 hover:bg-red-50 hover:text-red-700 focus-visible:outline-2 focus-visible:outline-blue-600"
                           onClick={() => setSuggestionRows((current) => current.filter((candidate) => candidate.key !== row.key))}
-                          aria-label={`Besetzungsvorschlag ${position} entfernen`}
-                          title="Besetzungsvorschlag entfernen"
+                          aria-label={text.suggestions.remove(position)}
+                          title={text.suggestions.removeTitle}
                         >
                           <Trash2 size={15} aria-hidden />
                         </button>
@@ -762,7 +756,7 @@ export function EditDialog({
               )}
               <button type="button" className={BUTTON_SMALL} onClick={addSuggestion}>
                 <Plus size={13} aria-hidden />
-                Besetzungsvorschlag hinzufügen (Anteil in %)
+                {text.suggestions.add}
               </button>
             </fieldset>
           )}
@@ -770,14 +764,14 @@ export function EditDialog({
 
         <div className="flex shrink-0 justify-end gap-2 rounded-b-xl border-t border-slate-200 bg-slate-50 px-5 py-3">
           <button type="button" className={BUTTON_SECONDARY} onClick={onClose}>
-            Abbrechen
+            {t.common.cancel}
           </button>
           <button
             type="submit"
             className={BUTTON_PRIMARY}
             disabled={(shared ? sharedInvalid : personnelNumberError !== null || fteError !== null) || suggestionsInvalid}
           >
-            Übernehmen
+            {t.common.apply}
           </button>
         </div>
       </form>

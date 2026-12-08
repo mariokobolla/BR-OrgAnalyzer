@@ -1,4 +1,5 @@
 import type { Messages } from './de.ts'
+import { AREAS } from './areas/index.ts'
 
 /**
  * Französisches Wörterbuch der Oberfläche. Typografie: vor „:“, „;“ und innerhalb von « » steht ein geschütztes Leerzeichen
@@ -8,6 +9,7 @@ export const fr: Messages = {
   app: {
     pageTitle: 'BR-OrgBoard – Analyse de réorganisation',
     subtitle: 'Analyse de réorganisation pour le comité d’entreprise (Betriebsrat) · fonctionne localement dans le navigateur',
+    ...AREAS.app.fr,
   },
 
   language: {
@@ -165,4 +167,18 @@ export const fr: Messages = {
     teamleitung: 'Responsable d’équipe / de domaine',
     fachstruktur: 'Filière d’expertise',
   },
+
+  common: AREAS.common.fr,
+  edit: AREAS.edit.fr,
+  findings: AREAS.findings.fr,
+  governance: AREAS.governance.fr,
+  hearing: AREAS.hearing.fr,
+  help: AREAS.help.fr,
+  pool: AREAS.pool.fr,
+  quickInput: AREAS.quickInput.fr,
+  summary: AREAS.summary.fr,
+  tom: AREAS.tom.fr,
+  tomText: AREAS.tomText.fr,
+  transfer: AREAS.transfer.fr,
+  tree: AREAS.tree.fr,
 }

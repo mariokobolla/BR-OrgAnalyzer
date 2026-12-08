@@ -1,8 +1,9 @@
 import { ChevronDown, Gavel } from 'lucide-react'
 import { useState, type ChangeEvent } from 'react'
+import { useI18n } from '../i18n/index.ts'
 import type { BrDecision, BrDecisionStatus } from '../types.ts'
-import { SECTION_99_REASONS } from '../utils/betrvg.ts'
-import { DECISION_STATUSES, DECISION_STATUS_LABELS, type DecisionMap } from '../utils/decisions.ts'
+import { SECTION_99_REASONS, type Section99Reason } from '../utils/betrvg.ts'
+import { DECISION_STATUSES, type DecisionMap } from '../utils/decisions.ts'
 import type { ConsentCase } from '../utils/meetingDocument.ts'
 import { CARD, INPUT, LABEL } from './ui.ts'
 
@@ -19,10 +20,9 @@ const BADGE_STYLES: Record<Exclude<BrDecisionStatus, 'open'>, string> = {
   postponed: 'bg-blue-100 text-blue-900 ring-blue-300',
 }
 
-const BADGE_LABELS: Record<Exclude<BrDecisionStatus, 'open'>, string> = {
-  approved: 'zugestimmt',
-  rejected: 'verweigert',
-  postponed: 'vertagt',
+/** Wortlaut eines Verweigerungsgrunds in der Sprache der Oberfläche; eine unbekannte Nummer behält den deutschen Wortlaut. */
+function reasonText(reasons: Readonly<Record<number, string>>, reason: Section99Reason): string {
+  return Object.hasOwn(reasons, reason.no) ? reasons[reason.no] : reason.text
 }
 
 /** Setzt oder entfernt (`undefined`) den Beschluss; `coalesceKey` fasst Eingaben ins selbe Feld zu einem Schritt zusammen. */
@@ -35,6 +35,8 @@ interface CaseRowProps {
 }
 
 function CaseRow({ item, decision, onDecide }: CaseRowProps) {
+  const { t } = useI18n()
+  const text = t.summary.consent
   const status: BrDecisionStatus = decision?.status ?? 'open'
   const reasonNos = decision?.reasonNos ?? []
   const decide = (patch: Partial<BrDecision>, coalesceKey?: string) =>
@@ -54,21 +56,19 @@ function CaseRow({ item, decision, onDecide }: CaseRowProps) {
       <div className="flex flex-wrap items-start gap-x-3 gap-y-2">
         <div className="min-w-0 flex-1">
           <p className="text-sm font-semibold">
-            <span className="font-normal text-slate-500">Fall {item.number}</span> {item.label}
+            <span className="font-normal text-slate-500">{text.caseNumber(item.number)}</span> {item.label}
           </p>
-          <p className="text-xs text-slate-600">
-            {item.measure}: {item.before} → {item.after}
-          </p>
+          <p className="text-xs text-slate-600">{text.measure(item.measure, item.before, item.after)}</p>
         </div>
         <select
-          aria-label={`Beschluss zu Fall ${item.number}: ${item.label}`}
+          aria-label={text.decisionLabel(item.number, item.label)}
           className={`shrink-0 cursor-pointer rounded-md border px-2.5 py-1.5 text-sm font-semibold ${STATUS_STYLES[status]}`}
           value={status}
           onChange={changeStatus}
         >
           {DECISION_STATUSES.map((value) => (
             <option key={value} value={value}>
-              {DECISION_STATUS_LABELS[value]}
+              {text.status[value]}
             </option>
           ))}
         </select>
@@ -76,7 +76,7 @@ function CaseRow({ item, decision, onDecide }: CaseRowProps) {
 
       {status === 'rejected' && (
         <fieldset className="mt-2 min-w-0">
-          <legend className={LABEL}>Verweigerungsgründe (§ 99 Abs. 2 BetrVG)</legend>
+          <legend className={LABEL}>{text.reasonsLegend}</legend>
           {SECTION_99_REASONS.map((reason) => (
             <label key={reason.no} className="flex cursor-pointer items-start gap-2 py-0.5 text-xs">
               <input
@@ -86,7 +86,7 @@ function CaseRow({ item, decision, onDecide }: CaseRowProps) {
                 onChange={() => toggleReason(reason.no)}
               />
               <span>
-                <strong>Nr. {reason.no}:</strong> {reason.text}
+                <strong>{text.reasonNo(reason.no)}</strong> {reasonText(text.reasons, reason)}
               </span>
             </label>
           ))}
@@ -95,7 +95,7 @@ function CaseRow({ item, decision, onDecide }: CaseRowProps) {
 
       {status === 'postponed' && (
         <label className="mt-2 block sm:max-w-xs">
-          <span className={LABEL}>Frist bis (Fristverlängerung / nachgeforderte Unterlagen)</span>
+          <span className={LABEL}>{text.deadline}</span>
           <input
             type="date"
             className={INPUT}
@@ -107,7 +107,7 @@ function CaseRow({ item, decision, onDecide }: CaseRowProps) {
 
       {status !== 'open' && (
         <label className="mt-2 block">
-          <span className={LABEL}>{status === 'rejected' ? 'Begründung' : 'Anmerkung'} (optional)</span>
+          <span className={LABEL}>{status === 'rejected' ? text.noteRejected : text.noteOther}</span>
           <input
             className={INPUT}
             value={decision?.note ?? ''}
@@ -132,6 +132,8 @@ interface ConsentDecisionsProps {
  * Word, Markdown und Outlook vor. Ohne § 99-Maßnahmen gibt es die Karte nicht.
  */
 export function ConsentDecisions({ cases, decisions, onDecide }: ConsentDecisionsProps) {
+  const { t } = useI18n()
+  const text = t.summary.consent
   // Die Zeilen entstehen erst beim Aufklappen: Bei großen Organisationen gibt es viele Maßnahmen.
   const [open, setOpen] = useState(false)
   if (cases.length === 0) return null
@@ -147,9 +149,9 @@ export function ConsentDecisions({ cases, decisions, onDecide }: ConsentDecision
     <details className={`${CARD} group`} onToggle={(event) => setOpen(event.currentTarget.open)}>
       <summary className="flex cursor-pointer list-none flex-wrap items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-bold focus-visible:outline-2 focus-visible:outline-blue-600 [&::-webkit-details-marker]:hidden">
         <Gavel size={16} className="shrink-0 text-blue-700" aria-hidden />
-        Beschlussfassung (§ 99 BetrVG): {cases.length} {cases.length === 1 ? 'Maßnahme' : 'Maßnahmen'}
+        {text.heading(cases.length)}
         <span className="text-xs font-normal text-slate-500">
-          {decided === 0 ? 'alle offen' : `${decided} von ${cases.length} entschieden`}
+          {decided === 0 ? text.allOpen : text.decided(decided, cases.length)}
         </span>
         {(Object.keys(counts) as (keyof typeof counts)[])
           .filter((status) => counts[status] > 0)
@@ -158,17 +160,14 @@ export function ConsentDecisions({ cases, decisions, onDecide }: ConsentDecision
               key={status}
               className={`rounded-full px-2 py-0.5 text-xs font-semibold ring-1 ring-inset ${BADGE_STYLES[status]}`}
             >
-              {counts[status]} {BADGE_LABELS[status]}
+              {text.badge[status](counts[status])}
             </span>
           ))}
         <ChevronDown size={16} className="ml-auto shrink-0 transition-transform group-open:rotate-180" aria-hidden />
       </summary>
       {open && (
         <div className="border-t border-slate-200 px-4 py-3">
-          <p className="mb-2 text-xs text-slate-600">
-            Festgehaltene Beschlüsse füllen die Beschlussvorlage (Word, Markdown, Outlook) vor. Ein Beschluss gilt für die
-            Maßnahme und die betroffene Person; er ersetzt nicht die Beschlussfassung im Gremium.
-          </p>
+          <p className="mb-2 text-xs text-slate-600">{text.intro}</p>
           <ul className="max-h-[32rem] space-y-2 overflow-y-auto pr-1">
             {cases.map((item) => (
               <CaseRow key={item.key} item={item} decision={decisions[item.key]} onDecide={onDecide} />

@@ -1,4 +1,5 @@
 import type { Locale } from './locale.ts'
+import { AREAS } from './areas/index.ts'
 import { messagesFor } from './messages.ts'
 import { slideTextsFor } from './pptx/index.ts'
 
@@ -30,9 +31,22 @@ export function leavesOf(dictionary: unknown): Map<string, Leaf> {
 }
 
 /** Aufrufe mit erkennbaren Platzhaltern: Jeder muss im Ergebnis stehen, sonst fehlt in der Übersetzung eine Angabe. */
-const SAMPLES: Readonly<Record<string, { args: unknown[]; placeholders: string[] }>> = {
+const BASE_SAMPLES: Readonly<Record<string, { args: readonly unknown[]; placeholders: readonly string[] }>> = {
   'pptxExport.success': { args: [['S1.pptx', 'S2.pptx'], true], placeholders: ['S1.pptx', 'S2.pptx'] },
 }
+
+/** Die Wörterbuch-Bereiche der Oberfläche (`areas/`) stehen unter ihrem Namen im Wörterbuch; ihre Ausnahmen gelten nur dort. */
+const areaPath = (name: string, path: string) => `${name}.${path}`
+
+/** Pfade im Wörterbuch der Oberfläche, deren Text in `locale` bewusst wie der deutsche lautet (Angabe der Bereiche). */
+export function areaSameAsGerman(locale: 'en' | 'fr'): string[] {
+  return Object.entries(AREAS).flatMap(([name, area]) => area.exemptions.sameAsGerman[locale].map((path) => areaPath(name, path)))
+}
+
+const areaPlaceholderExemptions = new Set(Object.entries(AREAS).flatMap(([name, area]) => area.exemptions.placeholders.map((path) => areaPath(name, path))))
+const areaSamples = Object.fromEntries(
+  Object.entries(AREAS).flatMap(([name, area]) => Object.entries(area.exemptions.samples).map(([path, sample]) => [areaPath(name, path), sample] as const)),
+)
 
 export interface Rendered {
   text: string
@@ -42,6 +56,7 @@ export interface Rendered {
 /** Jeder Eintrag als Text; Funktionen sind mit Platzhaltern aufgerufen (Stelligkeit wie im Deutschen). Muster entfallen. */
 export function renderAll(dictionary: Dictionary, locale: Locale): Map<string, Rendered> {
   const german = leavesOf(dictionary('de'))
+  const isUi = dictionary === DICTIONARIES[0][2]
   const rendered = new Map<string, Rendered>()
   for (const [path, leaf] of leavesOf(dictionary(locale))) {
     if (leaf instanceof RegExp) continue
@@ -49,10 +64,12 @@ export function renderAll(dictionary: Dictionary, locale: Locale): Map<string, R
       rendered.set(path, { text: leaf, placeholders: [] })
       continue
     }
-    const sample = SAMPLES[path]
+    const sample = BASE_SAMPLES[path] ?? (isUi ? areaSamples[path] : undefined)
     const arity = (german.get(path) as Template).length
-    const placeholders = sample?.placeholders ?? Array.from({ length: arity }, (_, index) => `S${index + 1}`)
-    rendered.set(path, { text: leaf(...(sample?.args ?? placeholders)), placeholders })
+    const placeholders =
+      sample?.placeholders.slice() ?? (isUi && areaPlaceholderExemptions.has(path) ? [] : Array.from({ length: arity }, (_, index) => `S${index + 1}`))
+    const args = sample?.args ?? Array.from({ length: arity }, (_, index) => `S${index + 1}`)
+    rendered.set(path, { text: leaf(...args), placeholders })
   }
   return rendered
 }

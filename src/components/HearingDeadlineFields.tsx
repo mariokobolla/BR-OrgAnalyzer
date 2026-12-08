@@ -1,5 +1,6 @@
 import { CalendarClock } from 'lucide-react'
 import type { ChangeEvent } from 'react'
+import { useI18n } from '../i18n/index.ts'
 import { hearingStatus, type HearingMeta, type HearingTone } from '../utils/hearing.ts'
 import { todayIso } from '../utils/meetingDocument.ts'
 import { INPUT, LABEL } from './ui.ts'
@@ -25,17 +26,19 @@ interface HearingDeadlineFieldsProps {
  * daraus berechnete Frist als Ampel. Gehört in das Raster der Sitzungsdaten (liefert dessen Zellen).
  */
 export function HearingDeadlineFields({ meta, onReceivedChange, onCompleteChange, today }: HearingDeadlineFieldsProps) {
-  const status = hearingStatus(meta, today ?? todayIso())
+  const { locale, t } = useI18n()
+  const texts = t.hearing.fields
+  const status = hearingStatus(meta, today ?? todayIso(), locale)
   return (
     <>
       <label>
-        <span className={LABEL}>Unterrichtung eingegangen am</span>
+        <span className={LABEL}>{texts.received}</span>
         <input
           type="date"
           className={INPUT}
           value={meta.hearingReceivedDate ?? ''}
           onChange={onReceivedChange}
-          title="Tag, an dem der Arbeitgeber den Betriebsrat unterrichtet hat: Es beginnt die Wochenfrist für die Zustimmungsverweigerung (§ 99 Abs. 3 BetrVG)."
+          title={texts.receivedTitle}
         />
       </label>
       <label className="flex cursor-pointer items-start gap-2 text-sm sm:pt-6">
@@ -46,10 +49,8 @@ export function HearingDeadlineFields({ meta, onReceivedChange, onCompleteChange
           onChange={onCompleteChange}
         />
         <span>
-          <span className="font-semibold">Unterrichtung vollständig</span>
-          <span className="block text-xs text-slate-500">
-            Alle erforderlichen Angaben und Unterlagen liegen vor. Ohne Haken läuft die Frist noch nicht.
-          </span>
+          <span className="font-semibold">{texts.complete}</span>
+          <span className="block text-xs text-slate-500">{texts.completeHint}</span>
         </span>
       </label>
       {status && (

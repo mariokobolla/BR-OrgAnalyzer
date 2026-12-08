@@ -1,6 +1,9 @@
 import type { OrgTree, PoolPerson, PositionOccupant, TransferConsent } from '../types.ts'
+import { TEXTS } from '../i18n/areas/quickInput.ts'
+import { formatFteFor } from '../i18n/format.ts'
+import type { Locale } from '../i18n/locale.ts'
 import { isKnownLocation, isSamePerson, isVacancyMarker, normalizeLocation, normalizePersonnelNumber } from './betrvg.ts'
-import { FTE_MAX, FTE_MIN, formatFte, isValidFte, normalizeFte, parseFteText, roundFte, sumFte } from './fte.ts'
+import { FTE_MAX, FTE_MIN, isValidFte, normalizeFte, parseFteText, roundFte, sumFte } from './fte.ts'
 import { getNodeOccupants, hasOccupantIdentity, sameOccupantPerson } from './occupancy.ts'
 import { OBJECTION_LABEL, TRANSFER_CONSENT_LABELS, TRANSFER_CONSENT_VALUES } from './pool.ts'
 import { detectStructureRole, parseStructureRole } from './structureRole.ts'
@@ -9,6 +12,7 @@ import { buildTree, type NodeRecord } from './treeEdit.ts'
 export interface QuickInputIssue {
   /** 1-basierte Zeilennummer; 0 = betrifft die gesamte Eingabe */
   line: number
+  /** Meldung in der Sprache, die beim Lesen angegeben wurde (Standard: Deutsch) */
   message: string
 }
 
@@ -54,10 +58,15 @@ const DEFAULT_COLUMNS: Column[] = [
   'fte',
 ]
 
-export const QUICK_INPUT_FORMAT =
-  'ID; Name; Titel; Standort; Grade; Abteilung; INT/EXT; Manager-ID; Personalnummer; Strukturrolle; FTE'
+export const QUICK_INPUT_FORMAT = TEXTS.de.format
 
-/** Spaltenüberschriften einer Kopfzeile, verglichen ohne Groß-/Kleinschreibung und Sonderzeichen. */
+/**
+ * Spaltenüberschriften einer Kopfzeile, verglichen ohne Groß-/Kleinschreibung, Akzente, Leer- und Sonderzeichen (siehe
+ * `normalizeHeader`): „Employee ID“, „EmployeeID“ und „employee-id“ sind dieselbe Überschrift, ebenso „Département“ und
+ * „Departement“. Hier stehen die deutschen und die bisher schon bekannten englischen Überschriften; weitere englische und
+ * französische enthält `EXTRA_HEADER_ALIASES`. Steht eine Überschrift bei mehreren Spalten, gilt die erste Spalte dieser
+ * Aufstellung.
+ */
 const HEADER_ALIASES: Record<Column, string[]> = {
   id: ['id', 'stellenid'],
   name: ['name', 'person', 'stelleninhaber', 'stelleninhaberin', 'mitarbeiter', 'mitarbeiterin'],
@@ -140,6 +149,277 @@ const HEADER_ALIASES: Record<Column, string[]> = {
   proposal: ['vorgeschlagenebesetzung613a', 'vorgeschlagenebesetzung', 'besetzungsvorschlag'],
 }
 
+/**
+ * Weitere englische und französische Überschriften in üblicher Schreibweise („Job Title“, „Poste“, „Département“, „Échelon“,
+ * „N+1“ …). Eine Überschrift daraus gilt nicht, wenn die Kopfzeile dieselbe Spalte schon unter einem Namen aus
+ * `HEADER_ALIASES` hat: So bleibt eine Datei mit den bisherigen Überschriften gleich, auch wenn sie daneben Spalten wie „Division“
+ * oder „Level“ führt.
+ */
+const EXTRA_HEADER_ALIASES: Record<Column, string[]> = {
+  id: [
+    'Position ID',
+    'Position Number',
+    'Job ID',
+    'Identifier',
+    'Identifiant',
+    'ID du poste',
+    'Identifiant du poste',
+    'Numéro de poste',
+  ],
+  name: [
+    'Employee',
+    'Employee Name',
+    'Full Name',
+    'Staff Member',
+    'Incumbent',
+    'Job Holder',
+    'Post Holder',
+    'Position Holder',
+    'Nom',
+    'Nom complet',
+    'Nom et prénom',
+    'Nom prénom',
+    'Prénom nom',
+    'Nom du collaborateur',
+    'Collaborateur',
+    'Collaboratrice',
+    'Employé',
+    'Salarié',
+    'Titulaire',
+    'Occupant',
+    'Personne',
+  ],
+  title: [
+    'Job Title',
+    'Position Title',
+    'Role Title',
+    'Job',
+    'Job Role',
+    'Function',
+    'Designation',
+    'Titre',
+    'Intitulé',
+    'Intitulé du poste',
+    'Intitulé de poste',
+    'Titre du poste',
+    'Titre de poste',
+    'Poste',
+    'Fonction',
+    'Emploi',
+    'Libellé du poste',
+  ],
+  location: [
+    'Site',
+    'Office',
+    'City',
+    'Work Location',
+    'Office Location',
+    'Place of Work',
+    'Lieu',
+    'Lieu de travail',
+    'Localisation',
+    'Implantation',
+    'Ville',
+    'Établissement',
+  ],
+  grade: ['Level', 'Job Level', 'Pay Level', 'Salary Grade', 'Band', 'Career Level', 'Niveau', 'Échelon', 'Niveau de grade'],
+  department: [
+    'Dept',
+    'Division',
+    'Unit',
+    'Org Unit',
+    'Organisational Unit',
+    'Organizational Unit',
+    'Business Unit',
+    'Département',
+    'Service',
+    'Direction',
+    'Unité',
+    'Unité organisationnelle',
+    "Unité d'organisation",
+    'Entité',
+  ],
+  type: ['Internal/External', 'Internal', 'Interne/Externe', 'Interne', 'Type de personnel', 'Type de collaborateur'],
+  manager: [
+    'Manager Name',
+    'Supervisor ID',
+    'Line Manager ID',
+    'Direct Manager',
+    'Direct Supervisor',
+    'Superior',
+    'Reporting To',
+    'Reporting Manager',
+    'Reporting Line',
+    'Parent',
+    'Parent ID',
+    'Manager Personnel Number',
+    'Manager Employee ID',
+    'Responsable',
+    'Responsable hiérarchique',
+    'Responsable direct',
+    'Responsable hiérarchique direct',
+    'Supérieur hiérarchique',
+    'Supérieur hiérarchique direct',
+    'Supérieur direct',
+    'Supérieur',
+    'N+1',
+    'Manager N+1',
+    'Responsable N+1',
+    'ID du responsable',
+    'ID responsable',
+    'Identifiant du responsable',
+    'Matricule du responsable',
+    'Matricule responsable',
+    'Matricule N+1',
+    'Nom du responsable',
+    'Nom du N+1',
+    'Rattaché à',
+    'Rattachement',
+    'Rattachement hiérarchique',
+    'Chef',
+    'Chef direct',
+  ],
+  personnelNumber: [
+    'Personnel Number',
+    'Personnel No',
+    'Personnel ID',
+    'Personal Number',
+    'Staff Number',
+    'Staff No',
+    'Staff ID',
+    'Employee Code',
+    'Payroll Number',
+    'Payroll ID',
+    'Pers. No.',
+    'Worker ID',
+    'Matricule',
+    'Numéro de personnel',
+    'N° de personnel',
+    'N° personnel',
+    'Numéro de matricule',
+    'N° matricule',
+    'Numéro employé',
+    "Numéro d'employé",
+    'N° employé',
+    'Matricule employé',
+    'Matricule salarié',
+    'Matricule collaborateur',
+    'ID employé',
+    'ID collaborateur',
+    'Identifiant employé',
+    'Identifiant collaborateur',
+    'Numéro de collaborateur',
+    'Numéro de salarié',
+    'Code employé',
+  ],
+  structureRole: [
+    'Structural Role',
+    'Structure Level',
+    'OHB Structure Role',
+    'Rôle structurel',
+    'Rôle de structure',
+    'Rôle dans la structure',
+    'Niveau structurel',
+    'Rôle structurel OHB',
+  ],
+  fte: [
+    'Part-time',
+    'Part-time Rate',
+    'Part-time Quota',
+    'Part-time Share',
+    'Part-time Percentage',
+    'Full-time Equivalent',
+    'Working Time',
+    'Working Time Share',
+    'Working Time Ratio',
+    'Work Time Percentage',
+    'Employment Level',
+    'Employment Rate',
+    'Activity Rate',
+    'Occupancy Rate',
+    'Workload',
+    'Percentage',
+    'Share',
+    'Person Share (FTE)',
+    'Person Share',
+    'ETP',
+    'Équivalent temps plein',
+    'Temps partiel',
+    'Quotité',
+    'Quotité de travail',
+    'Quotité de temps de travail',
+    "Taux d'activité",
+    "Taux d'occupation",
+    'Taux de temps partiel',
+    'Temps de travail',
+    'Capacité',
+    'Pourcentage',
+    'ETP de la personne',
+    'Quote-part de la personne',
+  ],
+  positionCapacity: [
+    'Position Capacity (FTE)',
+    'Position FTE',
+    'Post Capacity',
+    'Job Capacity',
+    'Position Volume',
+    'Capacité du poste',
+    'Capacité de poste',
+    'Capacité du poste (ETP)',
+    'ETP du poste',
+    'Volume du poste',
+  ],
+  state: ['State', 'État', 'Situation'],
+  poolStatus: ['Status § 613a / Objection', 'Statut § 613a / Opposition', 'Statut 613a'],
+  proposal: [
+    'Proposed Staffing (§ 613a)',
+    'Proposed Staffing',
+    'Staffing Proposal',
+    'Affectation proposée (§ 613a)',
+    'Affectation proposée',
+    "Proposition d'affectation",
+  ],
+}
+
+/**
+ * Vergleichsform einer Spaltenüberschrift: klein, „ß“ als „ss“, Akzente entfernt („Échelon“ = „Echelon“, „Département“ =
+ * „Departement“), „N+1“ als „nplus1“ (damit „N-1“ nicht damit zusammenfällt) und ohne Leer- und Sonderzeichen.
+ */
+function normalizeHeader(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/\bn\s*\+\s*1\b/g, 'nplus1')
+    .replace(/ß/g, 'ss')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]/g, '')
+}
+
+/** Spalte einer bekannten Überschrift. */
+interface HeaderMatch {
+  column: Column
+  /** Nur unter einem der weiteren Namen (`EXTRA_HEADER_ALIASES`) bekannt */
+  extra: boolean
+}
+
+/** Überschrift in Vergleichsform → Spalte; bei einer Überschrift mehrerer Spalten gewinnt die zuerst genannte. */
+const MATCH_BY_HEADER: ReadonlyMap<string, HeaderMatch> = (() => {
+  const matches = new Map<string, HeaderMatch>()
+  // Zuerst die bisherigen Namen: Ein weiterer Name nimmt keinem von ihnen die Spalte weg.
+  for (const [aliases, extra] of [
+    [HEADER_ALIASES, false],
+    [EXTRA_HEADER_ALIASES, true],
+  ] as const) {
+    for (const column of Object.keys(aliases) as Column[]) {
+      for (const alias of aliases[column]) {
+        const key = normalizeHeader(alias)
+        if (!matches.has(key)) matches.set(key, { column, extra })
+      }
+    }
+  }
+  return matches
+})()
+
 /** Tabulatoren (Excel-Kopie per Strg+C) haben Vorrang vor Semikolon und Komma, weil Zellen diese enthalten können. */
 function detectDelimiter(lines: string[]): string {
   if (lines.some((line) => line.trim().includes('\t'))) return '\t'
@@ -172,9 +452,14 @@ function splitCells(line: string, delimiter: string): string[] {
   return cells
 }
 
-function headerColumn(cell: string): Column | undefined {
-  const normalized = cell.toLowerCase().replace(/[^a-z0-9äöüß]/g, '')
-  return (Object.keys(HEADER_ALIASES) as Column[]).find((column) => HEADER_ALIASES[column].includes(normalized))
+/**
+ * Die Spalten einer Kopfzeile (`undefined` = unbekannte Überschrift). Ein weiterer Name (`EXTRA_HEADER_ALIASES`) zählt nicht,
+ * wenn die Kopfzeile dieselbe Spalte schon unter einem bisherigen Namen hat („Abteilung“ geht vor „Division“).
+ */
+function headerColumns(headers: readonly string[]): (Column | undefined)[] {
+  const matches = headers.map((header) => MATCH_BY_HEADER.get(normalizeHeader(header)))
+  const known = new Set(matches.flatMap((match) => (match && !match.extra ? [match.column] : [])))
+  return matches.map((match) => (match && !(match.extra && known.has(match.column)) ? match.column : undefined))
 }
 
 /** Akademische Titel, die beim Vergleich von Namen unberücksichtigt bleiben. */
@@ -218,24 +503,51 @@ function idsByKey(records: readonly NodeRecord[], keys: (occupant: PositionOccup
 
 /** @returns undefined bei ungültiger Angabe */
 function parseGrade(raw: string): number | null | undefined {
-  if (raw === '' || /^(at|ohne|-|–)$/i.test(raw)) return null
-  const match = /^(?:grade|tg|eg|g)?\s*(\d{1,3})$/i.exec(raw)
+  if (raw === '' || /^(at|ohne|-|–|none|n\/a|sans|aucune?)$/i.test(raw)) return null
+  const match = /^(?:grade|tg|eg|g|level|lvl|niveau|échelon|echelon)?\s*(\d{1,3})$/i.exec(raw)
   return match ? Number(match[1]) : undefined
 }
 
 /** @returns undefined bei ungültiger Angabe */
 function parseInternal(raw: string, location: string): boolean | undefined {
   if (raw === '') return location !== 'EXT'
-  if (/^(int|intern|internal|ja|yes|true|1)$/i.test(raw)) return true
-  if (/^(ext|extern|external|nein|no|false|0)$/i.test(raw)) return false
+  if (/^(int|intern|internal|interne|ja|yes|oui|true|vrai|1)$/i.test(raw)) return true
+  if (/^(ext|extern|external|externe|nein|no|non|false|faux|0)$/i.test(raw)) return false
   return undefined
 }
 
-/** „Zeile 5“ bzw. „den Zeilen 5, 7“ (höchstens fünf, dann „u. a.“) für Hinweise, die mehrere Zeilen betreffen. */
-function describeLines(lines: readonly number[]): string {
-  return lines.length === 1
-    ? `Zeile ${lines[0]}`
-    : `den Zeilen ${lines.slice(0, 5).join(', ')}${lines.length > 5 ? ' u. a.' : ''}`
+/** Meldungen der Schnelleingabe in einer Sprache (Bereich `quickInput`). */
+type Messages = (typeof TEXTS)['de']['messages']
+
+/** „in Zeile 5“ bzw. „in den Zeilen 5, 7“ (höchstens fünf, dann „u. a.“) für Hinweise, die mehrere Zeilen betreffen. */
+function describeLines(lines: readonly number[], texts: Messages): string {
+  if (lines.length === 1) return texts.where.one(lines[0])
+  const listed = lines.slice(0, 5).join(', ')
+  return lines.length > 5 ? texts.where.severalMore(listed) : texts.where.several(listed)
+}
+
+/** Meldungen von `buildTree` (deutsch), erkannt an ihrer Form; die Form der Texte steht in `messages.build` des Bereichs. */
+const BUILD_ISSUES: readonly (readonly [RegExp, (match: RegExpExecArray, texts: Messages['build']) => string])[] = [
+  [/^ID fehlt\.$/, (_match, texts) => texts.idMissing],
+  [/^ID „(.*)“ ist doppelt vergeben\.$/, (match, texts) => texts.duplicateId(match[1])],
+  [/^Personalnummer „(.*)“ steht mehrfach auf derselben Stelle\.$/, (match, texts) => texts.personnelNumberTwice(match[1])],
+  [
+    /^Personalnummer „(.*)“ ist doppelt vergeben \(auch bei „(.*)“\)\.$/,
+    (match, texts) => texts.personnelNumberDuplicate(match[1], match[2]),
+  ],
+  [/^„(.*)“ kann nicht die eigene Führungskraft sein\.$/, (match, texts) => texts.ownManager(match[1])],
+  [/^Führungskraft „(.*)“ ist nicht vorhanden\.$/, (match, texts) => texts.managerMissing(match[1])],
+  [/^Zirkuläre Unterstellung: (.*)\.$/, (match, texts) => texts.circular(match[1])],
+]
+
+/** Meldung von `buildTree` in der Sprache der Meldungen; Deutsch und nicht erkannte Texte bleiben unverändert. */
+export function localizeBuildIssue(message: string, locale: Locale): string {
+  if (locale === 'de') return message
+  for (const [shape, translate] of BUILD_ISSUES) {
+    const match = shape.exec(message)
+    if (match) return translate(match, TEXTS[locale].messages.build)
+  }
+  return message
 }
 
 /** Führungskraft nach der Einrückung, ohne die Zeile in den Stapel aufzunehmen: die nächste weniger eingerückte darüber. */
@@ -249,16 +561,18 @@ function peekIndentManager(stack: readonly { indent: number; id: string }[], ind
  * Tabulator (hat Vorrang, weil Zellen Semikolon und Komma enthalten können), Semikolon oder Komma. Ohne
  * Kopfzeile gilt die Reihenfolge aus QUICK_INPUT_FORMAT; mit Kopfzeile ist die Reihenfolge frei. Als Kopfzeile
  * gilt die erste Zeile, wenn sie eine Spalte „ID“ oder „Personalnummer“ enthält oder mindestens zwei bekannte
- * Spalten samt „Name“.
+ * Spalten samt „Name“. Die Überschriften dürfen deutsch, englisch oder französisch sein (siehe `HEADER_ALIASES`:
+ * „Employee ID“, „Matricule“, „Job Title“, „Poste“, „Département“ …).
  *
  * Zeilen ohne ID erhalten fortlaufende IDs (P001, P002 …), die vorhandene IDs auslassen.
  *
  * Die optionale Spalte Strukturrolle (Bereichsleitung, Abteilungsleitung, Gruppenleitung, Teamleitung, Fachstruktur,
- * Vorstand) legt die Rolle nach der Kompetenzordnung fest; ohne Angabe wird sie aus dem Titel abgeleitet. Eine
- * unbekannte Angabe führt zu einem Hinweis und gilt als nicht gesetzt.
+ * Vorstand, auch englisch oder französisch) legt die Rolle nach der Kompetenzordnung fest; ohne Angabe wird sie aus dem
+ * Titel abgeleitet. Eine unbekannte Angabe führt zu einem Hinweis und gilt als nicht gesetzt.
  *
  * Die optionale Spalte FTE (auch Kapazität, Stellenanteil, Beschäftigungsgrad, Teilzeit, Teilzeitquote,
- * Arbeitszeitanteil, Prozent) nennt den Arbeitszeitanteil der Person von 0,1 bis 1,0 – „0,5“, „0.5“, „50 %“ oder „60,0 %“;
+ * Arbeitszeitanteil, Prozent, englisch „Part-time“, „Capacity“, französisch „Temps partiel“, „Capacité“) nennt den
+ * Arbeitszeitanteil der Person von 0,1 bis 1,0 – „0,5“, „0.5“, „50 %“ oder „60,0 %“;
  * ohne Angabe gilt 1,0. Eine ungültige Angabe führt zu einem Hinweis und gilt als 1,0. Die optionale Spalte
  * Stellenkapazität (nur mit Kopfzeile) nennt die Kapazität der Planstelle, wenn sie vom Standard abweicht (siehe
  * utils/occupancy.ts).
@@ -272,21 +586,18 @@ function peekIndentManager(stack: readonly { indent: number; id: string }[], ind
  * eingerückte Zeile ist der nächsten weniger eingerückten Zeile darüber unterstellt. In der Spalte steht eine
  * Stellen-ID, eine Personalnummer oder der Name der Führungskraft („Nachname, Vorname“ oder „Vorname Nachname“,
  * Titel unerheblich); in dieser Reihenfolge wird sie aufgelöst.
+ *
+ * @param locale Sprache der Fehler und Hinweise (Standard: Deutsch)
  */
-export function parseQuickInput(text: string): QuickInputResult {
-  const table = readTable(text)
+export function parseQuickInput(text: string, locale: Locale = 'de'): QuickInputResult {
+  const table = readTable(text, { locale })
   if (!('rows' in table)) return table
   // Jede fortgeführte Stelle steht im CSV „Alle Daten für HR“ zweimal (IST und SOLL): Statt einer Fehlerflut ein klarer Hinweis.
   if (table.columns.includes('state')) {
-    return { tree: [], issues: [{ line: 0, message: STATE_COLUMN_NOTICE }], warnings: [] }
+    return { tree: [], issues: [{ line: 0, message: TEXTS[locale].messages.stateColumn }], warnings: [] }
   }
-  return buildFromRows(table.rows)
+  return buildFromRows(table.rows, { locale })
 }
-
-const STATE_COLUMN_NOTICE =
-  'Die Eingabe hat eine Spalte „Zustand“ (CSV „Alle Daten für HR“): Jede fortgeführte Stelle steht darin zweimal, als IST ' +
-  'und als SOLL. Als IST-Zustand lässt sich nur eine Datei ohne diese Spalte laden. Eine von HR zurückgegebene Datei lädt ' +
-  '„Als neuen SOLL-Stand laden (HR-Rücklauf)“, sobald eine Organisation geladen ist.'
 
 /** Eine Datenzeile der Eingabe mit Zugriff auf ihre Zellen nach Spalte. */
 interface TableRow {
@@ -307,12 +618,12 @@ interface Table {
 /** Zustand einer Zeile im CSV „Alle Daten für HR“. */
 type RowState = 'ist' | 'soll' | 'removed' | 'pool1' | 'pool2'
 
-/** @returns undefined, wenn die Angabe keiner der Zustände IST, SOLL, Entfallen, Pool 1 oder Pool 2 entspricht */
+/** @returns undefined, wenn die Angabe keiner der Zustände IST, SOLL, Entfallen, Pool 1 oder Pool 2 entspricht (auch englisch und französisch) */
 function parseState(raw: string): RowState | undefined {
   const value = raw.trim().toLowerCase().replace(/\s+/g, ' ')
-  if (value === 'ist') return 'ist'
-  if (value === 'soll') return 'soll'
-  if (value === 'entfallen') return 'removed'
+  if (/^(ist|current|actuel)$/.test(value)) return 'ist'
+  if (/^(soll|target|cible)$/.test(value)) return 'soll'
+  if (/^(entfallen|removed|supprim[ée]e?)$/.test(value)) return 'removed'
   if (/^pool ?1\b/.test(value)) return 'pool1'
   if (/^pool ?2\b/.test(value)) return 'pool2'
   return undefined
@@ -324,6 +635,8 @@ const FORMULA_GUARD = /^'(?=[=+\-@\t\r])/
 interface ReadOptions {
   /** Zeilen aus lauter leeren Zellen überspringen und das Hochkomma des Formelschutzes entfernen (HR-Rücklauf) */
   fromExport?: boolean
+  /** Sprache der Meldungen (Standard: Deutsch) */
+  locale?: Locale
 }
 
 /**
@@ -337,7 +650,7 @@ function readTable(text: string, options: ReadOptions = {}): Table | QuickInputR
     .map((raw, index) => ({ raw, line: index + 1 }))
     .filter(({ raw }) => raw.trim() !== '' && !raw.trim().startsWith('#'))
   if (content.length === 0) {
-    return { tree: [], issues: [{ line: 0, message: 'Keine Daten eingegeben.' }], warnings: [] }
+    return { tree: [], issues: [{ line: 0, message: TEXTS[options.locale ?? 'de'].messages.noData }], warnings: [] }
   }
 
   const delimiter = detectDelimiter(content.map(({ raw }) => raw))
@@ -348,7 +661,7 @@ function readTable(text: string, options: ReadOptions = {}): Table | QuickInputR
   // Bei Tabulator-Trennung gehören führende und nachgestellte Tabulatoren zu leeren Spalten der Kopfzeile.
   const headerLine = delimiter === '\t' ? content[0].raw.replace(/^ +| +$/g, '') : content[0].raw.trim()
   const headerTexts = splitCells(headerLine, delimiter)
-  const headerCells = headerTexts.map(headerColumn)
+  const headerCells = headerColumns(headerTexts)
   const recognized = headerCells.filter((column) => column !== undefined).length
   const hasHeader =
     headerCells.includes('id') ||
@@ -393,6 +706,8 @@ interface BuildExtras {
    * die Bezeichnung ohnehin ergibt, gilt als nicht ausdrücklich gesetzt (sie wird weiter aus dem Titel abgeleitet).
    */
   dropDerivedRoles?: boolean
+  /** Sprache der Meldungen (Standard: Deutsch) */
+  locale?: Locale
 }
 
 /**
@@ -400,7 +715,8 @@ interface BuildExtras {
  * den Baum aufbauen (siehe `parseQuickInput`).
  */
 function buildFromRows(rows: readonly TableRow[], extras: BuildExtras = {}): QuickInputResult {
-  const { proposals, dropDerivedRoles = false } = extras
+  const { proposals, dropDerivedRoles = false, locale = 'de' } = extras
+  const texts = TEXTS[locale].messages
   const issues: QuickInputIssue[] = []
   const warnings: QuickInputIssue[] = []
 
@@ -439,14 +755,14 @@ function buildFromRows(rows: readonly TableRow[], extras: BuildExtras = {}): Qui
     const location = normalizeLocation(rawLocation)
     const grade = parseGrade(cell('grade'))
     const isInternal = parseInternal(cell('type'), location)
-    if (location === '') issues.push({ line, message: 'Standort fehlt.' })
+    if (location === '') issues.push({ line, message: texts.locationMissing })
     else if (!isKnownLocation(location)) {
       const entry = unknownLocations.get(location) ?? { label: rawLocation, lines: [] }
       entry.lines.push(line)
       unknownLocations.set(location, entry)
     }
-    if (grade === undefined) issues.push({ line, message: `Grade „${cell('grade')}“ ist keine Zahl.` })
-    if (isInternal === undefined) issues.push({ line, message: `„${cell('type')}“ ist weder INT noch EXT.` })
+    if (grade === undefined) issues.push({ line, message: texts.gradeInvalid(cell('grade')) })
+    if (isInternal === undefined) issues.push({ line, message: texts.typeInvalid(cell('type')) })
 
     const rawRole = cell('structureRole')
     const parsedRole = parseStructureRole(rawRole)
@@ -543,40 +859,26 @@ function buildFromRows(rows: readonly TableRow[], extras: BuildExtras = {}): Qui
   }
 
   for (const { label, lines } of unknownLocations.values()) {
-    warnings.push({
-      line: lines[0],
-      message: `Standort „${label}“ in ${describeLines(lines)} ist unbekannt und begründet keine BR-Zuständigkeit.`,
-    })
+    warnings.push({ line: lines[0], message: texts.unknownLocation(label, describeLines(lines, texts)) })
   }
   for (const { label, lines } of unknownRoles.values()) {
-    warnings.push({
-      line: lines[0],
-      message: `Strukturrolle „${label}“ in ${describeLines(lines)} ist unbekannt und wird aus der Stellenbezeichnung abgeleitet.`,
-    })
+    warnings.push({ line: lines[0], message: texts.unknownRole(label, describeLines(lines, texts)) })
   }
+  const shareRange = [formatFteFor(FTE_MIN, locale), formatFteFor(FTE_MAX, locale)] as const
   for (const { label, lines } of invalidFte.values()) {
-    warnings.push({
-      line: lines[0],
-      message:
-        `FTE „${label}“ in ${describeLines(lines)} ist ungültig (zulässig: ${formatFte(FTE_MIN)} bis ${formatFte(FTE_MAX)}, ` +
-        'z. B. „0,5“ oder „50 %“) und wird als 1,0 gewertet.',
-    })
+    warnings.push({ line: lines[0], message: texts.invalidFte(label, describeLines(lines, texts), ...shareRange) })
   }
   for (const { label, lines } of invalidCapacity.values()) {
-    warnings.push({
-      line: lines[0],
-      message:
-        `Stellenkapazität „${label}“ in ${describeLines(lines)} ist ungültig (zulässig: ${formatFte(FTE_MIN)} bis ` +
-        `${formatFte(FTE_MAX)}) und wird ignoriert.`,
-    })
+    warnings.push({ line: lines[0], message: texts.invalidCapacity(label, describeLines(lines, texts), ...shareRange) })
   }
   if (sharedLines.size > 0) {
-    const listed = [...sharedLines].slice(0, 5).map(([id, lines]) => `${id} (Zeilen ${lines.join(', ')})`)
+    const listed = [...sharedLines]
+      .slice(0, 5)
+      .map(([id, lines]) => texts.sharedEntry(id, lines.join(', ')))
+      .join(', ')
     warnings.push({
       line: [...sharedLines.values()][0][0],
-      message:
-        'Zeilen mit derselben Stellen-ID und gleichen Stellenangaben, aber verschiedenen Personen wurden zu einer Stelle ' +
-        `mit mehreren Besetzungen (n:1) zusammengefasst: ${listed.join(', ')}${sharedLines.size > 5 ? ' u. a.' : ''}.`,
+      message: sharedLines.size > 5 ? texts.sharedMore(listed) : texts.shared(listed),
     })
     // Fehlt der Arbeitszeitanteil, ergeben mehrere Vollzeit-Besetzungen mehr als die Kapazität der Stelle.
     for (const [id, lines] of sharedLines) {
@@ -586,17 +888,14 @@ function buildFromRows(rows: readonly TableRow[], extras: BuildExtras = {}): Qui
       if (occupied > capacity) {
         warnings.push({
           line: lines[0],
-          message:
-            `Stelle „${id}“ (Zeilen ${lines.join(', ')}): Die Besetzungen ergeben zusammen ${formatFte(occupied)} FTE ` +
-            `und überschreiten die Kapazität von ${formatFte(capacity)} FTE. Bitte die Spalte FTE bzw. den ` +
-            'Arbeitszeitanteil prüfen.',
+          message: texts.overCapacity(id, lines.join(', '), formatFteFor(occupied, locale), formatFteFor(capacity, locale)),
         })
       }
     }
   }
 
   if (records.length === 0) {
-    return { tree: [], issues: [{ line: 0, message: 'Die Eingabe enthält nur eine Kopfzeile.' }], warnings }
+    return { tree: [], issues: [{ line: 0, message: texts.onlyHeader }], warnings }
   }
 
   // Eine Angabe in der Spalte Manager-ID gilt zuerst als Stellen-ID, dann als Personalnummer, zuletzt als Name.
@@ -614,10 +913,7 @@ function buildFromRows(rows: readonly TableRow[], extras: BuildExtras = {}): Qui
     } else {
       const matches = byPersonnelNumber.get(normalizePersonnelNumber(reference)) ?? byName.get(nameKey(reference)) ?? []
       if (matches.length > 1) {
-        issues.push({
-          line: recordLines[index],
-          message: `Führungskraft „${reference}“ ist nicht eindeutig (${matches.join(', ')}). Bitte Stellen-ID oder Personalnummer angeben.`,
-        })
+        issues.push({ line: recordLines[index], message: texts.managerAmbiguous(reference, matches.join(', ')) })
       }
       // Ohne Treffer meldet buildTree, dass die Führungskraft nicht vorhanden ist.
       record.managerId = matches.length === 1 ? matches[0] : matches.length === 0 ? reference : null
@@ -633,7 +929,9 @@ function buildFromRows(rows: readonly TableRow[], extras: BuildExtras = {}): Qui
 
   // Doppelte IDs und Personalnummern sowie fehlerhafte Unterstellungen werden zusammen mit den Zellfehlern gemeldet.
   const built = buildTree(records)
-  for (const issue of built.issues) issues.push({ line: recordLines[issue.index], message: issue.message })
+  for (const issue of built.issues) {
+    issues.push({ line: recordLines[issue.index], message: localizeBuildIssue(issue.message, locale) })
+  }
   issues.sort((a, b) => a.line - b.line)
   return { tree: issues.length > 0 ? [] : built.tree, issues, warnings }
 }
@@ -657,8 +955,6 @@ export interface SollReturnResult {
   counts?: { soll: number; pool1: number; pool2: number; ist: number; removed: number }
 }
 
-const STATE_NAMES = 'IST, SOLL, Entfallen, Pool 1 oder Pool 2'
-
 /** Zielstelle einer Person in Pool 2, z. B. „Zielstelle ZV05“ in „Zielstelle ZV05 / Vorschlag für Stelle ZV07“. */
 const TARGET_PATTERN = /Zielstelle\s+([^\s/]+)/i
 
@@ -666,7 +962,7 @@ const TARGET_PATTERN = /Zielstelle\s+([^\s/]+)/i
  * Besetzungsvorschläge aus der Spalte „Vorgeschlagene Besetzung (§ 613a)“: „Anna Beispiel [b20001] · 60 % / Berta Muster ·
  * 40 %“. Ohne Anteil gilt 1,0. Unlesbare Teile erscheinen als Hinweis und entfallen.
  */
-function parseProposals(raw: string, line: number, warnings: QuickInputIssue[]): PositionOccupant[] {
+function parseProposals(raw: string, line: number, warnings: QuickInputIssue[], texts: Messages): PositionOccupant[] {
   const result: PositionOccupant[] = []
   for (const part of raw.split(/\s+\/\s+/).map((entry) => entry.trim()).filter((entry) => entry !== '')) {
     const match = /^(.*?)(?:\s*\[([^\]]+)\])?(?:\s*·\s*(\d+(?:[.,]\d+)?)\s*%)?$/.exec(part)
@@ -680,10 +976,7 @@ function parseProposals(raw: string, line: number, warnings: QuickInputIssue[]):
       isInternal: true,
     }
     if (!hasOccupantIdentity(person) || !isValidFte(share)) {
-      warnings.push({
-        line,
-        message: `Besetzungsvorschlag „${part}“ ist nicht lesbar und wird ignoriert (Form: Name [Personalnummer] · 60 %).`,
-      })
+      warnings.push({ line, message: texts.proposalUnreadable(part) })
       continue
     }
     result.push(person)
@@ -716,12 +1009,19 @@ function parsePoolStatus(raw: string): { consent: TransferConsent; objected: boo
  * - Spalten wie „BetrVG-Befunde“ und „Governance-Hinweise“ bleiben unbeachtet; ein Hochkomma, das der Export vor „=“, „+“,
  *   „-“ und „@“ gesetzt hat, entfällt.
  * Ohne Spalte „Zustand“ wird die gesamte Eingabe wie die Schnelleingabe gelesen und ist der neue SOLL-Stand; der Pool bleibt.
+ * Die Überschriften der Spalten dürfen wie bei der Schnelleingabe deutsch, englisch oder französisch sein; `options.locale`
+ * ist die Sprache der Fehler und Hinweise (Standard: Deutsch).
  */
-export function parseSollReturnInput(text: string, options: { existingPool?: readonly PoolPerson[] } = {}): SollReturnResult {
-  const table = readTable(text, { fromExport: true })
+export function parseSollReturnInput(
+  text: string,
+  options: { existingPool?: readonly PoolPerson[]; locale?: Locale } = {},
+): SollReturnResult {
+  const locale = options.locale ?? 'de'
+  const texts = TEXTS[locale].messages
+  const table = readTable(text, { fromExport: true, locale })
   if (!('rows' in table)) return { soll: [], issues: table.issues, warnings: table.warnings }
   if (!table.columns.includes('state')) {
-    const result = buildFromRows(table.rows, { dropDerivedRoles: true })
+    const result = buildFromRows(table.rows, { dropDerivedRoles: true, locale })
     return { soll: result.tree, issues: result.issues, warnings: result.warnings }
   }
 
@@ -750,9 +1050,9 @@ export function parseSollReturnInput(text: string, options: { existingPool?: rea
 
     // Die Zeile „Teilvakanz“ ist keine Person; ihr Besetzungsvorschlag gehört an die Stelle. Dasselbe gilt für eine Vakanz.
     const name = row.cell('name').trim()
-    const partial = /^teilvakanz$/i.test(name)
+    const partial = /^(?:teilvakanz|part[- ]vacancy|partial vacancy|vacance partielle)$/i.test(name)
     if (partial || name === '' || isVacancyMarker(name)) {
-      const suggested = parseProposals(row.cell('proposal'), row.line, warnings)
+      const suggested = parseProposals(row.cell('proposal'), row.line, warnings, texts)
       if (suggested.length > 0) proposals.set(row.cell('id'), [...(proposals.get(row.cell('id')) ?? []), ...suggested])
     }
     if (!partial) sollRows.push(row)
@@ -760,29 +1060,28 @@ export function parseSollReturnInput(text: string, options: { existingPool?: rea
   counts.soll = sollRows.length
 
   for (const { label, lines } of unknownStates.values()) {
-    issues.push({ line: lines[0], message: `Zustand „${label}“ in ${describeLines(lines)} ist unbekannt (erlaubt: ${STATE_NAMES}).` })
+    issues.push({ line: lines[0], message: texts.stateUnknown(label, describeLines(lines, texts)) })
   }
   if (missingStates.length > 0) {
-    warnings.push({
-      line: missingStates[0],
-      message: `Der Zustand fehlt in ${describeLines(missingStates)}; die Zeilen gelten als SOLL.`,
-    })
+    warnings.push({ line: missingStates[0], message: texts.stateMissing(describeLines(missingStates, texts)) })
   }
   if (sollRows.length === 0 && issues.length === 0) {
-    issues.push({ line: 0, message: 'Die Eingabe enthält keine Zeile mit dem Zustand „SOLL“: Es gibt keinen neuen SOLL-Stand zu laden.' })
+    issues.push({ line: 0, message: texts.noSoll })
   }
 
   const built: QuickInputResult =
-    sollRows.length > 0 ? buildFromRows(sollRows, { proposals, dropDerivedRoles: true }) : { tree: [], issues: [], warnings: [] }
+    sollRows.length > 0
+      ? buildFromRows(sollRows, { proposals, dropDerivedRoles: true, locale })
+      : { tree: [], issues: [], warnings: [] }
   issues.push(...built.issues)
   warnings.push(...built.warnings)
 
   const pool: PoolPerson[] = []
   for (const { row, transfer } of poolRows) {
-    const person = poolPersonFromRow(row, transfer, issues)
+    const person = poolPersonFromRow(row, transfer, issues, texts)
     if (person === undefined) continue
     if (pool.some((other) => sameOccupantPerson(other, person))) {
-      warnings.push({ line: row.line, message: `${person.name || person.personnelNumber} steht mehrfach im Pool; die erste Zeile gilt.` })
+      warnings.push({ line: row.line, message: texts.poolDuplicate(person.name || person.personnelNumber || '') })
       continue
     }
     const known = options.existingPool?.find((other) => sameOccupantPerson(other, person))
@@ -794,7 +1093,12 @@ export function parseSollReturnInput(text: string, options: { existingPool?: rea
 }
 
 /** Person im Pool aus einer Zeile „Pool 1“ bzw. „Pool 2“; `undefined` (mit Fehler in `issues`), wenn sie nicht erkennbar ist. */
-function poolPersonFromRow(row: TableRow, transfer: boolean, issues: QuickInputIssue[]): PoolPerson | undefined {
+function poolPersonFromRow(
+  row: TableRow,
+  transfer: boolean,
+  issues: QuickInputIssue[],
+  texts: Messages,
+): PoolPerson | undefined {
   const line = row.line
   const rawNumber = row.cell('personnelNumber')
   const personnelNumber = isVacancyMarker(rawNumber) ? '' : rawNumber
@@ -802,14 +1106,14 @@ function poolPersonFromRow(row: TableRow, transfer: boolean, issues: QuickInputI
   // Ohne Namen nennt der Export die Personalnummer im Namensfeld.
   const name = isVacancyMarker(rawName) || (personnelNumber !== '' && rawName.toUpperCase() === personnelNumber.toUpperCase()) ? '' : rawName
   if (name === '' && personnelNumber === '') {
-    issues.push({ line, message: 'Person im Pool: Name oder Personalnummer fehlt.' })
+    issues.push({ line, message: texts.poolPersonMissing })
     return undefined
   }
   const location = normalizeLocation(row.cell('location'))
   const grade = parseGrade(row.cell('grade'))
   const isInternal = parseInternal(row.cell('type'), location)
-  if (grade === undefined) issues.push({ line, message: `Grade „${row.cell('grade')}“ ist keine Zahl.` })
-  if (isInternal === undefined) issues.push({ line, message: `„${row.cell('type')}“ ist weder INT noch EXT.` })
+  if (grade === undefined) issues.push({ line, message: texts.gradeInvalid(row.cell('grade')) })
+  if (isInternal === undefined) issues.push({ line, message: texts.typeInvalid(row.cell('type')) })
 
   const share = parseFteText(row.cell('fte'))
   const fte = typeof share === 'number' ? normalizeFte(share) : undefined
@@ -833,11 +1137,11 @@ function poolPersonFromRow(row: TableRow, transfer: boolean, issues: QuickInputI
   }
 }
 
-/** Fasst Import-Warnungen für eine Meldung zusammen: die ersten drei im Wortlaut, der Rest als Anzahl. */
-export function summarizeWarnings(warnings: readonly QuickInputIssue[]): string {
+/** Fasst Import-Warnungen für eine Meldung zusammen: die ersten drei im Wortlaut, der Rest als Anzahl (in der Sprache `locale`). */
+export function summarizeWarnings(warnings: readonly QuickInputIssue[], locale: Locale = 'de'): string {
   const shown = warnings.slice(0, 3).map(({ message }) => message)
   const rest = warnings.length - shown.length
-  return [...shown, ...(rest > 0 ? [`… und ${rest} weitere Hinweise.`] : [])].join(' ')
+  return [...shown, ...(rest > 0 ? [TEXTS[locale].messages.moreNotes(rest)] : [])].join(' ')
 }
 
 /** Dekodiert eine hochgeladene Textdatei: UTF-8, ersatzweise Windows-1252 (Excel-CSV-Export). */

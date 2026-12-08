@@ -6,16 +6,21 @@ import type {
   OrgTree,
   StructureRole,
 } from '../types.ts'
+import { TEXTS } from '../i18n/areas/governance.ts'
+import { formatFteFor, formatPercentFor } from '../i18n/format.ts'
+import type { Locale } from '../i18n/locale.ts'
 import { nodeLabel, positionName } from './findingText.ts'
-import { formatFte, formatPercent, sumFte } from './fte.ts'
+import { sumFte } from './fte.ts'
 import { getNodeOccupants, occupancyOf, positionCapacityOf } from './occupancy.ts'
-import { LEADERSHIP_LEVELS, STRUCTURE_ROLE_LABELS, structureRoleOf } from './structureRole.ts'
+import { LEADERSHIP_LEVELS, structureRoleOf } from './structureRole.ts'
 import { effectiveDepartments, flattenTree, indexTree } from './tree.ts'
 
 /**
  * Prüfung des SOLL-Zustands und der geplanten Änderungen gegen die bankinterne Kompetenzordnung. Die Befunde sind
  * Warnungen oder Hinweise für die Sitzung: Sie sperren weder Bearbeiten und Drag & Drop noch Exporte und ersetzen keine
- * Prüfung durch Human Resources bzw. Organisation. Jeder Befund nennt seine Fundstelle in eckigen Klammern.
+ * Prüfung durch Human Resources bzw. Organisation. Jeder Befund nennt seine Fundstelle in eckigen Klammern. Die Texte der
+ * Befunde stehen in `i18n/areas/governance.ts` in Deutsch, Englisch und Französisch; die Beschlussvorlage und alle anderen
+ * Dokumente verwenden immer die deutschen.
  *
  * Die Regeln stehen bewusst gesammelt in dieser Datei, damit sie bei einer neuen Fassung der Kompetenzordnung an einer
  * Stelle angepasst oder entfernt werden können. Fundstellen nennen nur Ziffer und Absatz: Klarnamen, Dokumentnummer,
@@ -49,28 +54,48 @@ export const MARISK_THRESHOLD = 5
 /** Ab diesem Grade gilt eine Stelle als außertariflich (AT). */
 export const AT_MIN_GRADE = 9
 
-/** Fundstellen und Gewicht der Regeln. Der Befund hängt die Fundstelle in eckigen Klammern an seinen Text. */
+const GERMAN = TEXTS.de
+
+/**
+ * Gewicht und Fundstellen (deutsch) der Regeln. Der Befund hängt die Fundstelle in eckigen Klammern an seinen Text; in
+ * einer anderen Sprache nennt er die Fundstelle dieser Sprache (siehe `i18n/areas/governance.ts`).
+ */
 export const GOVERNANCE_RULES: Readonly<Record<GovernanceRuleId, { severity: GovernanceSeverity; source: string }>> = {
-  LEITUNGSSPANNE_KRITISCH: { severity: 'warning', source: 'Ziff. 5.2.3 Kompetenzordnung' },
-  LEITUNGSSPANNE_ERHOEHT: { severity: 'warning', source: 'Ziff. 5.2.3 Kompetenzordnung' },
-  LEITUNGSSPANNE_GERING: { severity: 'info', source: 'Ziff. 5.2.3 Kompetenzordnung' },
-  FUEHRUNGSEBENEN: { severity: 'warning', source: 'Ziff. 5.2.1 Kompetenzordnung' },
-  BERICHTSLINIE_TEAMLEITUNG: { severity: 'warning', source: 'Ziff. 5.2.1 & 5.2.5 Kompetenzordnung' },
-  BERICHTSLINIE_GLEICHE_STUFE: { severity: 'warning', source: 'Ziff. 5.2.4 Kompetenzordnung' },
-  BERICHTSLINIE_FACHSTRUKTUR: { severity: 'warning', source: 'Ziff. 5.2.4 Kompetenzordnung' },
-  BERICHTSLINIE_REIHENFOLGE: { severity: 'warning', source: 'Ziff. 5.2.1 Kompetenzordnung' },
-  BERICHTSLINIE_EBENE: { severity: 'warning', source: 'Ziff. 5.2.1 Kompetenzordnung' },
-  STELLENKAPAZITAET: { severity: 'warning', source: 'Ziff. 6 Kompetenzordnung' },
-  GRADING_COMMITTEE: { severity: 'info', source: 'Ziff. 5.1 Abs. 10 Kompetenzordnung & BV Grading' },
-  PLANSTELLENMEHRUNG: { severity: 'info', source: 'Ziff. 5.1 Abs. 3 Kompetenzordnung' },
-  MARISK: { severity: 'info', source: 'Ziff. 5.1 Abs. 5 Kompetenzordnung' },
+  LEITUNGSSPANNE_KRITISCH: { severity: 'warning', source: GERMAN.sources.LEITUNGSSPANNE_KRITISCH },
+  LEITUNGSSPANNE_ERHOEHT: { severity: 'warning', source: GERMAN.sources.LEITUNGSSPANNE_ERHOEHT },
+  LEITUNGSSPANNE_GERING: { severity: 'info', source: GERMAN.sources.LEITUNGSSPANNE_GERING },
+  FUEHRUNGSEBENEN: { severity: 'warning', source: GERMAN.sources.FUEHRUNGSEBENEN },
+  BERICHTSLINIE_TEAMLEITUNG: { severity: 'warning', source: GERMAN.sources.BERICHTSLINIE_TEAMLEITUNG },
+  BERICHTSLINIE_GLEICHE_STUFE: { severity: 'warning', source: GERMAN.sources.BERICHTSLINIE_GLEICHE_STUFE },
+  BERICHTSLINIE_FACHSTRUKTUR: { severity: 'warning', source: GERMAN.sources.BERICHTSLINIE_FACHSTRUKTUR },
+  BERICHTSLINIE_REIHENFOLGE: { severity: 'warning', source: GERMAN.sources.BERICHTSLINIE_REIHENFOLGE },
+  BERICHTSLINIE_EBENE: { severity: 'warning', source: GERMAN.sources.BERICHTSLINIE_EBENE },
+  STELLENKAPAZITAET: { severity: 'warning', source: GERMAN.sources.STELLENKAPAZITAET },
+  GRADING_COMMITTEE: { severity: 'info', source: GERMAN.sources.GRADING_COMMITTEE },
+  PLANSTELLENMEHRUNG: { severity: 'info', source: GERMAN.sources.PLANSTELLENMEHRUNG },
+  MARISK: { severity: 'info', source: GERMAN.sources.MARISK },
 }
 
-export const SEVERITY_LABELS: Readonly<Record<GovernanceSeverity, string>> = { warning: 'Warnung', info: 'Hinweis' }
+/** Bezeichnungen des Gewichts (deutsch); `severityLabel` liefert sie in der Sprache der Oberfläche. */
+export const SEVERITY_LABELS: Readonly<Record<GovernanceSeverity, string>> = GERMAN.severity
+
+/** Bezeichnung des Gewichts eines Befunds („Warnung“, „Hinweis“) in der Sprache. */
+export function severityLabel(severity: GovernanceSeverity, locale: Locale = 'de'): string {
+  return TEXTS[locale].severity[severity]
+}
+
+/** Bezeichnung des Gewichts mit Doppelpunkt vor dem Befundtext; im Französischen steht davor ein geschütztes Leerzeichen. */
+export function severityPrefix(severity: GovernanceSeverity, locale: Locale = 'de'): string {
+  return `${severityLabel(severity, locale)}${locale === 'fr' ? '\u00A0' : ''}:`
+}
 
 /** Rückmeldung nach dem Umhängen oder Bearbeiten, wenn die Strukturrolle nicht zur neuen Führungsebene passt. */
-export const LEVEL_MISFIT_NOTICE =
-  'Hinweis: Strukturrolle passt nicht zur neuen Führungsebene – ggf. im Dialog anpassen oder als Governance-Verstoß prüfen.'
+export const LEVEL_MISFIT_NOTICE = GERMAN.levelMisfitNotice
+
+/** Die Rückmeldung `LEVEL_MISFIT_NOTICE` in der Sprache der Oberfläche. */
+export function levelMisfitNotice(locale: Locale = 'de'): string {
+  return TEXTS[locale].levelMisfitNotice
+}
 
 /**
  * Ohne bekannte Strukturrolle: Teams und Sachgebiete beschränken sich auf fachliche Führung und bilden keine
@@ -104,9 +129,10 @@ function roleLevel(node: EmployeeNode): number | undefined {
   return role === undefined ? undefined : LEADERSHIP_LEVELS[role]
 }
 
-function roleLabel(node: EmployeeNode): string {
+function roleLabel(node: EmployeeNode, locale: Locale): string {
   const role = structureRoleOf(node)
-  return role === undefined ? 'Stelle' : STRUCTURE_ROLE_LABELS[role]
+  const texts = TEXTS[locale]
+  return role === undefined ? texts.unknownRole : texts.roles[role]
 }
 
 /** Interne Köpfe einer Stelle: eine vakante interne Stelle zählt als einer, sonst jede interne Person. */
@@ -139,8 +165,9 @@ function spanFte(node: EmployeeNode): number {
  * Umfang der Leitungsspanne im Befundtext: „16 Mitarbeiter“; ist Teilzeit im Spiel, zusätzlich die FTE:
  * „16 Mitarbeitende (12,4 FTE)“.
  */
-function staffText(heads: number, fte: number): string {
-  return fte === heads ? `${heads} Mitarbeiter` : `${heads} Mitarbeitende (${formatFte(fte)} FTE)`
+function staffText(heads: number, fte: number, locale: Locale): string {
+  const texts = TEXTS[locale].staff
+  return fte === heads ? texts.heads(heads) : texts.headsWithFte(heads, formatFteFor(fte, locale))
 }
 
 function involvesBr(...nodes: readonly (EmployeeNode | undefined)[]): boolean {
@@ -152,8 +179,10 @@ function createFinding(
   message: string,
   nodeIds: string[],
   brRelevant: boolean,
+  locale: Locale,
 ): GovernanceFinding {
-  const { severity, source } = GOVERNANCE_RULES[rule]
+  const { severity } = GOVERNANCE_RULES[rule]
+  const source = TEXTS[locale].sources[rule]
   return { rule, severity, nodeIds, brRelevant, text: `${message} [${source}].`, source }
 }
 
@@ -189,10 +218,12 @@ function checkSpans(
   newNodes: readonly EmployeeNode[],
   oldById: ReadonlyMap<string, EmployeeNode>,
   departments: ReadonlyMap<string, string>,
+  locale: Locale,
 ): GovernanceFinding[] {
   const critical: GovernanceFinding[] = []
   const elevated: GovernanceFinding[] = []
   const low: GovernanceFinding[] = []
+  const texts = TEXTS[locale].rules
 
   for (const node of newNodes) {
     // Vorstand, Team-/Sachgebietsleitung und Fachstruktur führen nicht disziplinarisch: Die Regel-Leitungsspanne gilt
@@ -207,8 +238,8 @@ function checkSpans(
     const grewOrNew = previous === undefined || current > previous
     const shrankOrNew = previous === undefined || current < previous
     const involved = involvesBr(node, old)
-    const label = nodeLabel(node)
-    const staff = staffText(current, spanFte(node))
+    const label = nodeLabel(node, locale)
+    const staff = staffText(current, spanFte(node), locale)
     const unit = `${node.title} ${departments.get(node.id) ?? ''}`
 
     if (current > SPAN.maximum) {
@@ -216,10 +247,10 @@ function checkSpans(
         critical.push(
           createFinding(
             'LEITUNGSSPANNE_KRITISCH',
-            `Kritische Leitungsspanne: ${label} führt ${staff} ` +
-              `(Zulässige Höchstspanne für ausführende Einheiten beträgt max. ${SPAN.maximum})`,
+            texts.spanCritical(label, staff, SPAN.maximum),
             [node.id],
             involved,
+            locale,
           ),
         )
       }
@@ -228,10 +259,10 @@ function checkSpans(
         elevated.push(
           createFinding(
             'LEITUNGSSPANNE_ERHOEHT',
-            `Leitungsspanne erhöht: ${label} führt ${staff} ` +
-              `(Regelspanne beträgt ${SPAN.regular}, in Stäben/Zentralbereichen ${SPAN.minimum} bis ${SPAN.regular})`,
+            texts.spanElevated(label, staff, SPAN.regular, SPAN.minimum),
             [node.id],
             involved,
+            locale,
           ),
         )
       }
@@ -240,10 +271,10 @@ function checkSpans(
         low.push(
           createFinding(
             'LEITUNGSSPANNE_GERING',
-            `Geringe Leitungsspanne: ${label} führt nur ${staff} ` +
-              `(Mindestspanne in der Regel ${SPAN.minimum} Mitarbeiter, außer Spezialisten-/Stabseinheiten)`,
+            texts.spanLow(label, staff, SPAN.minimum),
             [node.id],
             involved,
+            locale,
           ),
         )
       }
@@ -257,6 +288,7 @@ function checkLeadershipLevels(
   oldTree: OrgTree,
   newTree: OrgTree,
   oldById: ReadonlyMap<string, EmployeeNode>,
+  locale: Locale,
 ): GovernanceFinding[] {
   const found: GovernanceFinding[] = []
   const oldLevels = leadershipLevels(oldTree)
@@ -272,10 +304,10 @@ function checkLeadershipLevels(
         found.push(
           createFinding(
             'FUEHRUNGSEBENEN',
-            `Zu viele Führungsebenen: Stelle ${nodeLabel(node)} liegt auf Ebene ${level} unter Vorstand ` +
-              `(Maximal ${MAX_LEADERSHIP_LEVELS} disziplinarisch-fachliche Führungsebenen zulässig)`,
+            TEXTS[locale].rules.levels(nodeLabel(node, locale), level, MAX_LEADERSHIP_LEVELS),
             [node.id],
             involvesBr(node, oldById.get(node.id)),
+            locale,
           ),
         )
       }
@@ -298,6 +330,7 @@ function checkRoleLeads(
   describe: (node: EmployeeNode) => string,
   newNodes: readonly EmployeeNode[],
   oldById: ReadonlyMap<string, EmployeeNode>,
+  locale: Locale,
 ): GovernanceFinding[] {
   const found: GovernanceFinding[] = []
   for (const node of newNodes) {
@@ -306,7 +339,7 @@ function checkRoleLeads(
     const previous = old !== undefined && structureRoleOf(old) === role ? span(old) : 0
     const current = span(node)
     if (current === 0 || current <= previous) continue
-    found.push(createFinding(rule, describe(node), [node.id], involvesBr(node, old)))
+    found.push(createFinding(rule, describe(node), [node.id], involvesBr(node, old), locale))
   }
   return found
 }
@@ -322,6 +355,7 @@ function checkLines(
   newNodes: readonly EmployeeNode[],
   oldById: ReadonlyMap<string, EmployeeNode>,
   newById: ReadonlyMap<string, EmployeeNode>,
+  locale: Locale,
 ): GovernanceFinding[] {
   const found: GovernanceFinding[] = []
   for (const node of newNodes) {
@@ -330,7 +364,7 @@ function checkLines(
     const old = oldById.get(node.id)
     const oldManager = old && old.managerId !== null ? oldById.get(old.managerId) : undefined
     if (old && oldManager && old.managerId === node.managerId && violates(old, oldManager)) continue
-    found.push(createFinding(rule, describe(node, manager), [node.id, manager.id], involvesBr(node, manager, old)))
+    found.push(createFinding(rule, describe(node, manager), [node.id, manager.id], involvesBr(node, manager, old), locale))
   }
   return found
 }
@@ -366,17 +400,22 @@ function reportsAgainstOrder(node: EmployeeNode, manager: EmployeeNode): boolean
  * eigene Regeln (`reportsToSameLevel`, `reportsAgainstOrder`).
  */
 const LEVEL_FIT: Readonly<
-  Partial<Record<StructureRole, { skipping: readonly StructureRole[]; expected: StructureRole; manager: string }>>
+  Partial<
+    Record<
+      StructureRole,
+      { skipping: readonly StructureRole[]; expected: StructureRole; manager: 'vorstand' | 'bereichsleitung' }
+    >
+  >
 > = {
   vorstand: {
     skipping: ['abteilungsleitung', 'gruppenleitung', 'teamleitung'],
     expected: 'bereichsleitung',
-    manager: 'einem Vorstand',
+    manager: 'vorstand',
   },
   bereichsleitung: {
     skipping: ['gruppenleitung', 'teamleitung'],
     expected: 'abteilungsleitung',
-    manager: 'einer Bereichsleitung',
+    manager: 'bereichsleitung',
   },
 }
 
@@ -384,17 +423,26 @@ const LEVEL_FIT: Readonly<
  * Befundtext, wenn die Rolle der Stelle eine Ebene unter ihrer Führungskraft überspringt (`LEVEL_FIT`); sonst
  * `undefined`. Ist eine der beiden Rollen unbekannt, wird nichts gemeldet.
  */
-function skippedLevelText(node: EmployeeNode, manager: EmployeeNode): string | undefined {
+function skippedLevelText(node: EmployeeNode, manager: EmployeeNode, locale: Locale): string | undefined {
   const role = structureRoleOf(node)
   const managerRole = structureRoleOf(manager)
   if (role === undefined || managerRole === undefined) return undefined
   const fit = LEVEL_FIT[managerRole]
   if (!fit?.skipping.includes(role)) return undefined
-  const roleName = role === 'teamleitung' ? 'Teamleitung' : STRUCTURE_ROLE_LABELS[role]
-  return (
-    `Unpassende Hierarchiestufe: ${positionName(node)} (Rolle: ${roleName}) kann nicht direkt unter ${fit.manager} ` +
-    `geführt werden (erwartete Ebene: ${STRUCTURE_ROLE_LABELS[fit.expected]})`
+  const texts = TEXTS[locale]
+  const roleName = role === 'teamleitung' ? texts.teamLeadShort : texts.roles[role]
+  return texts.rules.skippedLevel(
+    positionName(node, locale),
+    roleName,
+    texts.fitManager[fit.manager],
+    texts.roles[fit.expected],
   )
+}
+
+/** Prozentangabe der Sprache; im Französischen mit geschütztem Leerzeichen vor dem Prozentzeichen. */
+function percentText(value: number, locale: Locale): string {
+  const text = formatPercentFor(value, locale)
+  return locale === 'fr' ? text.replace(' ', '\u00A0') : text
 }
 
 /**
@@ -404,6 +452,7 @@ function skippedLevelText(node: EmployeeNode, manager: EmployeeNode): string | u
 function checkCapacity(
   newNodes: readonly EmployeeNode[],
   oldById: ReadonlyMap<string, EmployeeNode>,
+  locale: Locale,
 ): GovernanceFinding[] {
   const found: GovernanceFinding[] = []
   for (const node of newNodes) {
@@ -413,10 +462,15 @@ function checkCapacity(
     found.push(
       createFinding(
         'STELLENKAPAZITAET',
-        `Stellenkapazität überschritten: ${nodeLabel(node)} ist mit ${formatFte(occupiedFte)} FTE ` +
-          `(${formatPercent(occupiedFte)}) belegt. Max. Kapazität beträgt ${formatFte(capacity)} FTE`,
+        TEXTS[locale].rules.capacity(
+          nodeLabel(node, locale),
+          formatFteFor(occupiedFte, locale),
+          percentText(occupiedFte, locale),
+          formatFteFor(capacity, locale),
+        ),
         [node.id],
         involvesBr(node, old),
+        locale,
       ),
     )
   }
@@ -427,6 +481,7 @@ function checkCapacity(
 function checkGrading(
   newNodes: readonly EmployeeNode[],
   oldById: ReadonlyMap<string, EmployeeNode>,
+  locale: Locale,
 ): GovernanceFinding[] {
   const found: GovernanceFinding[] = []
   for (const node of newNodes) {
@@ -439,10 +494,10 @@ function checkGrading(
     found.push(
       createFinding(
         'GRADING_COMMITTEE',
-        `Grading-Committee erforderlich: Bei Änderung/Neuschaffung der AT-Stelle ${nodeLabel(node)} ` +
-          'ist zwingend das Grading-Committee einzubinden',
+        TEXTS[locale].rules.grading(nodeLabel(node, locale)),
         [node.id],
         involvesBr(node, old),
+        locale,
       ),
     )
   }
@@ -454,6 +509,7 @@ function checkPositionIncrease(
   oldNodes: readonly EmployeeNode[],
   newNodes: readonly EmployeeNode[],
   oldById: ReadonlyMap<string, EmployeeNode>,
+  locale: Locale,
 ): GovernanceFinding[] {
   const newInternal = newNodes.filter((node) => node.isInternal)
   const increase = newInternal.length - oldNodes.filter((node) => node.isInternal).length
@@ -463,10 +519,10 @@ function checkPositionIncrease(
   return [
     createFinding(
       'PLANSTELLENMEHRUNG',
-      `Planstellenmehrung (+${increase} ${increase === 1 ? 'Stelle' : 'Stellen'}): ` +
-        'Erfordert zwingend Genehmigung von Personalvorstand und Fachvorstand',
+      TEXTS[locale].rules.increase(increase),
       created.map((node) => node.id),
       involvesBr(...created),
+      locale,
     ),
   ]
 }
@@ -480,6 +536,7 @@ function checkMaRisk(
   newNodes: readonly EmployeeNode[],
   oldById: ReadonlyMap<string, EmployeeNode>,
   newById: ReadonlyMap<string, EmployeeNode>,
+  locale: Locale,
 ): GovernanceFinding[] {
   const affected = [
     ...newNodes.filter((node) => {
@@ -493,10 +550,10 @@ function checkMaRisk(
   return [
     createFinding(
       'MARISK',
-      'MaRisk AT 8.2 Prüfpflicht: Wesentliche Reorganisation erfordert Analyse der Kontrollintensität unter ' +
-        'Einbindung von Compliance, Risikocontrolling, Credit Risk Management und Audit',
+      TEXTS[locale].rules.marisk,
       affected.map((node) => node.id),
       involvesBr(...affected),
+      locale,
     ),
   ]
 }
@@ -506,63 +563,73 @@ function checkMaRisk(
  * Reihenfolge der Regeln: Leitungsspanne (kritisch, erhöht, gering), Führungsebenen, Berichtslinien (Team-/Sachgebiets-
  * leitung, gleiche Führungsstufe, Fachstruktur, Hierarchiereihenfolge, unpassende Hierarchiestufe), Stellenkapazität,
  * Grading-Committee, Planstellenmehrung, MaRisk. Befunde außerhalb der BR-Zuständigkeit tragen `brRelevant: false`.
+ *
+ * `locale` bestimmt die Sprache der Befundtexte und ihrer Fundstellen (Oberfläche); Beschlussvorlage, CSV und alle
+ * anderen Dokumente rufen die Prüfung ohne Angabe auf und erhalten stets Deutsch.
  */
-export function checkGovernance(oldTree: OrgTree, newTree: OrgTree): GovernanceFinding[] {
+export function checkGovernance(oldTree: OrgTree, newTree: OrgTree, locale: Locale = 'de'): GovernanceFinding[] {
   const oldNodes = flattenTree(oldTree)
   const newNodes = flattenTree(newTree)
   const oldById = indexTree(oldTree)
   const newById = indexTree(newTree)
+  const texts = TEXTS[locale].rules
 
   return [
-    ...checkSpans(newNodes, oldById, effectiveDepartments(newTree)),
-    ...checkLeadershipLevels(oldTree, newTree, oldById),
+    ...checkSpans(newNodes, oldById, effectiveDepartments(newTree), locale),
+    ...checkLeadershipLevels(oldTree, newTree, oldById, locale),
     ...checkRoleLeads(
       'teamleitung',
       'BERICHTSLINIE_TEAMLEITUNG',
-      (node) =>
-        `Team-/Sachgebietsleitung (${positionName(node)}) führt Stellen im Organigramm. Laut Kompetenzordnung ` +
-        'beschränkt sich Teamleitung auf rein fachliche Koordination ohne disziplinarische Personalverantwortung',
+      (node) => texts.teamLead(positionName(node, locale)),
       newNodes,
       oldById,
+      locale,
     ),
     ...checkLines(
       'BERICHTSLINIE_GLEICHE_STUFE',
       reportsToSameLevel,
-      (node, manager) =>
-        `Unzulässige Berichtslinie gleicher Führungsstufe (${positionName(node)} -> ${positionName(manager)})`,
+      (node, manager) => texts.sameLevel(positionName(node, locale), positionName(manager, locale)),
       newNodes,
       oldById,
       newById,
+      locale,
     ),
     ...checkRoleLeads(
       'fachstruktur',
       'BERICHTSLINIE_FACHSTRUKTUR',
-      (node) => `Stelle der Fachstruktur (${positionName(node)}) darf keine Weisungs-/Berichtslinie nach unten führen`,
+      (node) => texts.specialist(positionName(node, locale)),
       newNodes,
       oldById,
+      locale,
     ),
     ...checkLines(
       'BERICHTSLINIE_REIHENFOLGE',
       reportsAgainstOrder,
       (node, manager) =>
-        `Falsche Hierarchiereihenfolge: ${roleLabel(node)} (${positionName(node)}) ist ${roleLabel(manager)} ` +
-        `(${positionName(manager)}) unterstellt (Führungsebenen: 1. Bereichsleitung, 2. Abteilungsleitung, 3. Gruppenleitung)`,
+        texts.order(
+          roleLabel(node, locale),
+          positionName(node, locale),
+          roleLabel(manager, locale),
+          positionName(manager, locale),
+        ),
       newNodes,
       oldById,
       newById,
+      locale,
     ),
     ...checkLines(
       'BERICHTSLINIE_EBENE',
-      (node, manager) => skippedLevelText(node, manager) !== undefined,
-      (node, manager) => skippedLevelText(node, manager) ?? '',
+      (node, manager) => skippedLevelText(node, manager, locale) !== undefined,
+      (node, manager) => skippedLevelText(node, manager, locale) ?? '',
       newNodes,
       oldById,
       newById,
+      locale,
     ),
-    ...checkCapacity(newNodes, oldById),
-    ...checkGrading(newNodes, oldById),
-    ...checkPositionIncrease(oldNodes, newNodes, oldById),
-    ...checkMaRisk(oldNodes, newNodes, oldById, newById),
+    ...checkCapacity(newNodes, oldById, locale),
+    ...checkGrading(newNodes, oldById, locale),
+    ...checkPositionIncrease(oldNodes, newNodes, oldById, locale),
+    ...checkMaRisk(oldNodes, newNodes, oldById, newById, locale),
   ]
 }
 

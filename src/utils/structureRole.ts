@@ -73,16 +73,98 @@ const LEADERSHIP_WORD = /leit|head|lead|manager|führ|chief|direktor|director/i
 const BOARD_PATTERN = /vorstand|vorständ/i
 
 /**
+ * Schreibweise ohne Akzente und mit einfachem Apostroph, wie sie die englischen und französischen Muster unten prüfen:
+ * „Chef d’équipe“ und „Chef d'equipe“ ergeben dasselbe. Die deutschen Muster prüfen weiter die Bezeichnung selbst.
+ */
+function foldTitle(title: string): string {
+  return title
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[’‘ʼ´`]/g, "'")
+    .replace(/\s+/g, ' ')
+}
+
+/** Muster für die Schreibweise ohne Akzente: am Anfang einer Bezeichnung oder hinter einem Nichtbuchstaben, Wortende mit `END`. */
+const foreign = (...alternatives: string[]) => new RegExp(`(?:^|[^a-z])(?:${alternatives.join('|')})`, 'i')
+const END = '(?![a-z])'
+
+/** Französische Leitungsbezeichnung („Directeur“, „Cheffe“, „Responsable“) und ihre Verbindung zur Einheit („de“, „du“, „de la“, „d’“). */
+const FR_HEAD = '(?:directeur|directrice|direction|chef|cheffe|responsable)'
+const FR_OF = "(?:\\s+de\\s+la\\s+|\\s+de\\s+l'\\s*|\\s+(?:de|du|des)\\s+|\\s+d'\\s*)"
+
+/**
+ * Englische und französische Bezeichnungen der Rollen mit Leitungsfunktion, in derselben Reihenfolge wie
+ * `LEADERSHIP_PATTERNS` und erst nach ihnen geprüft: „Division Head“, „Head of Department“, „Chef de groupe“, „Responsable
+ * d’équipe“ (auch die Namen aus der französischen Oberfläche wie „Direction de division“). „Group Head of …“ meint meist den
+ * Konzern („Group Head of Compliance“) und zählt nicht.
+ */
+const FOREIGN_LEADERSHIP_PATTERNS: readonly (readonly [StructureRole, RegExp])[] = [
+  [
+    'bereichsleitung',
+    foreign(`division\\s+head${END}`, `head\\s+of\\s+(?:the\\s+)?division${END}`, `${FR_HEAD}${FR_OF}division${END}`),
+  ],
+  [
+    'abteilungsleitung',
+    foreign(`department\\s+head${END}`, `head\\s+of\\s+(?:the\\s+)?department${END}`, `${FR_HEAD}${FR_OF}departement${END}`),
+  ],
+  [
+    'gruppenleitung',
+    foreign(`group\\s+head${END}(?!\\s+of\\b)`, `head\\s+of\\s+(?:the\\s+)?group${END}`, `${FR_HEAD}${FR_OF}groupe${END}`),
+  ],
+  [
+    'teamleitung',
+    foreign(
+      `team\\s*lead(?:er)?${END}`,
+      `team\\s+head${END}`,
+      `head\\s+of\\s+(?:the\\s+)?team${END}`,
+      `team\\s*/\\s*section\\s+lead(?:er)?${END}`,
+      `${FR_HEAD}${FR_OF}equipe${END}`,
+      `responsable${FR_OF}domaine${END}`,
+    ),
+  ],
+]
+
+/** Weitere Bezeichnungen der Fachlaufbahn: „Analyst“ (auch „Analystin“, „Analyste“), „Chargé de mission“, „Chargée d’affaires“. */
+const FOREIGN_FACH_PATTERN = foreign(`analyst(?:in(?:nen)?|en|es?)?${END}`, "chargee?\\s+(?:(?:de|du|des)(?![a-z])|d')")
+/** Französische Leitungsbegriffe: Mit ihnen ist eine Stelle mit Fachbezug („Responsable des experts“) keine reine Fachstelle. */
+const FOREIGN_LEADERSHIP_WORD = foreign(`responsable${END}`, `directeur${END}`, `directrice${END}`, "chef(?:fe)?\\s+(?:(?:de|du|des)(?![a-z])|d')")
+const FOREIGN_BOARD_PATTERN = foreign(
+  `management\\s+board${END}`,
+  `executive\\s+board${END}`,
+  `board\\s+member${END}`,
+  `directoire${END}`,
+)
+
+/** Erkannte Rollen je Bezeichnung: Prüfungen und Anzeige fragen dieselben Titel je Stelle oft ab (große Organisationen). */
+const detected = new Map<string, StructureRole | undefined>()
+const MAX_CACHED_TITLES = 5000
+
+/**
  * Erkennt die Strukturrolle aus der Stellenbezeichnung; `undefined`, wenn nichts erkannt wird. Dann nutzt die Prüfung
  * ihre Näherung. Bereichs-, Abteilungs-, Gruppen- und Teamleitung haben Vorrang vor Fachstruktur und Vorstand:
- * „Bereichsleiter Vorstandsstab“ ist eine Bereichsleitung.
+ * „Bereichsleiter Vorstandsstab“ ist eine Bereichsleitung. Neben den deutschen Bezeichnungen gelten die englischen und
+ * französischen („Division Head“, „Team Leader“, „Chef de département“, „Specialist“, „Analyst“, „Spécialiste“,
+ * „Management Board“, „Directoire“); wo beide passen, entscheidet die deutsche.
  */
 export function detectStructureRole(title: string): StructureRole | undefined {
+  if (detected.has(title)) return detected.get(title)
+  const role = detect(title)
+  if (detected.size >= MAX_CACHED_TITLES) detected.clear()
+  detected.set(title, role)
+  return role
+}
+
+function detect(title: string): StructureRole | undefined {
+  const folded = foldTitle(title)
   for (const [role, rolePattern] of LEADERSHIP_PATTERNS) {
     if (rolePattern.test(title)) return role
   }
-  if (FACH_PATTERN.test(title) && !LEADERSHIP_WORD.test(title)) return 'fachstruktur'
-  if (BOARD_PATTERN.test(title)) return 'vorstand'
+  for (const [role, rolePattern] of FOREIGN_LEADERSHIP_PATTERNS) {
+    if (rolePattern.test(folded)) return role
+  }
+  const specialist = FACH_PATTERN.test(title) || FACH_PATTERN.test(folded) || FOREIGN_FACH_PATTERN.test(folded)
+  if (specialist && !LEADERSHIP_WORD.test(title) && !FOREIGN_LEADERSHIP_WORD.test(folded)) return 'fachstruktur'
+  if (BOARD_PATTERN.test(title) || FOREIGN_BOARD_PATTERN.test(folded)) return 'vorstand'
   return undefined
 }
 
@@ -91,12 +173,27 @@ export function structureRoleOf(node: Pick<EmployeeNode, 'structureRole' | 'titl
   return node.structureRole ?? detectStructureRole(node.title)
 }
 
-/** Angaben, die für „automatisch aus dem Titel ableiten“ stehen. */
-const AUTOMATIC = new Set(['', '-', '–', 'auto', 'automatisch', 'automatisch aus titel ableiten', 'ohne'])
+/** Angaben, die für „automatisch aus dem Titel ableiten“ stehen (deutsch, englisch und französisch). */
+const AUTOMATIC = new Set([
+  '',
+  '-',
+  '–',
+  'auto',
+  'automatisch',
+  'automatisch aus titel ableiten',
+  'ohne',
+  'automatic',
+  'automatique',
+  'none',
+  'sans',
+  'derive automatically from title',
+  'déduire automatiquement du titre',
+])
 
 /**
  * Liest eine Strukturrolle aus Text (Schnelleingabe, CSV, Frontmatter): die Kennung („gruppenleitung“) oder ein
- * Klartext, den `detectStructureRole` erkennt („Teamleiter“, „Fachexperte“).
+ * Klartext, den `detectStructureRole` erkennt („Teamleiter“, „Fachexperte“, „Division Head“, „Direction de groupe“ – auch die
+ * Bezeichnungen der Oberfläche in Englisch und Französisch).
  * @returns `null` bei „automatisch“ oder ohne Angabe, `undefined`, wenn die Angabe keine Rolle bezeichnet
  */
 export function parseStructureRole(raw: string): StructureRole | null | undefined {

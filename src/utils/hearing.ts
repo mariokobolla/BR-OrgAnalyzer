@@ -1,11 +1,7 @@
 import type { MeetingMeta } from '../types.ts'
-import {
-  HEARING_DEADLINE_NOTE,
-  calculateHearingDeadline,
-  formatDateWithWeekday,
-  hearingCountdown,
-  type DeadlineUrgency,
-} from './betrvg.ts'
+import { TEXTS } from '../i18n/areas/hearing.ts'
+import type { Locale } from '../i18n/locale.ts'
+import { calculateHearingDeadline, formatDateWithWeekday, hearingCountdown, type DeadlineUrgency } from './betrvg.ts'
 
 /** Angaben der Sitzungsdaten, aus denen sich die Frist nach § 99 Abs. 3 BetrVG ergibt. */
 export type HearingMeta = Pick<MeetingMeta, 'hearingReceivedDate' | 'hearingComplete'>
@@ -21,67 +17,53 @@ export interface HearingStatus {
 }
 
 /** Bezeichnung der Frist in der Anzeige und in der Kopfzeile der Beschlussvorlage. */
-export const HEARING_LABEL = 'Fristablauf § 99 Abs. 3'
-
-const SUSPENDED_HEADLINE = 'Frist angehalten: Unterrichtung unvollständig'
-
-function days(amount: number): string {
-  return `${amount} ${amount === 1 ? 'Tag' : 'Tage'}`
-}
-
-/** „vor 1 Tag“ / „vor 3 Tagen“ (Dativ). */
-function daysAgo(amount: number): string {
-  return `vor ${amount} ${amount === 1 ? 'Tag' : 'Tagen'}`
-}
+export const HEARING_LABEL = TEXTS.de.status.label
 
 /**
  * Stand der Wochenfrist des Betriebsrats nach § 99 Abs. 3 BetrVG zum Tag `today` (ISO-Datum); `null`, wenn kein gültiger
- * Eingang der Unterrichtung vermerkt ist. Am Fristtag selbst kann der Betriebsrat noch fristgerecht verweigern.
+ * Eingang der Unterrichtung vermerkt ist. Am Fristtag selbst kann der Betriebsrat noch fristgerecht verweigern. Die Texte
+ * stehen in der Sprache der Oberfläche (`locale`).
  */
-export function hearingStatus(meta: HearingMeta, today: string): HearingStatus | null {
+export function hearingStatus(meta: HearingMeta, today: string, locale: Locale = 'de'): HearingStatus | null {
   const result = calculateHearingDeadline(meta.hearingReceivedDate, meta.hearingComplete !== false)
   if (!result) return null
+  const texts = TEXTS[locale].status
 
   if (result.status === 'suspended') {
     // Zur Sicherheit auch das Ende, das sich ergäbe, wenn die Frist doch ab dem Eingang liefe.
     const precaution = calculateHearingDeadline(result.receivedDate)
     return {
       tone: 'suspended',
-      headline: SUSPENDED_HEADLINE,
+      headline: texts.suspendedHeadline,
       detail:
-        'Die Wochenfrist beginnt erst mit der vollständigen Unterrichtung. Fehlende Angaben und Unterlagen schriftlich ' +
-        'nachfordern.' +
-        (precaution?.status === 'running'
-          ? ` Zur Sicherheit: Gerechnet ab dem Eingang läge das Fristende am ${formatDateWithWeekday(precaution.deadline)}.`
-          : ''),
+        texts.suspendedDetail +
+        (precaution?.status === 'running' ? texts.suspendedPrecaution(formatDateWithWeekday(precaution.deadline, locale)) : ''),
     }
   }
 
-  const date = formatDateWithWeekday(result.deadline)
   const countdown = hearingCountdown(result.deadline, today)
-  const base = `${HEARING_LABEL}: ${date}`
-  const note = result.shifted
-    ? `Eingang plus sieben Tage fiel auf ein Wochenende und wurde auf den Montag verschoben. ${HEARING_DEADLINE_NOTE}`
-    : HEARING_DEADLINE_NOTE
+  const base = texts.headline(formatDateWithWeekday(result.deadline, locale))
+  const note = result.shifted ? `${texts.shifted} ${texts.note}` : texts.note
   if (!countdown) return { tone: 'ok', headline: base, detail: note }
 
   switch (countdown.urgency) {
     case 'overdue':
       return {
         tone: 'overdue',
-        headline: `${base} · abgelaufen ${daysAgo(-countdown.daysLeft)}`,
-        detail: `Ohne fristgerechte schriftliche Verweigerung gilt die Zustimmung als erteilt (§ 99 Abs. 3 BetrVG). ${note}`,
+        headline: `${base}${texts.overdue(-countdown.daysLeft)}`,
+        detail: `${texts.overdueDetail} ${note}`,
       }
     case 'today':
-      return { tone: 'today', headline: `${base} · heute letzter Tag`, detail: note }
+      return { tone: 'today', headline: `${base}${texts.lastDay}`, detail: note }
     default:
-      return { tone: countdown.urgency, headline: `${base} · noch ${days(countdown.daysLeft)}`, detail: note }
+      return { tone: countdown.urgency, headline: `${base}${texts.remaining(countdown.daysLeft)}`, detail: note }
   }
 }
 
 /**
  * Zeile für den Kopf der Beschlussvorlage (Eingang der Unterrichtung und Frist); leer ohne gültigen Eingang, damit
- * Vorlagen ohne die Angabe unverändert bleiben. Die Vorlage nennt nur das Datum, nicht die verbleibenden Tage.
+ * Vorlagen ohne die Angabe unverändert bleiben. Die Vorlage nennt nur das Datum, nicht die verbleibenden Tage. Die Zeile
+ * ist immer deutsch, denn die Beschlussvorlage entsteht unabhängig von der Sprache der Oberfläche auf Deutsch.
  */
 export function hearingHeaderLines(meta: HearingMeta): { label: string; value: string }[] {
   const result = calculateHearingDeadline(meta.hearingReceivedDate, meta.hearingComplete !== false)

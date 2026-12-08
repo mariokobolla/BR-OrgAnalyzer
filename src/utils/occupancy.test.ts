@@ -6,7 +6,9 @@ import {
   getNodeOccupants,
   hasOccupantIdentity,
   headcountOf,
+  isVacancyMarker,
   isVacant,
+  isVacantName,
   normalizeOccupancy,
   occupancyOf,
   occupiedFteOf,
@@ -89,6 +91,79 @@ describe('hasOccupantIdentity: Vakanz-Kennzeichnungen sind keine Person', () => 
     expect(hasOccupantIdentity({ name: 'Anna Beispiel' })).toBe(true)
     expect(hasOccupantIdentity({ name: '', personnelNumber: 'b2' })).toBe(true)
     expect(hasOccupantIdentity({ name: '  ', personnelNumber: '  ' })).toBe(false)
+  })
+})
+
+describe('isVacancyMarker: englische und französische Kennzeichnungen', () => {
+  it.each([
+    'open',
+    'Open',
+    'OPEN',
+    'vacant',
+    'TBD',
+    'to be determined',
+    'To Be Determined',
+    'unfilled',
+    'to be hired',
+    'poste vacant',
+    'Poste vacant',
+    'non pourvu',
+    'Non pourvu',
+    'à pourvoir',
+    'À pourvoir',
+    'a pourvoir',
+    'poste à pourvoir',
+    'Poste a pourvoir',
+    'vacance',
+    '  Open  ',
+    'poste   vacant',
+    'poste\u00A0vacant',
+  ])('„%s“ kennzeichnet eine unbesetzte Stelle', (name) => {
+    expect(isVacancyMarker(name)).toBe(true)
+    expect(isVacantName(name)).toBe(true)
+    expect(hasOccupantIdentity({ name, personnelNumber: 'b1' })).toBe(false)
+    expect(isVacant({ name, personnelNumber: 'b1' })).toBe(true)
+    expect(getNodeOccupants({ name, personnelNumber: 'b1' })).toEqual([])
+  })
+
+  // Es zählt immer der ganze Name: Ein Teil eines Namens oder ähnliche Wörter sind keine Kennzeichnung.
+  it.each([
+    'Anna',
+    'Anna Open',
+    'Open Source Spezialist',
+    'Opening',
+    'Vacancy',
+    'Vacance Müller',
+    'Poste',
+    'pourvoir',
+    'Non pourvu Anna',
+    'Unfilled Positions',
+    'To be',
+    'Hired',
+    'to be determined later',
+    'Tbdx',
+    '?',
+    '',
+  ])('„%s“ kennzeichnet keine unbesetzte Stelle', (name) => {
+    expect(isVacancyMarker(name)).toBe(false)
+    expect(hasOccupantIdentity({ name })).toBe(name.trim() !== '')
+  })
+
+  it('lässt die deutschen Kennzeichnungen unverändert gelten', () => {
+    for (const name of ['vakant', 'Vakant', 'VAKANT', 'unbesetzt', 'offen', 'N.N.', 'N. N.', 'NN', 'n.n', 'tbd', '-', '–']) {
+      expect(isVacancyMarker(name), name).toBe(true)
+    }
+    for (const name of ['Vakanz', 'frei', 'Neu', '#NV', 'xxx']) expect(isVacancyMarker(name), name).toBe(false)
+    // Ein leerer Name ist keine ausdrückliche Kennzeichnung, aber eine Vakanz.
+    expect(isVacancyMarker('')).toBe(false)
+    expect(isVacantName('')).toBe(true)
+  })
+
+  it('verwirft die Personalnummer bei der Normalisierung wie bei „vakant“', () => {
+    const vacant = node({ name: 'poste vacant', personnelNumber: 'b1' })
+    normalizeOccupancy(vacant)
+    expect(vacant.name).toBe('')
+    expect(vacant).not.toHaveProperty('personnelNumber')
   })
 })
 

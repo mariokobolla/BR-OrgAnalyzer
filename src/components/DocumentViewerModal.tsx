@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { Copy, Printer, X } from 'lucide-react'
 import type { MeetingMeta } from '../types.ts'
 import { useI18n } from '../i18n/index.ts'
+import { clipboardMessage } from '../utils/clipboardMessage.ts'
 import { renderMarkdownHtml } from '../utils/markdownHtml.ts'
 import { meetingFileName } from '../utils/meetingDocument.ts'
 import { copyFormattedEmailToClipboard } from '../utils/outlookExport.ts'
@@ -58,9 +59,9 @@ export function DocumentViewerModal({ meta, markdown, onClose }: DocumentViewerM
   const copy = async () => {
     try {
       await copyFormattedEmailToClipboard(meta, markdown)
-      setStatus({ kind: 'success', text: 'In Zwischenablage kopiert!' })
+      setStatus({ kind: 'success', text: t.app.clipboard.copied })
     } catch (error) {
-      setStatus({ kind: 'error', text: error instanceof Error ? error.message : 'Kopieren war nicht möglich.' })
+      setStatus({ kind: 'error', text: clipboardMessage(error, locale) })
     }
   }
 
@@ -74,7 +75,7 @@ export function DocumentViewerModal({ meta, markdown, onClose }: DocumentViewerM
       >
         <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-slate-300 bg-white px-4 py-2.5">
           <h2 id={headingId} className="mr-auto text-base font-bold">
-            Druckvorschau
+            {t.app.viewer.title}
           </h2>
           <span
             role="status"
@@ -84,16 +85,16 @@ export function DocumentViewerModal({ meta, markdown, onClose }: DocumentViewerM
           </span>
           <button type="button" className={BUTTON_PRIMARY} onClick={() => window.print()}>
             <Printer size={16} aria-hidden />
-            Drucken / Als PDF speichern
+            {t.app.viewer.print}
           </button>
           <button type="button" className={BUTTON_SECONDARY} onClick={copy}>
             <Copy size={16} aria-hidden />
-            In Zwischenablage kopieren
+            {t.app.viewer.copy}
           </button>
           {/* close() statt onClose: So gibt der Browser den Fokus an die auslösende Schaltfläche zurück. */}
           <button type="button" className={BUTTON_SECONDARY} onClick={() => dialogRef.current?.close()}>
             <X size={16} aria-hidden />
-            Schließen
+            {t.common.close}
           </button>
         </div>
 

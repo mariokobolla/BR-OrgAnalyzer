@@ -1,10 +1,12 @@
 import type { Messages } from './de.ts'
+import { AREAS } from './areas/index.ts'
 
 /** Englisches Wörterbuch der Oberfläche (britische Schreibweise, passend zur Dokumentsprache en-GB der Folien). */
 export const en: Messages = {
   app: {
     pageTitle: 'BR-OrgBoard – Reorganisation analysis',
     subtitle: 'Reorganisation analysis for the works council · runs locally in the browser',
+    ...AREAS.app.en,
   },
 
   language: {
@@ -156,4 +158,18 @@ export const en: Messages = {
     teamleitung: 'Team / Section Lead',
     fachstruktur: 'Specialist track',
   },
+
+  common: AREAS.common.en,
+  edit: AREAS.edit.en,
+  findings: AREAS.findings.en,
+  governance: AREAS.governance.en,
+  hearing: AREAS.hearing.en,
+  help: AREAS.help.en,
+  pool: AREAS.pool.en,
+  quickInput: AREAS.quickInput.en,
+  summary: AREAS.summary.en,
+  tom: AREAS.tom.en,
+  tomText: AREAS.tomText.en,
+  transfer: AREAS.transfer.en,
+  tree: AREAS.tree.en,
 }

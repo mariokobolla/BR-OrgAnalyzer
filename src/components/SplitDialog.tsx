@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useI18n } from '../i18n/index.ts'
 import { listSplitCandidates, splitLevelSizes } from '../utils/xmlMerge.ts'
 import type { XmlBoardState } from '../utils/xmlSerialization.ts'
 import { BUTTON_PRIMARY, BUTTON_SECONDARY, HINT_TEXT, INPUT, LABEL } from './ui.ts'
@@ -24,6 +25,8 @@ function defaultLevel(sizes: readonly number[]): number {
  * Teilbaum eine Teil-XML-Datei. So bearbeiten mehrere Personen ihren Bereich unabhängig, bevor alles wieder zusammenläuft.
  */
 export function SplitDialog({ state, onConfirm, onClose }: SplitDialogProps) {
+  const { locale, t } = useI18n()
+  const text = t.transfer.split
   const dialogRef = useRef<HTMLDialogElement>(null)
   const id = useId()
   const sizes = useMemo(() => splitLevelSizes(state), [state])
@@ -36,7 +39,10 @@ export function SplitDialog({ state, onConfirm, onClose }: SplitDialogProps) {
     if (dialog && !dialog.open) dialog.showModal()
   }, [])
 
-  const candidates = useMemo(() => (sizes.length === 0 ? [] : listSplitCandidates(state, level)), [state, level, sizes.length])
+  const candidates = useMemo(
+    () => (sizes.length === 0 ? [] : listSplitCandidates(state, level, locale)),
+    [state, level, sizes.length, locale],
+  )
   const off = unchecked.level === level ? unchecked.ids : EMPTY
   const selected = candidates.filter((candidate) => !off.has(candidate.rootId))
 
@@ -60,26 +66,19 @@ export function SplitDialog({ state, onConfirm, onClose }: SplitDialogProps) {
         }}
       >
         <h2 id={`${id}-heading`} className="border-b border-slate-200 px-5 py-3 text-base font-bold">
-          Nach Bereichen/Abteilungen zerlegen
+          {text.title}
         </h2>
 
         <div className="space-y-4 px-5 py-4">
           {sizes.length === 0 ? (
-            <p className="text-sm text-slate-700">
-              Es gibt keine Stelle mit Unterstellten: Es lässt sich nichts zerlegen. Einen einzelnen Teilbaum speichert
-              „Fokus-Teilbaum speichern“.
-            </p>
+            <p className="text-sm text-slate-700">{text.nothingToSplit}</p>
           ) : (
             <>
-              <p className="text-sm text-slate-700">
-                Je gewähltem Teilbaum entsteht eine Teil-XML-Datei mit IST, SOLL, den zugehörigen Funktionsblöcken und den
-                Personen im Pool. Der Gesamtstand bleibt unverändert; die Teile lassen sich später mit „Teil-XML
-                zusammenführen“ wieder einfügen.
-              </p>
+              <p className="text-sm text-slate-700">{text.intro}</p>
 
               <div>
                 <label htmlFor={`${id}-level`} className={LABEL}>
-                  Ebene im Organigramm
+                  {text.levelLabel}
                 </label>
                 <select
                   id={`${id}-level`}
@@ -89,41 +88,38 @@ export function SplitDialog({ state, onConfirm, onClose }: SplitDialogProps) {
                 >
                   {sizes.map((size, index) => (
                     <option key={index} value={index + 1}>
-                      Ebene {index + 1}
-                      {index === 0 ? ' (oberste Ebene)' : ''} – {size} {size === 1 ? 'Teilbaum' : 'Teilbäume'}
+                      {index === 0 ? text.topLevelOption(index + 1, size) : text.levelOption(index + 1, size)}
                     </option>
                   ))}
                 </select>
-                <p className={`${HINT_TEXT} mt-1`}>
-                  Stellen oberhalb der gewählten Ebene gehören zu keinem Teilstand und bleiben im Gesamtstand.
-                </p>
+                <p className={`${HINT_TEXT} mt-1`}>{text.levelHint}</p>
               </div>
 
               <fieldset>
-                <legend className={LABEL}>Teilbäume ({selected.length} von {candidates.length} gewählt)</legend>
+                <legend className={LABEL}>{text.subtrees(selected.length, candidates.length)}</legend>
                 <div className="mb-1.5 flex gap-2">
                   <button
                     type="button"
                     className="cursor-pointer text-xs font-medium text-blue-800 underline-offset-2 hover:underline"
                     onClick={() => setUnchecked({ level, ids: EMPTY })}
                   >
-                    Alle wählen
+                    {text.selectAll}
                   </button>
                   <button
                     type="button"
                     className="cursor-pointer text-xs font-medium text-blue-800 underline-offset-2 hover:underline"
                     onClick={() => setUnchecked({ level, ids: new Set(candidates.map((candidate) => candidate.rootId)) })}
                   >
-                    Keinen wählen
+                    {text.selectNone}
                   </button>
                 </div>
                 <ul className="max-h-72 space-y-1 overflow-auto rounded-md border border-slate-200 p-1.5">
                   {candidates.map((candidate) => {
                     const details = [
                       candidate.department,
-                      `${candidate.sollPositions} Stellen im SOLL${candidate.istPositions === candidate.sollPositions ? '' : ` (IST: ${candidate.istPositions})`}`,
-                      candidate.capabilities > 0 ? `${candidate.capabilities} Funktionsblöcke` : '',
-                      candidate.poolPersons > 0 ? `${candidate.poolPersons} im Pool` : '',
+                      text.positionsInTarget(candidate.sollPositions, candidate.istPositions),
+                      candidate.capabilities > 0 ? text.blocks(candidate.capabilities) : '',
+                      candidate.poolPersons > 0 ? text.inPool(candidate.poolPersons) : '',
                     ].filter(Boolean)
                     return (
                       <li key={candidate.rootId}>
@@ -145,20 +141,17 @@ export function SplitDialog({ state, onConfirm, onClose }: SplitDialogProps) {
                 </ul>
               </fieldset>
 
-              <p className={HINT_TEXT}>
-                Der Dateiname lautet „BR-OrgBoard_Teil_&lt;Abteilung&gt;_&lt;Datum&gt;.xml“. Der Browser lädt mehrere
-                Dateien nacheinander herunter und fragt eventuell einmalig, ob das erlaubt ist.
-              </p>
+              <p className={HINT_TEXT}>{text.fileHint}</p>
             </>
           )}
         </div>
 
         <div className="flex justify-end gap-2 rounded-b-xl border-t border-slate-200 bg-slate-50 px-5 py-3">
           <button type="button" className={BUTTON_SECONDARY} onClick={onClose}>
-            Abbrechen
+            {t.common.cancel}
           </button>
           <button type="submit" className={BUTTON_PRIMARY} disabled={selected.length === 0}>
-            {selected.length === 1 ? '1 Teil-XML speichern' : `${selected.length} Teil-XML speichern`}
+            {text.save(selected.length)}
           </button>
         </div>
       </form>

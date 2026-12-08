@@ -17,9 +17,17 @@ import { FTE_MAX, fteOf, isValidFte, normalizeFte, roundFte, sumFte } from './ft
 /** Kennzeichnungen im Namensfeld, die eine unbesetzte Stelle ausdrücken. */
 const VACANCY_MARKER = /^(vakant|vacant|unbesetzt|offen|n\.?\s?n\.?|tbd|-|–)$/i
 
-/** Ausdrückliche Vakanz-Kennzeichnung wie „vakant“ oder „N.N.“ (ein leerer Name zählt nicht dazu). */
+/**
+ * Englische und französische Kennzeichnungen. Es zählt immer der ganze Name, nie ein Teil davon („Open Source Spezialist“
+ * ist keine Vakanz); „à pourvoir“ gilt auch ohne Akzent.
+ */
+const FOREIGN_VACANCY_MARKER =
+  /^(?:open|to\s+be\s+determined|unfilled|to\s+be\s+hired|poste\s+vacant|non\s+pourvu|(?:à|a\u0300?)\s+pourvoir|poste\s+(?:à|a\u0300?)\s+pourvoir|vacance)$/i
+
+/** Ausdrückliche Vakanz-Kennzeichnung wie „vakant“, „N.N.“, „open“ oder „poste vacant“ (ein leerer Name zählt nicht dazu). */
 export function isVacancyMarker(name: string): boolean {
-  return VACANCY_MARKER.test(name.trim())
+  const text = name.trim()
+  return VACANCY_MARKER.test(text) || FOREIGN_VACANCY_MARKER.test(text)
 }
 
 /** Name leer oder ausdrückliche Vakanz-Kennzeichnung. */

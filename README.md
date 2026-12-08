@@ -166,13 +166,21 @@ Der Umschalter **DE | EN | FR** am rechten Rand der Kopfzeile ([LanguageSwitch.t
 die Sprache der Oberfläche. Voreingestellt ist Deutsch, auch bei englischem oder französischem Browser. Der Browser merkt sich
 die Wahl (nur das Kürzel, siehe [Datenschutz](#datenschutz)); Seitensprache (`<html lang>`) und Seitentitel wechseln mit.
 
-- **Übersetzt sind** die Kopfzeile, die Reiter, die Menüs „Datei / Projekt“ und „Export / Weitergeben“ mit ihren Tooltips, der
-  Dialog „PowerPoint-Export“ samt Meldungen und die PowerPoint-Folien selbst. Die übrigen Dialoge, Panels und Meldungen der App
-  stehen noch auf Deutsch; sie folgen schrittweise. Namen, Stellenbezeichnungen, Abteilungen, Begründungen und Hinweise sind
-  Eingaben und bleiben in jeder Sprache, wie sie erfasst sind.
-- **Beschlussvorlagen bleiben deutsch.** Druckvorschau / PDF, Word, Markdown und Outlook-Entwurf entstehen unabhängig von der
-  Sprache der Oberfläche immer auf Deutsch, denn die Gremiensprache nach BetrVG ist Deutsch. Bei englischer oder französischer
-  Oberfläche steht das in den Tooltips der Einträge und in der Druckvorschau.
+- **Übersetzt ist die ganze Oberfläche:** Kopfzeile, Reiter und Menüs, die Sitzungsdaten, Schnelleingabe und Hilfe, Organigramm
+  mit Kacheln, Suche, Filter und Fokus, Mitarbeiter-Pool und seine Dialoge, der Bearbeiten-Dialog, die Dialoge zum Besetzen,
+  Teil-XML, Zusammenführen und Übergangs-Export, der Dialog „PowerPoint-Export“ und das PowerPoint-Design, Zusammenfassung,
+  Governance- und OBS-Hinweise, Fristenwächter und Beschlussfassung, der TOM-Designer, die Kurzanleitung samt Farblegende,
+  die Versionsanzeige, alle Meldungen und Rückfragen sowie der Rahmen der Druckvorschau. Auch die Texte der Prüfpunkte
+  (Kachel-Tooltips, Pool, Beschlusskarten, Governance, TOM-Hinweise) erscheinen in der gewählten Sprache. Namen,
+  Stellenbezeichnungen, Abteilungen, Begründungen und Hinweise sind Eingaben und bleiben in jeder Sprache, wie sie erfasst sind.
+- **Beschlussvorlagen und Dateien bleiben deutsch.** Druckvorschau / PDF, Word, Markdown und Outlook-Entwurf entstehen unabhängig
+  von der Sprache der Oberfläche immer auf Deutsch, denn die Gremiensprache nach BetrVG ist Deutsch. Ebenso bleiben die
+  Dateien deutsch, die HR und der neue Arbeitgeber weiterverarbeiten: XML (Gesamtstand, Teil-XML, Übergangs-Export) und die
+  CSV-Dateien „Alle Daten für HR“ und „TOM-Bilanz“ mit Spaltennamen und Zustandswerten, ebenso alle Dateinamen. Bei englischer
+  oder französischer Oberfläche steht das in den Tooltips der Einträge und in der Druckvorschau.
+- **Einlesen in mehreren Sprachen:** Schnelleingabe, Excel-Kopie und HR-Rücklauf erkennen auch englische und französische
+  Spaltennamen, Werte, Standorte, Vakanzmarker und Stellenbezeichnungen (siehe
+  [Englische und französische Spaltennamen](#englische-und-französische-spaltennamen)), unabhängig von der Sprache der Oberfläche.
 - **PowerPoint in bis zu drei Sprachen:** Die drei PowerPoint-Einträge öffnen den Dialog „PowerPoint-Export“ mit vorgewähltem
   Umfang und der Sprache der Oberfläche als vorgewählter Sprache. Je gewählter Sprache entsteht eine eigene Datei
   (`…_DE.pptx`, `…_EN.pptx`, `…_FR.pptx`, immer in dieser Reihenfolge); der Browser lädt sie nacheinander mit kurzer Pause
@@ -186,14 +194,25 @@ die Wahl (nur das Kürzel, siehe [Datenschutz](#datenschutz)); Seitensprache (`<
   („Regelungsabrede“, „Betriebsänderung“). Die von der TOM-Planung erzeugten Hinweise an Personen im Pool sind gespeicherte
   Eingaben und bleiben deutsch, ebenso der Zusatz „Ausschnitt <Bereich>“, den ein Fokus-Ausschnitt an den Titel hängt (er entsteht
   für alle Formate gemeinsam).
+- **Grenzen:** Fehlertexte der Dateiformate (zum Beispiel beim Lesen einer fehlerhaften XML- oder Markdown-Datei) entstehen in den
+  Lesern auf Deutsch; bei englischer oder französischer Oberfläche steht davor ein Satz in der Sprache, danach die deutsche
+  Originalmeldung. Meldungen, die schon auf dem Bildschirm stehen (Hinweise nach einer Aktion, Warnungen beim Einlesen, die
+  Hinweise im Ergebnis der Überführung im TOM-Designer), behalten beim Umschalten die Sprache, in der sie entstanden sind. Neue
+  Funktionsblöcke im TOM-Designer erhalten den Standardnamen der aktuellen Sprache, danach sind ihre Namen Eingaben. Hinweise
+  an Personen im Pool, die die TOM-Planung erzeugt, und Begründungen sind gespeicherte Eingaben und bleiben deutsch.
 - **Übersetzungen prüfen:** Die englischen und französischen Texte, vor allem die arbeitsrechtlichen Begriffe, sind sinngemäß
-  gewählt und nicht rechtlich geprüft. Vor dem offiziellen Gebrauch sollten Muttersprachler bzw. die Rechtsabteilung sie lesen.
-- **Texte ändern oder eine Sprache ergänzen:** Die Wörterbücher stehen in [src/i18n/](./src/i18n) (Oberfläche: `de.ts`, `en.ts`,
-  `fr.ts`; Folientexte: [pptx/](./src/i18n/pptx)). `en.ts` und `fr.ts` haben den Typ `Messages` bzw. `SlideTexts` des Deutschen:
-  Fehlt ein Schlüssel, scheitert `tsc -b`. Die Tests prüfen zusätzlich, dass nichts unübersetzt oder unfertig bleibt, dass jede
-  Übersetzung die übergebenen Angaben (Namen, Zahlen, Datum) nennt, dass das Französische geschützte Leerzeichen vor `:` und `;`
-  setzt, dass das Deutsche den Texten der Beschlussvorlage entspricht und dass in den englischen und französischen Folien kein
-  deutscher Folientext steht.
+  gewählt und auf einheitliche Begriffe und Typografie geprüft, aber weder von Muttersprachlern noch rechtlich. Vor dem
+  offiziellen Gebrauch sollten Muttersprachler bzw. die Rechtsabteilung sie lesen.
+- **Texte ändern oder eine Sprache ergänzen:** Die Wörterbücher stehen in [src/i18n/](./src/i18n). Die Oberfläche besteht aus
+  Bereichen in [src/i18n/areas/](./src/i18n/areas) (`edit.ts`, `pool.ts`, `tree.ts`, `findings.ts`, `governance.ts`, `app.ts` …);
+  jede Datei enthält Deutsch, Englisch und Französisch nebeneinander, `de.ts`, `en.ts` und `fr.ts` setzen sie zusammen (dazu
+  Kopfzeile, Reiter und Menüs). Die Folientexte stehen in [pptx/](./src/i18n/pptx). Englisch und Französisch haben den Typ des
+  Deutschen: Fehlt ein Schlüssel, scheitert `tsc -b`. Die Tests prüfen zusätzlich, dass nichts unübersetzt oder unfertig bleibt
+  (Ausnahmen stehen im jeweiligen Bereich unter `exemptions`), dass jede Übersetzung die übergebenen Angaben (Namen, Zahlen,
+  Datum) nennt, dass das Französische geschützte Leerzeichen vor `:`, `;`, `!`, `?` und `%` setzt, dass das Deutsche den Texten
+  der Beschlussvorlage entspricht und dass in den englischen und französischen Oberflächen und Folien kein deutscher Text
+  steht ([testDom.ts](./src/i18n/testDom.ts)). Funktionen, die Text erzeugen (Prüfhinweise, Governance, TOM, Import-Meldungen),
+  nehmen als letzten Parameter die Sprache (`locale = 'de'`); ohne Angabe entsteht der deutsche Text der Beschlussvorlage.
 
 ### Fristenwächter und Beschlussfassung
 
@@ -842,12 +861,16 @@ P001; Dr. Anna Beispiel; Bereichsleitung PWM; FRA; 14; COO PWM; ; ; b10001
   Führungskraft, ihre Personalnummer oder ihr Name („Nachname, Vorname“ oder „Vorname Nachname“, Titel und
   Umlaut-Schreibweise unerheblich). Aufgelöst wird in dieser Reihenfolge; ein Name, der auf mehrere Stellen passt,
   wird mit den Kandidaten gemeldet.
-- **Vakante Stelle:** Name und Personalnummer leer oder Name `vakant` / `N.N.` (gilt auch im Bearbeiten-Dialog).
-  Eine Personalnummer allein belegt die Stelle (z. B. bei anonymisierten Namen).
+- **Vakante Stelle:** Name und Personalnummer leer oder Name `vakant` / `N.N.` (gilt auch im Bearbeiten-Dialog). Erkannt
+  werden auch englische und französische Angaben (`vacant`, `open`, `tbd`, `to be hired`, `poste vacant`, `non pourvu`,
+  `à pourvoir`). Eine Personalnummer allein belegt die Stelle (z. B. bei anonymisierten Namen).
 - **Strukturrolle:** optional, Spalte `Strukturrolle` (auch `OHB-Strukturrolle` oder `Strukturebene`): `Bereichsleitung`,
   `Abteilungsleitung`, `Gruppenleitung`, `Teamleitung` (auch `Sachgebietsleitung`), `Fachstruktur` oder `Vorstand`, als
   Kennung (`teamleitung`) oder Klartext. Leer oder `automatisch` leitet die Rolle aus der Stellenbezeichnung ab. Eine
-  unbekannte Angabe lässt sich laden, löst aber einen Warnhinweis aus und gilt wie leer. Sie steuert die
+  unbekannte Angabe lässt sich laden, löst aber einen Warnhinweis aus und gilt wie leer. Englische und französische
+  Spalten- und Rollennamen (`Structural Role`, `Division Head`, `Rôle structurel`, `Chef de groupe` …) gelten ebenfalls;
+  die automatische Ableitung erkennt auch englische und französische Stellenbezeichnungen (`Department Head`,
+  `Team Lead`, `Chef d’équipe`, `Specialist`, `Spécialiste` …). Sie steuert die
   [Bank-Governance-Prüfung](#bank-governance-prüfung-gegen-die-kompetenzordnung).
 - **FTE / Teilzeit:** optional, Spalte `FTE` (auch `Teilzeit`, `Teilzeitquote`, `Beschäftigungsgrad`, `Arbeitszeitanteil`,
   `Prozent`, `Kapazität` oder `Stellenanteil`): der Arbeitszeitanteil der Person von 0,1 bis 1,0, als Dezimalzahl (`0,6`,
@@ -865,11 +888,13 @@ P001; Dr. Anna Beispiel; Bereichsleitung PWM; FRA; 14; COO PWM; ; ; b10001
 - **Abteilung:** nur dort angeben, wo eine Einheit beginnt. Unterstellte Stellen erben sie.
 - **INT/EXT:** Standard ist intern; der Standort `EXT` gilt als extern. Externe, die der Betriebsrat sehen soll
   (Fremdpersonal), mit dem Einsatzstandort (z. B. `FRA`) und `EXT` in der Spalte INT/EXT erfassen: Der Standort `EXT`
-  begründet keine BR-Zuständigkeit.
+  begründet keine BR-Zuständigkeit. In der Spalte INT/EXT gelten auch `internal` / `external` und `interne` / `externe`.
 - **Standort:** Klarnamen wie `Frankfurt`, `Düsseldorf`, `Hamburg`, `Münster` oder `Saarbrücken` werden zu `FRA`, `DUS`,
-  `HAM`, `MUE` und `SBR`. Unbekannte Standorte lassen sich laden, lösen aber einen Warnhinweis aus und begründen keine
-  BR-Zuständigkeit. Stellen in Saarbrücken (`SBR`, Service-Gesellschaft OBS) gehören nicht in das Organigramm der
-  Bank SE, siehe [Regelungsabrede mit der OBS](#regelungsabrede-mit-der-obs-saarbrücken).
+  `HAM`, `MUE` und `SBR`; auch englische und französische Schreibweisen wie `Francfort`, `Hambourg`, `Hanovre`, `Brême`
+  oder `Sarrebruck` (Akzente und Groß-/Kleinschreibung unerheblich). Unbekannte Standorte lassen sich laden, lösen aber
+  einen Warnhinweis aus und begründen keine BR-Zuständigkeit. Stellen in Saarbrücken (`SBR`, Service-Gesellschaft OBS)
+  gehören nicht in das Organigramm der Bank SE, siehe
+  [Regelungsabrede mit der OBS](#regelungsabrede-mit-der-obs-saarbrücken).
 - **Kopfzeile:** Enthält die erste Zeile eine Spalte `ID` oder `Personalnummer` – oder `Name` samt mindestens einer
   weiteren bekannten Spalte –, ist die Spaltenreihenfolge frei (z. B. `Name;Standort;Vorgesetzter`). Erkannt werden
   u. a. `Personalnummer`, `PersNr`, `EmployeeID` und `User` (Personalnummer), `Entgeltgruppe`, `Tarifgruppe` und `EG`
@@ -881,6 +906,33 @@ P001; Dr. Anna Beispiel; Bereichsleitung PWM; FRA; 14; COO PWM; ; ; b10001
   per Button „Aus Zwischenablage einfügen“ übernehmen. Verweigert der Browser den Zugriff auf die Zwischenablage,
   springt der Cursor ins Eingabefeld; dann mit Strg+V einfügen. Passen Spaltenüberschriften nicht, lassen sich weitere
   Bezeichnungen in `HEADER_ALIASES` in [quickInput.ts](./src/utils/quickInput.ts) ergänzen.
+
+### Englische und französische Spaltennamen
+
+Die Kopfzeile darf auch englisch oder französisch sein. Groß-/Kleinschreibung, Akzente, Leerzeichen und Satzzeichen sind
+unerheblich (`Département` entspricht `Departement`); die deutschen Namen gelten weiter, die Sprache der Oberfläche spielt
+keine Rolle. Eine Auswahl (alle Namen: `HEADER_ALIASES` in [quickInput.ts](./src/utils/quickInput.ts)):
+
+| Spalte           | Englisch                                           | Französisch                                                     |
+| ---------------- | -------------------------------------------------- | --------------------------------------------------------------- |
+| ID der Stelle    | `Position ID`, `Job ID`                            | `Identifiant`, `ID du poste`                                    |
+| Name             | `Employee`, `Full Name`, `Incumbent`               | `Nom`, `Nom complet`, `Titulaire`                               |
+| Titel            | `Job Title`, `Position Title`, `Function`          | `Intitulé du poste`, `Poste`, `Fonction`                        |
+| Standort         | `Location`, `Office`, `City`                       | `Site`, `Lieu`, `Localisation`                                  |
+| Grade            | `Grade`, `Level`, `Pay Grade`                      | `Niveau`, `Échelon`                                             |
+| Abteilung        | `Department`, `Division`, `Unit`                   | `Département`, `Service`, `Direction`                           |
+| INT/EXT          | `Internal/External`                                | `Interne/Externe`                                               |
+| Führungskraft    | `Manager`, `Supervisor`, `Reports To`              | `Responsable`, `Supérieur hiérarchique`, `N+1`                  |
+| Personalnummer   | `Employee ID`, `Personnel Number`, `Staff Number`  | `Matricule`, `Numéro de personnel`                              |
+| Strukturrolle    | `Structural Role`, `Structure Level`               | `Rôle structurel`                                               |
+| FTE / Teilzeit   | `FTE`, `Part-time`, `Working Time`, `Workload`     | `ETP`, `Temps partiel`, `Quotité`, `Taux d’activité`            |
+| Stellenkapazität | `Position Capacity`, `Position FTE`                | `Capacité du poste`, `ETP du poste`                             |
+
+Dazu kommen Werte: INT/EXT als `internal` / `external` bzw. `interne` / `externe` (auch `oui`/`non`, `vrai`/`faux`), Grade
+als `Level 12` oder `Niveau 12`, Zustände des [HR-Rücklaufs](#hr-rücklauf-bearbeitete-csv-als-neuer-soll-stand) als
+`current` / `target` / `removed` bzw. `actuel` / `cible` / `supprimé`. Ein Name wie `Level` in einer Datei ohne `Grade`
+wird jetzt als Grade gelesen; steht dort Text statt einer Zahl, meldet die Schnelleingabe einen Fehler. Die vom
+Programm erzeugten CSV-Dateien bleiben deutsch.
 
 ## Was erkannt wird
 
@@ -1113,29 +1165,29 @@ und mit Attributnamen statt Werten:
 | Mitarbeiter-Pools (Pool 1 / Pool 2): Entfernen, Zuweisen, Widerspruch, Besetzungsvorschlag, Hinweis zur Weiterbeschäftigung | [pool.ts](./src/utils/pool.ts), `checkContinuedEmployment` in [betrvg.ts](./src/utils/betrvg.ts) |
 | Übergangs-Export für den neuen Arbeitgeber (Carve-out): Auswahl der Stellen und Personen, Besetzungsvarianten | [carveOut.ts](./src/utils/carveOut.ts) |
 | CSV-Export für HR / Excel: Spalten, Format, Schutz gegen Formel-Injektion | [csvExport.ts](./src/utils/csvExport.ts) |
-| Kennzeichnungen für vakante Stellen        | `VACANCY_MARKER` in [betrvg.ts](./src/utils/betrvg.ts)                  |
-| Spaltenüberschriften der Schnelleingabe    | `HEADER_ALIASES` in [quickInput.ts](./src/utils/quickInput.ts)          |
+| Kennzeichnungen für vakante Stellen (deutsch, englisch, französisch) | `VACANCY_MARKER`, `FOREIGN_VACANCY_MARKER` in [occupancy.ts](./src/utils/occupancy.ts) |
+| Spaltenüberschriften der Schnelleingabe (deutsch, englisch, französisch) | `HEADER_ALIASES` in [quickInput.ts](./src/utils/quickInput.ts)     |
 | HR-Rücklauf (CSV „Alle Daten für HR“ als neuer SOLL-Stand) | `parseSollReturnInput` in [quickInput.ts](./src/utils/quickInput.ts), `replaceSoll` in [board.ts](./src/utils/board.ts) |
 | Frist nach § 99 Abs. 3 BetrVG (Berechnung, Anzeige, Kopfzeile der Vorlage) | `calculateHearingDeadline` in [betrvg.ts](./src/utils/betrvg.ts), [hearing.ts](./src/utils/hearing.ts) |
 | Beschlüsse zu den § 99-Maßnahmen (Schlüssel, Gründe Nr. 1 bis 6, Bereinigung) | [decisions.ts](./src/utils/decisions.ts), `SECTION_99_REASONS` in [betrvg.ts](./src/utils/betrvg.ts) |
 | Tastenkürzel (Rückgängig, Wiederholen, Suche)  | [shortcuts.ts](./src/utils/shortcuts.ts)                              |
-| Bank-Governance: Regeln, Schwellen, Fundstellen, Erkennungsmuster | [governanceCheck.ts](./src/utils/governanceCheck.ts) |
-| Strukturrollen: Bezeichnungen, Erkennung aus dem Titel, Führungsebenen | [structureRole.ts](./src/utils/structureRole.ts) |
+| Bank-Governance: Regeln, Schwellen, Fundstellen, Erkennungsmuster | [governanceCheck.ts](./src/utils/governanceCheck.ts); Texte in [areas/governance.ts](./src/i18n/areas/governance.ts) |
+| Strukturrollen: Bezeichnungen, Erkennung aus dem Titel (auch englische und französische Titel), Führungsebenen | [structureRole.ts](./src/utils/structureRole.ts) |
 | Regelungsabrede (OBS): Prüfung, Fundstellen und Texte | [governance.ts](./src/utils/governance.ts)             |
 | Zustandswechsel von IST, SOLL, Pool, TOM und Beschlüssen (Rückgängig, Wiederholen, Abgleich von IST-Korrekturen) | [board.ts](./src/utils/board.ts) |
-| TOM: Funktionsblöcke ableiten, FTE-Bilanz, Überführung ins SOLL | [tom.ts](./src/utils/tom.ts)                  |
+| TOM: Funktionsblöcke ableiten, FTE-Bilanz, Überführung ins SOLL | [tom.ts](./src/utils/tom.ts); Texte in [areas/tomText.ts](./src/i18n/areas/tomText.ts) und [areas/tom.ts](./src/i18n/areas/tom.ts) |
 | Stellenanteil (FTE): Rechnen, Eingabe, Anzeige | [fte.ts](./src/utils/fte.ts)                                        |
 | Mehrere Personen je Stelle (n:1): Kapazität, Köpfe, Teilvakanz | [occupancy.ts](./src/utils/occupancy.ts)                |
 | XML-Datei: Export, Import, Dateiname       | [xmlSerialization.ts](./src/utils/xmlSerialization.ts)                  |
 | Teil-XML: Herausschneiden, Zerlegen nach Ebenen, Zusammenführen, Konfliktprüfung | [xmlMerge.ts](./src/utils/xmlMerge.ts)         |
 | Große Organisationen: Suche, Filtermodi, Fokus-Pfad, Auf-/Zuklappen, erste Anzeige (`LARGE_TREE`, `INITIAL_TILES`) | [treeFilter.ts](./src/utils/treeFilter.ts) |
 | Beispiele der Oberfläche (PWM, Musterfälle § 613a und Teilzeit) | [sampleData.ts](./src/sampleData.ts)                |
-| Formulierungen der Prüfhinweise            | [findingText.ts](./src/utils/findingText.ts)                            |
+| Formulierungen der Prüfhinweise (Deutsch, Englisch, Französisch) | [findingText.ts](./src/utils/findingText.ts), Texte in [areas/findings.ts](./src/i18n/areas/findings.ts) |
 | Inhalt und Texte der Beschlussvorlage      | [meetingDocument.ts](./src/utils/meetingDocument.ts), gilt für alle Formate |
 | Gestaltung der Word-Datei                  | [wordExport.ts](./src/utils/wordExport.ts)                              |
 | PowerPoint-Organigramm: Folien, Kopf- und Fußzeile, Summary, Pool-Folien | [pptxExport.ts](./src/utils/pptxExport.ts) |
 | PowerPoint-Export: Dialog (Umfang, Sprachen), Dateiname mit Sprachkürzel, mehrere Downloads nacheinander | [PptxExportDialog.tsx](./src/components/PptxExportDialog.tsx), [pptxFileName.ts](./src/utils/pptxFileName.ts), [multiDownload.ts](./src/utils/multiDownload.ts) |
-| Sprachen: Wörterbücher der Oberfläche (Deutsch, Englisch, Französisch), Umschalter, Merken der Sprache, Zahlen- und Datumsformat | [src/i18n/](./src/i18n) (`de.ts`, `en.ts`, `fr.ts`, [storage.ts](./src/i18n/storage.ts), [format.ts](./src/i18n/format.ts)), [LanguageSwitch.tsx](./src/components/LanguageSwitch.tsx) |
+| Sprachen: Wörterbücher der Oberfläche (Deutsch, Englisch, Französisch) je Bereich, Umschalter, Merken der Sprache, Zahlen- und Datumsformat | [src/i18n/](./src/i18n) (`de.ts`, `en.ts`, `fr.ts`, Bereiche in [areas/](./src/i18n/areas), [storage.ts](./src/i18n/storage.ts), [format.ts](./src/i18n/format.ts)), [LanguageSwitch.tsx](./src/components/LanguageSwitch.tsx) |
 | PowerPoint-Folientexte in drei Sprachen: Überschriften, Legende, Badges; Management Summary und TOM-Bilanz | [src/i18n/pptx/](./src/i18n/pptx), [pptxContent.ts](./src/utils/pptxContent.ts) |
 | PowerPoint: Inhalt, Farben und Legende der Kacheln | [pptxTiles.ts](./src/utils/pptxTiles.ts), Rangfolge `TILE_PRIORITY` in [findingText.ts](./src/utils/findingText.ts) |
 | PowerPoint: Anordnung (Zeilen, Stapel, Übersicht und Detail-Folien) | [orgLayout.ts](./src/utils/orgLayout.ts)                |

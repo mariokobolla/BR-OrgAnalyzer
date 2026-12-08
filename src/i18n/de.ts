@@ -1,4 +1,5 @@
 import type { StructureRole } from '../types.ts'
+import { AREAS } from './areas/index.ts'
 
 /** Strukturrollen: Die Annotation stellt sicher, dass keine Rolle fehlt (`en.ts` und `fr.ts` nutzen denselben Typ). */
 const STRUCTURE_ROLES: Record<StructureRole, string> = {
@@ -23,6 +24,7 @@ export const de = {
   app: {
     pageTitle: 'BR-OrgBoard – Reorganisations-Analyse',
     subtitle: 'Reorganisations-Analyse für den Betriebsrat · läuft lokal im Browser',
+    ...AREAS.app.de,
   },
 
   language: {
@@ -174,6 +176,21 @@ export const de = {
 
   /** Strukturrollen der Stellen, in der Reihenfolge der Auswahl */
   structureRoles: STRUCTURE_ROLES,
+
+  // Bereiche der Phase 2 (siehe areas/types.ts): Jeder liegt in einer eigenen Datei mit allen drei Sprachfassungen.
+  common: AREAS.common.de,
+  edit: AREAS.edit.de,
+  findings: AREAS.findings.de,
+  governance: AREAS.governance.de,
+  hearing: AREAS.hearing.de,
+  help: AREAS.help.de,
+  pool: AREAS.pool.de,
+  quickInput: AREAS.quickInput.de,
+  summary: AREAS.summary.de,
+  tom: AREAS.tom.de,
+  tomText: AREAS.tomText.de,
+  transfer: AREAS.transfer.de,
+  tree: AREAS.tree.de,
 }
 
 /** Typ aller Wörterbücher: Englisch und Französisch haben genau die Schlüssel des Deutschen. */

@@ -1,7 +1,8 @@
 import { useId, useRef, useState, type ChangeEvent } from 'react'
 import { ChevronDown, ChevronRight, ClipboardPaste, FileSpreadsheet, FileText, FileUp, ListTree, Plus } from 'lucide-react'
+import { useI18n } from '../i18n/index.ts'
 import type { SampleId } from '../sampleData.ts'
-import { QUICK_INPUT_FORMAT, decodeTextFile, type QuickInputIssue } from '../utils/quickInput.ts'
+import { decodeTextFile, type QuickInputIssue } from '../utils/quickInput.ts'
 import { BUTTON_PRIMARY, BUTTON_SECONDARY, CARD, INPUT } from './ui.ts'
 
 interface QuickInputPanelProps {
@@ -14,7 +15,7 @@ interface QuickInputPanelProps {
   /** Rücklauf von Human Resources als neuen SOLL-Stand laden; nur mit geladener Organisation (sonst fehlt die Schaltfläche) */
   onLoadReturn?: () => void
   onStartEmpty: () => void
-  /** Beispiele zur Auswahl; die Erläuterung steht unter der Auswahl */
+  /** Beispiele zur Auswahl; Bezeichnung und Erläuterung stehen in der Sprache der Oberfläche im Wörterbuch (`samples`) */
   samples: readonly { id: SampleId; label: string; description: string }[]
   onLoadSample: (id: SampleId) => void
 }
@@ -37,6 +38,9 @@ export function QuickInputPanel({
   samples,
   onLoadSample,
 }: QuickInputPanelProps) {
+  const { t } = useI18n()
+  const texts = t.quickInput
+  const panel = texts.panel
   const fileInputRef = useRef<HTMLInputElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const sampleSelectId = useId()
@@ -58,25 +62,19 @@ export function QuickInputPanel({
     } catch {
       // Ohne Berechtigung, in älteren Browsern oder in unsicheren Kontexten bleibt nur das Einfügen von Hand.
       textareaRef.current?.focus()
-      setPasteHint({
-        ok: false,
-        text: 'Der Browser gibt die Zwischenablage nicht frei. Das Eingabefeld ist aktiv: bitte mit Strg+V einfügen.',
-      })
+      setPasteHint({ ok: false, text: panel.clipboardBlocked })
       return
     }
     const lineCount = clipboardText.split(/\r?\n/).filter((line) => line.trim() !== '').length
     if (lineCount === 0) {
-      setPasteHint({
-        ok: false,
-        text: 'Die Zwischenablage enthält keinen Text. In Excel die Zellen markieren, mit Strg+C kopieren und erneut versuchen.',
-      })
+      setPasteHint({ ok: false, text: panel.clipboardEmpty })
       return
     }
-    if (text.trim() !== '' && !window.confirm('Die vorhandene Eingabe wird durch die Zwischenablage ersetzt. Fortfahren?')) {
+    if (text.trim() !== '' && !window.confirm(panel.confirmReplace)) {
       return
     }
     onTextChange(clipboardText)
-    setPasteHint({ ok: true, text: `${lineCount === 1 ? '1 Zeile' : `${lineCount} Zeilen`} aus der Zwischenablage eingefügt.` })
+    setPasteHint({ ok: true, text: panel.pasted(lineCount) })
   }
 
   return (
@@ -89,51 +87,34 @@ export function QuickInputPanel({
           className="flex w-full cursor-pointer items-center gap-2 rounded-xl px-4 py-3 text-left text-sm font-bold focus-visible:outline-2 focus-visible:outline-blue-600"
         >
           {open ? <ChevronDown size={16} aria-hidden /> : <ChevronRight size={16} aria-hidden />}
-          IST-Zustand laden (Schnelleingabe / CSV)
+          {panel.title}
         </button>
       </h2>
 
       {open && (
         <div className="space-y-3 border-t border-slate-200 px-4 py-3">
           <p className="text-xs leading-relaxed text-slate-600">
-            Eine Stelle je Zeile:{' '}
-            <code className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-slate-800">{QUICK_INPUT_FORMAT}</code>
+            {panel.formatIntro}{' '}
+            <code className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-slate-800">{texts.format}</code>
             <br />
-            Einrückung mit Leerzeichen bedeutet Unterstellung. Alternativ nennt die Spalte Manager-ID (auch
-            „Vorgesetzter“ oder „Reports To“) Stellen-ID, Personalnummer oder Namen der Führungskraft. Ein leerer Name
-            oder „vakant“ kennzeichnet eine unbesetzte Stelle. Standorte dürfen als Klarname stehen („Frankfurt“ wird
-            zu FRA). Mit Kopfzeile (Spalte „ID“, „Personalnummer“ oder „Name“ samt weiteren Spalten) ist die
-            Spaltenreihenfolge frei; fehlende IDs werden fortlaufend vergeben (P001, P002 …). Die optionale Spalte
-            „Strukturrolle“ (Bereichs-, Abteilungs-, Gruppen-, Team-/Sachgebietsleitung, Fachstruktur oder Vorstand)
-            steuert die Governance-Prüfung; ohne Angabe wird sie aus der Stellenbezeichnung abgeleitet. Die optionale
-            Spalte „FTE“ (auch „Teilzeitquote“, „Beschäftigungsgrad“, „Arbeitszeitanteil“, „Prozent“, „Kapazität“ oder
-            „Stellenanteil“, z. B. 0,6 oder 60 %) nennt den Arbeitszeitanteil der Person von 0,1 bis 1,0; ohne Angabe
-            gilt 1,0. Mehrere Zeilen mit derselben Stellen-ID und gleichen Stellenangaben, aber verschiedenen Personen
-            (Job-Sharing, z. B. 60 % + 40 %) werden zu einer Stelle mit mehreren Besetzungen zusammengefasst; die
-            Kapazität einer Stelle beträgt höchstens 1,0 FTE. Eine abweichende Planstellenkapazität nennt die
-            optionale Spalte „Stellenkapazität“. Zeilen aus Excel lassen
-            sich samt Kopfzeile einfügen – mit Strg+V oder über den Button „Aus Zwischenablage einfügen“.
+            {panel.help}
           </p>
           {onLoadReturn && (
             <p className="text-xs leading-relaxed text-slate-600">
-              <strong>HR-Rücklauf:</strong> Die von HR in Excel bearbeitete Datei „CSV: Alle Daten für HR“ (Spalte „Zustand“)
-              einlesen oder einfügen und „Als neuen SOLL-Stand laden (HR-Rücklauf)“ wählen. Die Zeilen IST und Entfallen werden
-              übersprungen, die Zeilen SOLL bilden den neuen SOLL-Stand, die Zeilen Pool 1 und Pool 2 den Mitarbeiter-Pool; das
-              IST bleibt unverändert, „Rückgängig“ stellt den bisherigen Stand wieder her. Personalnummern mit führenden Nullen
-              dürfen Excel nicht in Zahlen umwandeln (Spalte als Text formatieren).
+              <strong>{panel.returnTitle}</strong> {panel.returnHelp}
             </p>
           )}
 
           <textarea
             ref={textareaRef}
-            aria-label="Schnelleingabe der Stellen"
+            aria-label={panel.inputLabel}
             className="block h-56 w-full resize-y rounded-md border border-slate-300 bg-white px-3 py-2 font-mono text-xs leading-relaxed whitespace-pre text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-2 focus:outline-blue-600/30"
             value={text}
             onChange={(event) => {
               setPasteHint(null)
               onTextChange(event.target.value)
             }}
-            placeholder={'P001; Anna Beispiel; Bereichsleitung; FRA; 14; PWM\n  P002; Bernd Muster; Teamleitung; FRA; 12'}
+            placeholder={`${panel.placeholderRoot}\n  ${panel.placeholderChild}`}
             spellCheck={false}
             wrap="off"
           />
@@ -151,7 +132,7 @@ export function QuickInputPanel({
             <ul role="alert" className="space-y-0.5 rounded-md border border-red-300 bg-red-50 px-3 py-2 text-xs text-red-900">
               {issues.map((issue, index) => (
                 <li key={index}>
-                  {issue.line > 0 && <strong>Zeile {issue.line}: </strong>}
+                  {issue.line > 0 && <strong>{panel.line(issue.line)}</strong>}
                   {issue.message}
                 </li>
               ))}
@@ -161,30 +142,25 @@ export function QuickInputPanel({
           <div className="flex flex-wrap gap-2">
             <button type="button" className={BUTTON_PRIMARY} onClick={onLoad}>
               <ListTree size={16} aria-hidden />
-              Als IST-Zustand laden
+              {panel.load}
             </button>
             {onLoadReturn && (
-              <button
-                type="button"
-                className={BUTTON_SECONDARY}
-                onClick={onLoadReturn}
-                title="Für die von HR bearbeitete Datei „CSV: Alle Daten für HR“: Ersetzt das SOLL (und den Mitarbeiter-Pool), das IST bleibt unverändert."
-              >
+              <button type="button" className={BUTTON_SECONDARY} onClick={onLoadReturn} title={panel.loadReturnTitle}>
                 <FileSpreadsheet size={16} aria-hidden />
-                Als neuen SOLL-Stand laden (HR-Rücklauf)
+                {panel.loadReturn}
               </button>
             )}
             <button type="button" className={BUTTON_SECONDARY} onClick={pasteFromClipboard}>
               <ClipboardPaste size={16} aria-hidden />
-              Aus Zwischenablage einfügen
+              {panel.paste}
             </button>
             <button type="button" className={BUTTON_SECONDARY} onClick={onStartEmpty}>
               <Plus size={16} aria-hidden />
-              Leere Organisation beginnen
+              {panel.startEmpty}
             </button>
             <button type="button" className={BUTTON_SECONDARY} onClick={() => fileInputRef.current?.click()}>
               <FileUp size={16} aria-hidden />
-              CSV-/Textdatei einlesen
+              {panel.readFile}
             </button>
             <input
               ref={fileInputRef}
@@ -197,7 +173,7 @@ export function QuickInputPanel({
 
           <div className="flex flex-wrap items-center gap-2 border-t border-slate-200 pt-3">
             <label htmlFor={sampleSelectId} className="text-xs font-semibold text-slate-600">
-              Beispiel
+              {panel.example}
             </label>
             <select
               id={sampleSelectId}
@@ -207,15 +183,15 @@ export function QuickInputPanel({
             >
               {samples.map((candidate) => (
                 <option key={candidate.id} value={candidate.id}>
-                  {candidate.label}
+                  {texts.samples[candidate.id].label}
                 </option>
               ))}
             </select>
             <button type="button" className={BUTTON_SECONDARY} onClick={() => onLoadSample(sample.id)}>
               <FileText size={16} aria-hidden />
-              Beispiel laden
+              {panel.loadExample}
             </button>
-            <p className="basis-full text-xs leading-relaxed text-slate-500">{sample.description}</p>
+            <p className="basis-full text-xs leading-relaxed text-slate-500">{texts.samples[sample.id].description}</p>
           </div>
         </div>
       )}

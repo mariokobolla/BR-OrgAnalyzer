@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
+import { useI18n } from '../i18n/index.ts'
 import { BUTTON_PRIMARY, BUTTON_SECONDARY, HINT_TEXT, INPUT, LABEL } from './ui.ts'
 
 /** Vakante Stelle, die die Person aus dem Pool übernehmen kann. */
@@ -30,6 +31,8 @@ export function PoolAssignDialog({
   onConfirm,
   onClose,
 }: PoolAssignDialogProps) {
+  const { t } = useI18n()
+  const text = t.pool.assign
   const dialogRef = useRef<HTMLDialogElement>(null)
   const id = useId()
   const [targetId, setTargetId] = useState(presetId ?? '')
@@ -59,18 +62,18 @@ export function PoolAssignDialog({
     >
       <form onSubmit={submit}>
         <h2 id={`${id}-heading`} className="border-b border-slate-200 px-5 py-3 text-base font-bold">
-          Stelle zuweisen
+          {text.heading}
         </h2>
 
         <div className="space-y-4 px-5 py-4">
           <p className="text-sm text-slate-700">
-            Person: <strong>{personLabel}</strong>
-            <span className={HINT_TEXT}>Bisher: {formerPosition}</span>
+            {t.pool.shared.person} <strong>{personLabel}</strong>
+            <span className={HINT_TEXT}>{text.former(formerPosition)}</span>
           </p>
 
           <div>
             <label htmlFor={`${id}-filter`} className={LABEL}>
-              Stelle suchen (vakant oder mit freiem Anteil)
+              {text.searchLabel}
             </label>
             <input
               id={`${id}-filter`}
@@ -78,12 +81,12 @@ export function PoolAssignDialog({
               className={INPUT}
               value={filter}
               onChange={(event) => setFilter(event.target.value)}
-              placeholder="ID, Funktion, Standort oder Grade"
+              placeholder={text.searchPlaceholder}
               autoComplete="off"
               spellCheck={false}
             />
             <label htmlFor={`${id}-target`} className={`${LABEL} mt-3`}>
-              Vakante Stelle bzw. Teilvakanz
+              {text.listLabel}
             </label>
             <select
               id={`${id}-target`}
@@ -106,25 +109,19 @@ export function PoolAssignDialog({
               ))}
             </select>
             <p id={`${id}-count`} className={`${HINT_TEXT} mt-1`}>
-              {candidates.length === 0
-                ? 'Im SOLL gibt es keine Stelle mit freier Kapazität.'
-                : `${visible.length} von ${candidates.length} Stellen mit freier Kapazität`}
+              {candidates.length === 0 ? t.pool.shared.noCapacity : text.count(visible.length, candidates.length)}
             </p>
           </div>
 
-          <p className={HINT_TEXT}>
-            Die Person wechselt auf die Stelle und verlässt den Pool. Titel, Grade, Abteilung, Standort und Führungskraft
-            der Stelle bleiben, denn das ist die ausgeschriebene Stelle. Bei einer Teilvakanz kommt die Person zu den
-            übrigen Besetzungen hinzu; sie erhält ihren Arbeitszeitanteil, höchstens den freien Anteil.
-          </p>
+          <p className={HINT_TEXT}>{text.hint}</p>
         </div>
 
         <div className="flex justify-end gap-2 rounded-b-xl border-t border-slate-200 bg-slate-50 px-5 py-3">
           <button type="button" className={BUTTON_SECONDARY} onClick={onClose}>
-            Abbrechen
+            {t.common.cancel}
           </button>
           <button type="submit" className={BUTTON_PRIMARY} disabled={!target}>
-            Übernehmen
+            {t.common.apply}
           </button>
         </div>
       </form>

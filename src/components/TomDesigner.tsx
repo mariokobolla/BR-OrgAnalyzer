@@ -11,37 +11,22 @@ import {
   Undo2,
   X,
 } from 'lucide-react'
+import { formatFteFor, useI18n } from '../i18n/index.ts'
 import type { TomCapability, TomSummary } from '../types.ts'
-import { formatFte, roundFte } from '../utils/fte.ts'
+import { roundFte } from '../utils/fte.ts'
 import {
   DEFAULT_TOM_APPLY_MODE,
   TOM_APPLY_MODE_LABELS,
-  TOM_PRESERVE_WARNING,
   capabilityBalance,
   nextCapabilityId,
+  tomApplyModeLabel,
+  tomPreserveWarning,
   type CapabilityHeads,
   type CapabilityStatus,
   type TomApplyMode,
   type TomCapabilityEdit,
 } from '../utils/tom.ts'
 import { BUTTON_PRIMARY, BUTTON_SECONDARY, CARD, HINT_TEXT, INPUT, LABEL, RADIO_OPTION, TAG } from './ui.ts'
-
-/** Erläuterung unter jeder Option von „In SOLL-Organisation & Pool überführen“. */
-const MODE_HINTS: Readonly<Record<TomApplyMode, string>> = {
-  affectedToPool:
-    'Unveränderte Teams bleiben besetzt. Nur gekürzte, geteilte oder übergehende Funktionsblöcke werden geleert: Alle ihre Personen kommen neutral in den Pool (keine Vorauswahl, kein Vermerk „Übergang § 613a“), im SOLL entstehen so viele Vakanzen (§ 93), wie das TOM an Verbleib und Aufbau vorsieht. Wer bleibt, steht danach zur fairen Auswahl.',
-  preserve:
-    'Je Funktionsblock bleiben Personen bis zum Verbleib-Volumen in der Reihenfolge des Organigramms auf ihren Stellen; wessen Stelle auf Übergang oder Abbau fällt, kommt in den Pool. Neue Stellen entstehen als Vakanz.',
-  tabulaRasa:
-    'Simulation „freiwillige Neubewerbung“ für flächendeckende Bewerbungsverfahren: Es entstehen so viele Vakanzen (§ 93), wie das TOM an Verbleib und Aufbau vorsieht, und alle Personen kommen in den Pool, auch aus unveränderten Blöcken.',
-}
-
-/** Kurzname des Modus in der Meldung nach der Überführung. */
-const MODE_NAMES: Readonly<Record<TomApplyMode, string>> = {
-  affectedToPool: 'Betroffene Blöcke neutral im Pool',
-  preserve: 'Bestand vorläufig fortgeschrieben',
-  tabulaRasa: 'Tabula Rasa',
-}
 
 /** Ergebnis von „In SOLL-Organisation & Pool überführen“ für die Meldung im TOM-Designer. */
 export interface TomApplyNotice {
@@ -53,6 +38,7 @@ export interface TomApplyNotice {
   poolPersons: number
   /** Davon mit vorgesehenem Übergang nach § 613a BGB */
   transferPersons: number
+  /** Hinweise aus `applyTomToSoll`: Sie stehen schon in der Sprache, die beim Überführen galt (`options.locale`) */
   notes: readonly string[]
 }
 
@@ -61,7 +47,7 @@ interface TomDesignerProps {
   summary: TomSummary
   /** Köpfe je Funktionsblock aus dem IST-Organigramm (Schlüssel: Kennung); das Arbeitsrecht zählt Köpfe, nicht FTE */
   heads: ReadonlyMap<string, CapabilityHeads>
-  /** Hinweis zu Betriebsänderung und Sozialplan; null ohne Anlass */
+  /** Hinweis zu Betriebsänderung und Sozialplan, in der Sprache der Oberfläche (`tomAlert(summary, locale)`); null ohne Anlass */
   alert: { title: string; detail: string } | null
   /** Namen der Funktionsblöcke, deren Verbleib, Übergang und Abbau nicht dem IST-FTE entsprechen */
   unbalancedNames: readonly string[]
@@ -153,8 +139,8 @@ function idList(ids: readonly string[]): string {
   return ids.length > 8 ? `${shown} … (+${ids.length - 8})` : shown
 }
 
-function gradeText(grade: number | null): string {
-  return grade === null ? 'ohne Grade' : `G${grade}`
+function gradeText(grade: number | null, none: string): string {
+  return grade === null ? none : `G${grade}`
 }
 
 export function TomDesigner({
@@ -180,6 +166,9 @@ export function TomDesigner({
   onShowOrg,
 }: TomDesignerProps) {
   const id = useId()
+  const { locale, t } = useI18n()
+  const texts = t.tom
+  const fteText = (value: number) => formatFteFor(value, locale)
   const [mode, setMode] = useState<TomApplyMode>(DEFAULT_TOM_APPLY_MODE)
   const [keepLeaders, setKeepLeaders] = useState(true)
   /** Kennung des gerade angelegten Funktionsblocks, dessen Namensfeld den Fokus bekommt, sobald er dasteht */
@@ -199,90 +188,81 @@ export function TomDesigner({
     onAdd()
   }
 
-  const chips: { label: string; value: number; style: string; title: string }[] = [
+  const chipTexts = texts.balance.chips
+  const chips: { id: string; label: string; value: number; style: string; title: string }[] = [
     {
-      label: 'IST-FTE',
+      id: 'ist',
+      ...chipTexts.ist,
       value: summary.istFte,
       style: 'bg-slate-50 text-slate-800 ring-slate-300',
-      title: 'Stellenvolumen aller Funktionsblöcke im IST (Stellen mit Stellenanteil, vakante eingeschlossen)',
     },
     {
-      label: 'Verbleib Bank SE (FTE)',
+      id: 'keep',
+      ...chipTexts.keep,
       value: summary.keepFte,
       style: 'bg-emerald-50 text-emerald-900 ring-emerald-300',
-      title: 'Stellenvolumen, das in der Bank SE (Alt-AG) verbleibt',
     },
     {
-      label: 'Übergang § 613a (FTE)',
+      id: 'transfer',
+      ...chipTexts.transfer,
       value: summary.transferFte,
       style: summary.transferFte > 0 ? 'bg-indigo-50 text-indigo-900 ring-indigo-300' : 'bg-slate-50 text-slate-500 ring-slate-300',
-      title: 'Stellenvolumen, das im Betriebsübergang (§ 613a BGB) an die Käufer-Gesellschaft übergeht',
     },
     {
-      label: 'Netto-Abbau (FTE)',
+      id: 'cut',
+      ...chipTexts.cut,
       value: summary.cutFte,
       style: summary.cutFte > 0 ? 'bg-red-600 text-white ring-red-800' : 'bg-slate-50 text-slate-500 ring-slate-300',
-      title: 'Stellenvolumen, das netto wegfällt',
     },
     {
-      label: 'Aufbau (FTE)',
+      id: 'build',
+      ...chipTexts.build,
       value: summary.newFte,
       style: summary.newFte > 0 ? 'bg-blue-50 text-blue-900 ring-blue-300' : 'bg-slate-50 text-slate-500 ring-slate-300',
-      title: 'Geplanter Aufbau neuer Stellen (Ausschreibung nach § 93 BetrVG prüfen)',
     },
   ]
 
   return (
     <div className="space-y-4">
-      <section aria-label="TOM-Designer" className={`${CARD} space-y-3 px-4 py-3`}>
+      <section aria-label={texts.header.region} className={`${CARD} space-y-3 px-4 py-3`}>
         <div>
-          <h2 className="text-base font-bold">TOM-Designer (FTE-Planung)</h2>
-          <p className="mt-1 text-xs leading-relaxed text-slate-600">
-            Target Operating Model: Das IST-Organigramm wird zu Funktionsblöcken mit ihrem Stellenvolumen in FTE
-            verdichtet. Im SOLL-TOM planen Sie je Funktionsblock, wie viel in der Bank SE verbleibt, im Betriebsübergang
-            (§ 613a BGB) übergeht, wegfällt oder neu aufgebaut wird. Daraus entsteht die SOLL-Organisation samt
-            Mitarbeiter-Pool.
-          </p>
+          <h2 className="text-base font-bold">{texts.header.title}</h2>
+          <p className="mt-1 text-xs leading-relaxed text-slate-600">{texts.header.intro}</p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            className={BUTTON_SECONDARY}
-            onClick={onDerive}
-            title="Verdichtet das IST-Organigramm nach Abteilung, Standort und Funktion zu Funktionsblöcken (ersetzt das vorhandene TOM)"
-          >
+          <button type="button" className={BUTTON_SECONDARY} onClick={onDerive} title={texts.actions.derive.title}>
             <ScanSearch size={16} aria-hidden />
-            Aus IST-Organisation ableiten (Reverse Engineering)
+            {texts.actions.derive.label}
           </button>
-          <button type="button" className={BUTTON_SECONDARY} onClick={add} title="Legt einen Funktionsblock von Hand an">
+          <button type="button" className={BUTTON_SECONDARY} onClick={add} title={texts.actions.add.title}>
             <Plus size={16} aria-hidden />
-            Funktionsblock hinzufügen
+            {texts.actions.add.label}
           </button>
           <button
             type="button"
             className={BUTTON_SECONDARY}
             onClick={onUndo}
             disabled={!canUndo}
-            title="Letzte Änderung an IST, SOLL, Pool oder TOM rückgängig machen (Strg+Z)"
+            title={texts.actions.undoTitle}
           >
             <Undo2 size={16} aria-hidden />
-            Rückgängig
+            {t.common.undo}
           </button>
           <button
             type="button"
             className={BUTTON_SECONDARY}
             onClick={onRedo}
             disabled={!canRedo}
-            title="Zuletzt rückgängig gemachte Änderung wiederholen (Strg+Y oder Strg+Umschalt+Z)"
+            title={texts.actions.redoTitle}
           >
             <Redo2 size={16} aria-hidden />
-            Wiederholen
+            {t.common.redo}
           </button>
         </div>
 
         <fieldset className="space-y-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5">
-          <legend className="px-1 text-xs font-semibold text-slate-700">SOLL-Organisation und Pool aus dem TOM erzeugen</legend>
+          <legend className="px-1 text-xs font-semibold text-slate-700">{texts.apply.legend}</legend>
           <div className="grid gap-2 lg:grid-cols-3">
             {(Object.keys(TOM_APPLY_MODE_LABELS) as TomApplyMode[]).map((option) => (
               <label key={option} className={RADIO_OPTION}>
@@ -294,12 +274,12 @@ export function TomDesigner({
                   onChange={() => setMode(option)}
                 />
                 <span>
-                  {TOM_APPLY_MODE_LABELS[option]}
-                  <span className={HINT_TEXT}>{MODE_HINTS[option]}</span>
+                  {tomApplyModeLabel(option, locale)}
+                  <span className={HINT_TEXT}>{texts.apply.hints[option]}</span>
                   {option === 'preserve' && (
                     <span className="mt-1 flex items-start gap-1 text-xs font-semibold text-amber-900">
                       <TriangleAlert size={13} className="mt-0.5 shrink-0" aria-hidden />
-                      {TOM_PRESERVE_WARNING}
+                      {tomPreserveWarning(locale)}
                     </span>
                   )}
                 </span>
@@ -314,17 +294,17 @@ export function TomDesigner({
                 disabled={mode !== 'tabulaRasa'}
                 onChange={(event) => setKeepLeaders(event.target.checked)}
               />
-              Führungsstellen bleiben direkt besetzt (nur bei Tabula Rasa)
+              {texts.apply.keepLeaders}
             </label>
             <button
               type="button"
               className={`${BUTTON_PRIMARY} ml-auto`}
               onClick={() => onApply(mode, keepLeaders)}
               disabled={tom.length === 0}
-              title="Ersetzt SOLL-Organisation und Mitarbeiter-Pool durch den aus dem TOM abgeleiteten Stand"
+              title={texts.apply.button.title}
             >
               <ArrowRightLeft size={16} aria-hidden />
-              In SOLL-Organisation &amp; Pool überführen
+              {texts.apply.button.label}
             </button>
           </div>
         </fieldset>
@@ -332,30 +312,30 @@ export function TomDesigner({
 
       {applied && (
         <section
-          aria-label="Ergebnis der Überführung"
+          aria-label={texts.notice.region}
           className="flex items-start gap-2 rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-3 text-sm text-emerald-950"
         >
           <Check size={18} className="mt-0.5 shrink-0" aria-hidden />
           <div className="flex-1 space-y-1">
             <p>
-              <strong>Das SOLL wurde aus dem TOM abgeleitet</strong> ({MODE_NAMES[applied.mode]}):{' '}
-              {applied.positions} {applied.positions === 1 ? 'Stelle' : 'Stellen'} im SOLL, davon {applied.vacancies}{' '}
-              {applied.vacancies === 1 ? 'Vakanz' : 'Vakanzen'} (§ 93 BetrVG); {applied.poolPersons}{' '}
-              {applied.poolPersons === 1 ? 'Person' : 'Personen'} im Mitarbeiter-Pool
-              {applied.transferPersons > 0 ? ` (davon ${applied.transferPersons} mit vorgesehenem Übergang nach § 613a BGB)` : ''}.
-              „Rückgängig“ stellt den bisherigen Stand wieder her.
+              <strong>{texts.notice.headline}</strong>{' '}
+              {texts.notice.summary(
+                texts.notice.modeNames[applied.mode],
+                applied.positions,
+                applied.vacancies,
+                applied.poolPersons,
+                applied.transferPersons > 0 ? texts.notice.transfer(applied.transferPersons) : '',
+              )}{' '}
+              {texts.notice.undoHint}
             </p>
             {applied.mode === 'preserve' && (
               <p className="flex items-start gap-1.5 rounded-md border border-amber-400 bg-amber-100 px-2 py-1 text-xs font-semibold text-amber-950">
                 <TriangleAlert size={14} className="mt-0.5 shrink-0" aria-hidden />
-                {TOM_PRESERVE_WARNING}
+                {tomPreserveWarning(locale)}
               </p>
             )}
             {applied.mode === 'affectedToPool' && applied.poolPersons > 0 && (
-              <p className="text-xs">
-                Wer auf den Vakanzen bleibt, ist noch offen: Die Zuordnung erfolgt im Organigramm per Drag &amp; Drop oder
-                über „Stelle zuweisen“ im Mitarbeiter-Pool.
-              </p>
+              <p className="text-xs">{texts.notice.assignment}</p>
             )}
             {applied.notes.length > 0 && (
               <ul className="list-disc space-y-0.5 pl-5 text-xs">
@@ -366,13 +346,13 @@ export function TomDesigner({
             )}
             <button type="button" className={`${BUTTON_SECONDARY} mt-1`} onClick={onShowOrg}>
               <Network size={16} aria-hidden />
-              Zum Organigramm wechseln
+              {texts.notice.showOrg}
             </button>
           </div>
           <button
             type="button"
             onClick={onDismissApplied}
-            aria-label="Meldung schließen"
+            aria-label={texts.notice.dismiss}
             className="cursor-pointer rounded p-0.5 hover:bg-black/10 focus-visible:outline-2 focus-visible:outline-blue-600"
           >
             <X size={16} aria-hidden />
@@ -380,36 +360,36 @@ export function TomDesigner({
         </section>
       )}
 
-      <section aria-label="FTE-Bilanz" className={`${CARD} space-y-2 px-4 py-3`}>
+      <section aria-label={texts.balance.region} className={`${CARD} space-y-2 px-4 py-3`}>
         <ul className="flex flex-wrap gap-1.5">
           {chips.map((chip) => (
-            <li key={chip.label} title={chip.title} className={`${CHIP} ${chip.style}`}>
-              {chip.label}: {formatFte(chip.value)}
+            <li key={chip.id} title={chip.title} className={`${CHIP} ${chip.style}`}>
+              {texts.balance.chip(chip.label, fteText(chip.value))}
             </li>
           ))}
           {summary.istHeads !== undefined && (
             <li
-              title="Köpfe (Personen) auf den Stellen aller Funktionsblöcke im IST: Das Arbeitsrecht (§ 111 BetrVG, § 17 KSchG) zählt Köpfe, nicht FTE. Auf 2,0 FTE können vier Teilzeitkräfte sitzen."
+              title={texts.balance.istHeads.title(fteText(2))}
               className={`${CHIP} bg-slate-50 text-slate-800 ring-slate-300`}
             >
-              IST-Köpfe (Headcount): {summary.istHeads}
+              {texts.balance.istHeads.text(summary.istHeads)}
             </li>
           )}
           {summary.cutHeads !== undefined && summary.transferHeads !== undefined && summary.cutHeads + summary.transferHeads > 0 && (
             <li
-              title="Köpfe auf den Stellen, die bei „Bestand vorläufig fortschreiben“ (Listenreihenfolge) auf Abbau oder Übergang fallen: ein rechnerischer Anhaltswert, keine Auswahl von Personen"
+              title={texts.balance.affectedHeads.title}
               className={`${CHIP} ${summary.headsExceedFte ? 'bg-amber-100 text-amber-950 ring-amber-500' : 'bg-slate-50 text-slate-800 ring-slate-300'}`}
             >
-              Betroffene Köpfe: {summary.cutHeads} im Abbau · {summary.transferHeads} im Übergang
-              {summary.headsExceedFte ? ' (mehr Köpfe als FTE)' : ''}
+              {texts.balance.affectedHeads.text(summary.cutHeads, summary.transferHeads)}
+              {summary.headsExceedFte ? texts.balance.affectedHeads.exceeds : ''}
             </li>
           )}
           {unbalancedNames.length > 0 && (
             <li
-              title={`Verbleib, Übergang und Abbau entsprechen nicht dem IST-FTE: ${unbalancedNames.join('; ')}`}
+              title={texts.balance.unbalanced.title(unbalancedNames.join('; '))}
               className={`${CHIP} bg-red-600 text-white ring-red-800`}
             >
-              ⚡ Unstimmige Summe: {unbalancedNames.length} {unbalancedNames.length === 1 ? 'Funktionsblock' : 'Funktionsblöcke'}
+              {texts.balance.unbalanced.text(unbalancedNames.length)}
             </li>
           )}
         </ul>
@@ -417,35 +397,30 @@ export function TomDesigner({
           <p className="flex items-start gap-2 rounded-lg border border-amber-400 bg-amber-100 px-3 py-2 text-sm text-amber-950">
             <TriangleAlert size={16} className="mt-0.5 shrink-0" aria-hidden />
             <span>
-              <strong>{alert.title}:</strong> {alert.detail}
+              <strong>{texts.balance.alertTitle(alert.title)}</strong> {alert.detail}
             </span>
           </p>
         )}
         {staleIds.size > 0 && (
           <p className="rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-xs text-slate-700">
-            Das IST-Organigramm hat sich seit der Ableitung geändert ({staleIds.size}{' '}
-            {staleIds.size === 1 ? 'Funktionsblock weicht' : 'Funktionsblöcke weichen'} ab). „Aus IST-Organisation
-            ableiten“ erstellt das TOM neu; die bisherige Planung geht dabei verloren (Rückgängig möglich).
+            {texts.balance.stale(staleIds.size)}
           </p>
         )}
       </section>
 
       {tom.length === 0 ? (
-        <section className={`${CARD} px-4 py-6 text-center text-sm text-slate-600`}>
-          Noch kein TOM. Mit „Aus IST-Organisation ableiten“ entstehen die Funktionsblöcke aus dem Organigramm; alternativ
-          lässt sich ein Funktionsblock von Hand anlegen.
-        </section>
+        <section className={`${CARD} px-4 py-6 text-center text-sm text-slate-600`}>{texts.empty}</section>
       ) : (
         <div className="grid items-stretch gap-x-4 gap-y-3 md:grid-cols-2">
           <h3 className="px-1 text-sm font-bold max-md:hidden">
-            IST-TOM <span className="text-xs font-normal text-slate-500">Referenz, schreibgeschützt</span>
+            {texts.columns.ist.title} <span className="text-xs font-normal text-slate-500">{texts.columns.ist.note}</span>
           </h3>
           <h3 className="px-1 text-sm font-bold max-md:hidden">
-            SOLL-TOM <span className="text-xs font-normal text-slate-500">Planung in FTE</span>
+            {texts.columns.soll.title} <span className="text-xs font-normal text-slate-500">{texts.columns.soll.note}</span>
           </h3>
 
           {tom.map((capability) => {
-            const balance = capabilityBalance(capability)
+            const balance = capabilityBalance(capability, locale)
             // Von Hand angelegte Funktionsblöcke haben keine Stellen im IST und damit keine Köpfe.
             const capabilityHeadcount = capability.sourceNodeIds.length === 0 ? undefined : heads.get(capability.id)
             const patch =
@@ -460,63 +435,60 @@ export function TomDesigner({
             return (
               <Fragment key={capability.id}>
                 <article
-                  aria-label={`IST: ${capability.name}`}
+                  aria-label={texts.ist.label(capability.name)}
                   className="flex flex-col gap-1 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5"
                 >
-                  <p className="text-[11px] font-bold tracking-wide text-slate-500 uppercase md:hidden">IST-TOM</p>
+                  <p className="text-[11px] font-bold tracking-wide text-slate-500 uppercase md:hidden">{texts.columns.ist.title}</p>
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
-                      <h4 className="text-sm font-semibold break-words text-slate-900">{capability.name || 'ohne Bezeichnung'}</h4>
+                      <h4 className="text-sm font-semibold break-words text-slate-900">{capability.name || texts.none.name}</h4>
                       <p className="text-xs text-slate-600">
-                        {capability.department || 'ohne Abteilung'} · {capability.location || 'ohne Standort'} ·{' '}
-                        {gradeText(capability.targetGrade)}
+                        {capability.department || texts.none.department} · {capability.location || texts.none.location} ·{' '}
+                        {gradeText(capability.targetGrade, texts.none.grade)}
                       </p>
                     </div>
                     <p className="shrink-0 text-right">
-                      <span className="text-xl font-bold tabular-nums">{formatFte(capability.istFte)}</span>
-                      <span className="text-xs text-slate-500"> FTE</span>
+                      <span className="text-xl font-bold tabular-nums">{fteText(capability.istFte)}</span>
+                      <span className="text-xs text-slate-500"> {texts.ist.fteUnit}</span>
                       {capabilityHeadcount && (
-                        <span
-                          className="block text-xs text-slate-600 tabular-nums"
-                          title="IST-Köpfe (Headcount): Personen auf den Stellen dieses Funktionsblocks; jede Teilzeitkraft zählt voll"
-                        >
-                          {capabilityHeadcount.istHeads} {capabilityHeadcount.istHeads === 1 ? 'Kopf' : 'Köpfe'}
+                        <span className="block text-xs text-slate-600 tabular-nums" title={texts.ist.headsTitle}>
+                          {texts.ist.headsCount(capabilityHeadcount.istHeads)}
                         </span>
                       )}
                     </p>
                   </div>
                   <p className="text-xs text-slate-500">
                     {capability.sourceNodeIds.length === 0
-                      ? 'Von Hand angelegt: keine Stellen im IST.'
-                      : `${capability.sourceNodeIds.length} ${capability.sourceNodeIds.length === 1 ? 'Stelle' : 'Stellen'}: ${idList(capability.sourceNodeIds)}`}
+                      ? texts.ist.handMade
+                      : texts.ist.sources(capability.sourceNodeIds.length, idList(capability.sourceNodeIds))}
                   </p>
                   {staleIds.has(capability.id) && (
                     <p className={`${TAG} w-fit bg-amber-100 text-amber-950 ring-amber-500`}>
                       <TriangleAlert size={11} aria-hidden />
-                      IST seit der Ableitung geändert
+                      {texts.ist.stale}
                     </p>
                   )}
                 </article>
 
                 <article
-                  aria-label={`SOLL: ${capability.name}`}
+                  aria-label={texts.soll.label(capability.name)}
                   className="flex flex-col gap-2.5 rounded-lg border border-slate-300 bg-white px-3 py-2.5 shadow-sm"
                 >
-                  <p className="text-[11px] font-bold tracking-wide text-slate-500 uppercase md:hidden">SOLL-TOM</p>
+                  <p className="text-[11px] font-bold tracking-wide text-slate-500 uppercase md:hidden">{texts.columns.soll.title}</p>
                   <div className="flex items-center gap-2">
                     <input
                       id={`${id}-${capability.id}-name`}
                       className={`${INPUT} font-semibold`}
                       value={capability.name}
                       onChange={(event) => patch('name')(event.target.value)}
-                      aria-label={`Name des Funktionsblocks ${capability.id}`}
-                      placeholder="Funktionsblock / Aufgabe"
+                      aria-label={texts.soll.nameAria(capability.id)}
+                      placeholder={texts.soll.namePlaceholder}
                     />
                     <button
                       type="button"
                       onClick={() => onRemove(capability.id)}
-                      aria-label={`Funktionsblock ${capability.name || capability.id} entfernen`}
-                      title="Funktionsblock entfernen (Rückgängig möglich)"
+                      aria-label={texts.soll.removeAria(capability.name || capability.id)}
+                      title={texts.soll.removeTitle}
                       className="grid size-8 shrink-0 cursor-pointer place-items-center rounded text-slate-500 hover:bg-red-50 hover:text-red-700 focus-visible:outline-2 focus-visible:outline-blue-600"
                     >
                       <Trash2 size={16} aria-hidden />
@@ -526,19 +498,19 @@ export function TomDesigner({
                   <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
                     <div>
                       <label className={LABEL} htmlFor={`${id}-${capability.id}-department`}>
-                        Abteilung
+                        {texts.soll.department}
                       </label>
                       <input
                         id={`${id}-${capability.id}-department`}
                         className={INPUT}
                         value={capability.department}
                         onChange={(event) => patch('department')(event.target.value)}
-                        placeholder="ohne Abteilung"
+                        placeholder={texts.none.department}
                       />
                     </div>
                     <div>
                       <label className={LABEL} htmlFor={`${id}-${capability.id}-location`}>
-                        Standort
+                        {texts.soll.location}
                       </label>
                       <input
                         id={`${id}-${capability.id}-location`}
@@ -552,7 +524,7 @@ export function TomDesigner({
                     </div>
                     <div>
                       <label className={LABEL} htmlFor={`${id}-${capability.id}-grade`}>
-                        Grade neuer Stellen
+                        {texts.soll.grade.label}
                       </label>
                       <select
                         id={`${id}-${capability.id}-grade`}
@@ -560,7 +532,7 @@ export function TomDesigner({
                         value={capability.targetGrade ?? ''}
                         onChange={(event) => patch('targetGrade')(event.target.value === '' ? null : Number(event.target.value))}
                       >
-                        <option value="">– ohne –</option>
+                        <option value="">{texts.soll.grade.none}</option>
                         {grades.map((grade) => (
                           <option key={grade} value={grade}>
                             {grade}
@@ -571,26 +543,25 @@ export function TomDesigner({
                   </div>
 
                   <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                    <AmountField label="Verbleib Bank SE" value={capability.sollKeepFte} onChange={patch('sollKeepFte')} />
-                    <AmountField label="Übergang § 613a" value={capability.sollTransferFte} onChange={patch('sollTransferFte')} />
-                    <AmountField label="Wegfall / Abbau" value={capability.sollCutFte} onChange={patch('sollCutFte')} />
-                    <AmountField label="Neuaufbau" value={capability.sollNewFte} onChange={patch('sollNewFte')} />
+                    <AmountField label={texts.soll.amounts.keep} value={capability.sollKeepFte} onChange={patch('sollKeepFte')} />
+                    <AmountField label={texts.soll.amounts.transfer} value={capability.sollTransferFte} onChange={patch('sollTransferFte')} />
+                    <AmountField label={texts.soll.amounts.cut} value={capability.sollCutFte} onChange={patch('sollCutFte')} />
+                    <AmountField label={texts.soll.amounts.build} value={capability.sollNewFte} onChange={patch('sollNewFte')} />
                   </div>
 
                   {capabilityHeadcount && (capabilityHeadcount.cutHeads > 0 || capabilityHeadcount.transferHeads > 0) && (
                     <p
                       className={`${CHIP} w-fit ${capabilityHeadcount.headsExceedFte ? 'bg-amber-100 text-amber-950 ring-amber-500' : 'bg-slate-50 text-slate-700 ring-slate-300'}`}
-                      title="Köpfe auf den Stellen, die bei „Bestand vorläufig fortschreiben“ (Listenreihenfolge) auf Abbau oder Übergang fallen: ein rechnerischer Anhaltswert, keine Auswahl von Personen; das Arbeitsrecht zählt Köpfe, nicht FTE"
+                      title={texts.soll.affected.title}
                     >
-                      Betroffen: {capabilityHeadcount.cutHeads} {capabilityHeadcount.cutHeads === 1 ? 'Kopf' : 'Köpfe'} im Abbau
-                      · {capabilityHeadcount.transferHeads} im Übergang
-                      {capabilityHeadcount.headsExceedFte ? ' – mehr Köpfe als FTE (Teilzeit)' : ''}
+                      {texts.soll.affected.text(capabilityHeadcount.cutHeads, capabilityHeadcount.transferHeads)}
+                      {capabilityHeadcount.headsExceedFte ? texts.soll.affected.exceeds : ''}
                     </p>
                   )}
 
                   <div>
                     <label className={LABEL} htmlFor={`${id}-${capability.id}-rationale`}>
-                      Begründung / Anmerkung
+                      {texts.soll.rationale.label}
                     </label>
                     <textarea
                       id={`${id}-${capability.id}-rationale`}
@@ -598,13 +569,18 @@ export function TomDesigner({
                       rows={2}
                       value={capability.rationale}
                       onChange={(event) => patch('rationale')(event.target.value)}
-                      placeholder="z. B. Volumenrückgang nach dem Verkauf"
+                      placeholder={texts.soll.rationale.placeholder}
                     />
                   </div>
 
                   <p
                     role="status"
-                    title={`IST ${formatFte(capability.istFte)} FTE = Verbleib ${formatFte(capability.sollKeepFte)} + Übergang ${formatFte(capability.sollTransferFte)} + Abbau ${formatFte(capability.sollCutFte)}`}
+                    title={texts.soll.balanceTitle(
+                      fteText(capability.istFte),
+                      fteText(capability.sollKeepFte),
+                      fteText(capability.sollTransferFte),
+                      fteText(capability.sollCutFte),
+                    )}
                     className={`${CHIP} w-fit ${BALANCE_STYLES[balance.status]}`}
                   >
                     {balance.label}

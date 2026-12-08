@@ -3,6 +3,9 @@ import type { ReactElement } from 'react'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { I18nProvider } from '../i18n/I18nProvider.tsx'
+import type { Locale } from '../i18n/locale.ts'
+import { countGermanFragments, expectNoGerman } from '../i18n/testDom.ts'
 import type { BuildInfo } from '../utils/buildInfo.ts'
 import { VersionBadge } from './VersionBadge.tsx'
 
@@ -120,5 +123,93 @@ describe('VersionBadge', () => {
     await clickCopy()
 
     expect(textareaDialog).toBe(container.querySelector('dialog'))
+  })
+
+  describe('Sprache der Oberfläche', () => {
+    /** Neutrale Anmerkung: Die Anmerkung einer Fassung steht in `src/version.ts` und wird unverändert gezeigt. */
+    const NEUTRAL: BuildInfo = { ...INFO, note: 'Test build' }
+    const showIn = (locale: Locale, info: BuildInfo = NEUTRAL) =>
+      show(
+        <I18nProvider locale={locale} storage={null}>
+          <VersionBadge info={info} />
+        </I18nProvider>,
+      )
+    const badge = () => container.querySelector<HTMLElement>('span[title]')!
+    const button = () => container.querySelector<HTMLButtonElement>('button')!
+    const clickButton = () =>
+      act(async () => {
+        button().click()
+      })
+
+    it('zeigt auf Deutsch Tooltip und Knopf wie bisher', () => {
+      show()
+
+      expect(badge().title).toBe('v1.2.3 vom 07.12.2026 12:15 Uhr\nTestfassung')
+      expect(button().title).toBe('Versionsangabe kopieren')
+      expect(button().getAttribute('aria-label')).toBe('Versionsangabe kopieren')
+      expect(countGermanFragments(container)).toBeGreaterThan(0)
+    })
+
+    describe.each([
+      {
+        locale: 'en' as const,
+        tooltip: 'v1.2.3 from 07/12/2026 12:15\nTest build',
+        copy: 'Copy version details',
+        copied: '✓ Copied!',
+        failed: 'Copying not possible',
+        otherStamp: 'v1.2.3 from n/a\nTest build',
+      },
+      {
+        locale: 'fr' as const,
+        tooltip: 'v1.2.3 du 07/12/2026 12:15\nTest build',
+        copy: 'Copier les informations de version',
+        copied: '✓ Copié\u00A0!',
+        failed: 'Copie impossible',
+        otherStamp: 'v1.2.3 du n/a\nTest build',
+      },
+    ])('in $locale', ({ locale, tooltip, copy, copied, failed, otherStamp }) => {
+      it('nennt Datum und Uhrzeit im Tooltip in der Schreibweise der Sprache; die Angabe im Badge bleibt die Kennung', () => {
+        showIn(locale)
+
+        expect(badge().title).toBe(tooltip)
+        expect(container.textContent).toContain('v1.2.3 · 07.12.2026 12:15')
+        expect(button().title).toBe(copy)
+        expect(button().getAttribute('aria-label')).toBe(copy)
+        expectNoGerman(container, locale)
+      })
+
+      it('lässt einen Zeitpunkt in anderer Form unverändert', () => {
+        showIn(locale, { ...NEUTRAL, builtAt: 'n/a' })
+
+        expect(badge().title).toBe(otherStamp)
+      })
+
+      it('kopiert dieselbe Kennung wie auf Deutsch und meldet das Ergebnis in der Sprache', async () => {
+        const writeText = vi.fn().mockResolvedValue(undefined)
+        provideClipboard(writeText)
+        showIn(locale)
+
+        await clickButton()
+        expect(writeText).toHaveBeenCalledWith(COPY_TEXT)
+        expect(statusRegion().textContent).toBe(copied)
+        expect(statusRegion().getAttribute('aria-live')).toBe('polite')
+        expectNoGerman(container, locale)
+
+        act(() => {
+          vi.advanceTimersByTime(2500)
+        })
+        expect(statusRegion().textContent).toBe('')
+      })
+
+      it('meldet in der Sprache, wenn auch der Rückfall nicht kopieren kann', async () => {
+        document.execCommand = vi.fn(() => false)
+        showIn(locale)
+
+        await clickButton()
+
+        expect(statusRegion().textContent).toBe(failed)
+        expectNoGerman(container, locale)
+      })
+    })
   })
 })

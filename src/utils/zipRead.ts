@@ -1,3 +1,6 @@
+import { TEXTS } from '../i18n/areas/transfer.ts'
+import type { Locale } from '../i18n/locale.ts'
+
 /**
  * Lesender Zugriff auf einzelne Teile eines ZIP-Archivs (PowerPoint-Dateien sind ZIP-Archive), ohne das Archiv zu laden: Der
  * Reader liest nur das Inhaltsverzeichnis am Ende und dann gezielt die angeforderten Teile (`Blob.slice`). Bei einer 30 MB
@@ -7,13 +10,42 @@
  * Grenzen: Kein ZIP64, keine Verschlüsselung, nur die Verfahren „gespeichert“ und „Deflate“. Jeder Fehler ist ein
  * `ZipReadError` mit einer Meldung, die der Anwender lesen kann. Gegen manipulierte Archive schützen Obergrenzen für die Zahl
  * der Einträge, die Größe des Verzeichnisses, eines Teils und aller gelesenen Teile.
+ *
+ * Die Meldung (`message`) ist deutsch. Der Fehler trägt zusätzlich eine Kennung (`code`) und die Angaben, die die Meldung
+ * einbettet (`params`): Daraus bildet `designErrorMessage` (pptxTheme.ts) den Text in der Sprache der Oberfläche. Alle Texte
+ * stehen im Wörterbuch (Bereich „transfer“, `design.errors.zip`); die deutsche Meldung entsteht aus demselben Eintrag.
  */
 
+type ZipTexts = (typeof TEXTS)['de']['design']['errors']['zip']
+
+/** Kennung einer Fehlermeldung des Archiv-Lesers (Schlüssel im Wörterbuch) */
+export type ZipErrorCode = keyof ZipTexts
+
+/** Die Angaben, die der Text einer Kennung einbettet: seine Parameter im Wörterbuch (bei den meisten keine) */
+type ZipErrorParams<C extends ZipErrorCode> = ZipTexts[C] extends (...args: infer P extends (string | number)[]) => string ? P : []
+
 export class ZipReadError extends Error {
-  constructor(message: string) {
+  /** Kennung der Meldung; fehlt bei einem Fehler mit frei formuliertem Text */
+  readonly code: ZipErrorCode | undefined
+  /** Angaben, die die Meldung einbettet (Kennung des Verfahrens, Name des Teils) */
+  readonly params: readonly (string | number)[]
+  constructor(message: string, code?: ZipErrorCode, params: readonly (string | number)[] = []) {
     super(message)
     this.name = 'ZipReadError'
+    this.code = code
+    this.params = params
   }
+}
+
+/** Der Text zu einer Kennung samt Angaben in der Sprache `locale`. */
+export function zipErrorText(code: ZipErrorCode, params: readonly (string | number)[], locale: Locale): string {
+  const entry = TEXTS[locale].design.errors.zip[code] as string | ((...args: (string | number)[]) => string)
+  return typeof entry === 'function' ? entry(...params) : entry
+}
+
+/** Der Fehler zu einer Kennung; seine Meldung ist der deutsche Text. */
+export function zipError<C extends ZipErrorCode>(code: C, ...params: ZipErrorParams<C>): ZipReadError {
+  return new ZipReadError(zipErrorText(code, params, 'de'), code, params)
 }
 
 export interface ZipLimits {
@@ -86,13 +118,6 @@ const MAX_MERGED = 12 * 1024 * 1024
 const METHOD_STORED = 0
 const METHOD_DEFLATE = 8
 
-const MESSAGES = {
-  notZip: 'Die Datei ist kein ZIP-Archiv und damit keine PowerPoint-Datei (.potx, .pptx).',
-  broken: 'Die Datei ist beschädigt: Das ZIP-Archiv lässt sich nicht lesen.',
-  zip64: 'Die Datei ist zu groß (ZIP64) und wird nicht unterstützt.',
-  noStream: 'Dieser Browser kann die Datei nicht entpacken (DecompressionStream fehlt). Bitte einen aktuellen Browser verwenden.',
-} as const
-
 function view(bytes: Uint8Array): DataView {
   return new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
 }
@@ -103,13 +128,13 @@ async function readRange(blob: Blob, start: number, end: number): Promise<Uint8A
   try {
     return new Uint8Array(await blob.slice(start, end).arrayBuffer())
   } catch {
-    throw new ZipReadError('Die Datei lässt sich nicht lesen (Zugriff verweigert oder Datei verschwunden).')
+    throw zipError('unreadable')
   }
 }
 
 /** Entpackt Deflate-Daten ohne Kopf („raw“) und bricht ab, sobald mehr als `limit` Byte herauskommen (Schutz vor ZIP-Bomben). */
 async function inflateRaw(data: Uint8Array, limit: number): Promise<Uint8Array> {
-  if (typeof DecompressionStream === 'undefined') throw new ZipReadError(MESSAGES.noStream)
+  if (typeof DecompressionStream === 'undefined') throw zipError('noStream')
   const input = new ReadableStream<Uint8Array<ArrayBuffer>>({
     start(controller) {
       controller.enqueue(new Uint8Array(data))
@@ -126,13 +151,13 @@ async function inflateRaw(data: Uint8Array, limit: number): Promise<Uint8Array> 
       total += value.length
       if (total > limit) {
         await reader.cancel().catch(() => undefined)
-        throw new ZipReadError('Ein Teil der Datei ist größer als angegeben: Die Datei ist beschädigt oder manipuliert.')
+        throw zipError('partLarger')
       }
       chunks.push(value)
     }
   } catch (error) {
     if (error instanceof ZipReadError) throw error
-    throw new ZipReadError(MESSAGES.broken)
+    throw zipError('broken')
   }
   const result = new Uint8Array(total)
   let position = 0
@@ -163,7 +188,7 @@ function findEndRecord(tail: Uint8Array): number {
 
 async function readDirectory(blob: Blob, limits: ZipLimits): Promise<Directory> {
   const size = blob.size
-  if (size < END_RECORD_SIZE) throw new ZipReadError(MESSAGES.notZip)
+  if (size < END_RECORD_SIZE) throw zipError('notZip')
   let tailStart = Math.max(0, size - PROBE)
   let tail = await readRange(blob, tailStart, size)
   let end = findEndRecord(tail)
@@ -173,31 +198,31 @@ async function readDirectory(blob: Blob, limits: ZipLimits): Promise<Directory> 
     tail = await readRange(blob, tailStart, size)
     end = findEndRecord(tail)
   }
-  if (end < 0) throw new ZipReadError(MESSAGES.notZip)
+  if (end < 0) throw zipError('notZip')
   const tailView = view(tail)
 
-  if (end >= 20 && tailView.getUint32(end - 20, true) === SIGNATURE_ZIP64_LOCATOR) throw new ZipReadError(MESSAGES.zip64)
+  if (end >= 20 && tailView.getUint32(end - 20, true) === SIGNATURE_ZIP64_LOCATOR) throw zipError('zip64')
   const total = tailView.getUint16(end + 10, true)
   const directorySize = tailView.getUint32(end + 12, true)
   const directoryOffset = tailView.getUint32(end + 16, true)
-  if (total === 0xffff || directorySize === ZIP64_MARK || directoryOffset === ZIP64_MARK) throw new ZipReadError(MESSAGES.zip64)
-  if (total > limits.maxEntries) throw new ZipReadError('Die Datei enthält unplausibel viele Teile und wird nicht gelesen.')
-  if (directorySize > limits.maxDirectoryBytes) throw new ZipReadError('Das Inhaltsverzeichnis der Datei ist unplausibel groß.')
-  if (directoryOffset + directorySize > size) throw new ZipReadError(MESSAGES.broken)
+  if (total === 0xffff || directorySize === ZIP64_MARK || directoryOffset === ZIP64_MARK) throw zipError('zip64')
+  if (total > limits.maxEntries) throw zipError('tooManyParts')
+  if (directorySize > limits.maxDirectoryBytes) throw zipError('directoryTooLarge')
+  if (directoryOffset + directorySize > size) throw zipError('broken')
 
   // Liegt das Verzeichnis ganz im schon gelesenen Ende, braucht es keinen zweiten Zugriff; sonst wird genau das Verzeichnis gelesen.
   const inTail = directoryOffset >= tailStart
   const directory = inTail
     ? tail.subarray(directoryOffset - tailStart, directoryOffset - tailStart + directorySize)
     : await readRange(blob, directoryOffset, directoryOffset + directorySize)
-  if (directory.length !== directorySize) throw new ZipReadError(MESSAGES.broken)
+  if (directory.length !== directorySize) throw zipError('broken')
   const directoryView = view(directory)
   const decoder = new TextDecoder('utf-8')
   const entries = new Map<string, ZipEntry>()
   let position = 0
   for (let count = 0; count < total; count++) {
     if (position + DIRECTORY_ENTRY_SIZE > directory.length || directoryView.getUint32(position, true) !== SIGNATURE_DIRECTORY) {
-      throw new ZipReadError(MESSAGES.broken)
+      throw zipError('broken')
     }
     const flags = directoryView.getUint16(position + 8, true)
     const method = directoryView.getUint16(position + 10, true)
@@ -208,7 +233,7 @@ async function readDirectory(blob: Blob, limits: ZipLimits): Promise<Directory> 
     const commentLength = directoryView.getUint16(position + 32, true)
     const offset = directoryView.getUint32(position + 42, true)
     const next = position + DIRECTORY_ENTRY_SIZE + nameLength + extraLength + commentLength
-    if (next > directory.length) throw new ZipReadError(MESSAGES.broken)
+    if (next > directory.length) throw zipError('broken')
     const name = decoder.decode(directory.subarray(position + DIRECTORY_ENTRY_SIZE, position + DIRECTORY_ENTRY_SIZE + nameLength))
     entries.set(name, {
       name,
@@ -296,29 +321,27 @@ export async function openZip(blob: Blob, limits: Partial<ZipLimits> = {}): Prom
   const read = async (name: string): Promise<Uint8Array | null> => {
     const entry = lookup(name)
     if (!entry || entry.name.endsWith('/')) return null
-    if (entry.encrypted) throw new ZipReadError('Die Datei ist verschlüsselt (Kennwortschutz) und lässt sich nicht lesen.')
-    if (entry.zip64) throw new ZipReadError(MESSAGES.zip64)
-    if (entry.method !== METHOD_STORED && entry.method !== METHOD_DEFLATE) {
-      throw new ZipReadError(`Die Datei verwendet ein nicht unterstütztes Komprimierungsverfahren (${entry.method}).`)
-    }
-    if (entry.size > effective.maxPartBytes) throw new ZipReadError(`Ein Teil der Datei ist unplausibel groß (${entry.name}).`)
-    if (totalRead + entry.size > effective.maxTotalBytes) throw new ZipReadError('Die Datei enthält zu viele Daten für diese Auswertung.')
+    if (entry.encrypted) throw zipError('encrypted')
+    if (entry.zip64) throw zipError('zip64')
+    if (entry.method !== METHOD_STORED && entry.method !== METHOD_DEFLATE) throw zipError('compression', entry.method)
+    if (entry.size > effective.maxPartBytes) throw zipError('partTooLarge', entry.name)
+    if (totalRead + entry.size > effective.maxTotalBytes) throw zipError('tooMuchData')
 
     // Kopf und Daten in einem Zugriff; nur bei einem längeren Zusatzfeld im lokalen Kopf als im Verzeichnis folgt ein zweiter.
     const span = spanOf(entry, blob.size)
     const chunk = await fetchRange(span.start, span.end)
-    if (chunk.length < LOCAL_HEADER_SIZE || view(chunk).getUint32(0, true) !== SIGNATURE_LOCAL) throw new ZipReadError(MESSAGES.broken)
+    if (chunk.length < LOCAL_HEADER_SIZE || view(chunk).getUint32(0, true) !== SIGNATURE_LOCAL) throw zipError('broken')
     const chunkView = view(chunk)
     const dataOffset = LOCAL_HEADER_SIZE + chunkView.getUint16(26, true) + chunkView.getUint16(28, true)
-    if (entry.offset + dataOffset + entry.compressedSize > blob.size) throw new ZipReadError(MESSAGES.broken)
+    if (entry.offset + dataOffset + entry.compressedSize > blob.size) throw zipError('broken')
     const raw =
       dataOffset + entry.compressedSize <= chunk.length
         ? chunk.subarray(dataOffset, dataOffset + entry.compressedSize)
         : await fetchRange(entry.offset + dataOffset, entry.offset + dataOffset + entry.compressedSize)
-    if (raw.length !== entry.compressedSize) throw new ZipReadError(MESSAGES.broken)
+    if (raw.length !== entry.compressedSize) throw zipError('broken')
 
     const data = entry.method === METHOD_STORED ? raw : await inflateRaw(raw, entry.size)
-    if (data.length !== entry.size) throw new ZipReadError(MESSAGES.broken)
+    if (data.length !== entry.size) throw zipError('broken')
     totalRead += data.length
     return data
   }

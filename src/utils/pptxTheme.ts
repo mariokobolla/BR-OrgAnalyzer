@@ -1,5 +1,7 @@
+import { TEXTS } from '../i18n/areas/transfer.ts'
+import type { Locale } from '../i18n/locale.ts'
 import { CHART_AREA, SLIDE_SIZE } from './orgLayout.ts'
-import { ZipReadError, openZip, type ZipArchive } from './zipRead.ts'
+import { ZipReadError, openZip, zipErrorText, type ZipArchive } from './zipRead.ts'
 
 /**
  * Design-Profil aus einer lokalen PowerPoint-Vorlage (.potx, .pptx): nur neutrale Werte, die der Export braucht – Foliengröße,
@@ -69,12 +71,69 @@ export interface PptxDesignProfile {
   source: { masters: number; layouts: number }
 }
 
-/** Die Vorlage oder das Profil ist nicht brauchbar; die Meldung ist für Anwender gedacht. */
+type ErrorTexts = (typeof TEXTS)['de']['design']['errors']
+type TemplateTexts = ErrorTexts['template']
+
+/** Ein Teil der Vorlage, dessen XML unzulässig oder beschädigt ist (Schlüssel von `template.parts` im Wörterbuch) */
+type XmlPart = keyof TemplateTexts['parts']
+/** Ein Teil, der in der Datei fehlt (Schlüssel von `template.missingParts`) */
+type MissingPart = keyof TemplateTexts['missingParts']
+/** Kennungen der Fehler beim Lesen einer Vorlage (Schlüssel von `template`, ohne die Bezeichnungen der Teile) */
+type TemplateErrorCode = Exclude<keyof TemplateTexts, 'parts' | 'missingParts'>
+/** Kennungen der Fehler bei einem ungültigen Profil (Schlüssel von `profile`) */
+type ProfileErrorCode = keyof ErrorTexts['profile']
+
+/** Kennung einer Fehlermeldung der Vorlage oder des Profils; die Texte stehen im Wörterbuch (Bereich „transfer“, `design.errors`) */
+export type DesignErrorCode = TemplateErrorCode | ProfileErrorCode
+
+/** Die Angaben einer Meldung: bei einem Teil der Vorlage dessen Kennung, sonst die Parameter ihres Textes im Wörterbuch */
+interface PartParams {
+  forbiddenXml: [part: XmlPart]
+  damaged: [part: XmlPart]
+  partMissing: [part: MissingPart]
+}
+type TextParams<Entry> = Entry extends (...args: infer P extends (string | number)[]) => string ? P : []
+type DesignErrorParams<C extends DesignErrorCode> = C extends keyof PartParams
+  ? PartParams[C]
+  : C extends TemplateErrorCode
+    ? TextParams<TemplateTexts[C]>
+    : C extends ProfileErrorCode
+      ? TextParams<ErrorTexts['profile'][C]>
+      : never
+
+/**
+ * Die Vorlage oder das Profil ist nicht brauchbar. Die Meldung (`message`) ist deutsch und für Anwender gedacht; dazu trägt der
+ * Fehler eine Kennung (`code`) und die Angaben der Meldung (`params`), aus denen `designErrorMessage` den Text in der Sprache der
+ * Oberfläche bildet. Ein Fehler mit frei formuliertem Text hat keine Kennung.
+ */
 export class DesignProfileError extends Error {
-  constructor(message: string) {
+  /** Kennung der Meldung im Wörterbuch; fehlt bei einem Fehler mit frei formuliertem Text */
+  readonly code: DesignErrorCode | undefined
+  /** Kennung des Teils der Vorlage, Nummer des Layouts (ab 1) oder Rolle der Farbe, je nach Meldung */
+  readonly params: readonly (string | number)[]
+  constructor(message: string, code?: DesignErrorCode, params: readonly (string | number)[] = []) {
     super(message)
     this.name = 'DesignProfileError'
+    this.code = code
+    this.params = params
   }
+}
+
+/** Der Text zu einer Kennung samt Angaben in der Sprache `locale`. */
+export function designErrorText(code: DesignErrorCode, params: readonly (string | number)[], locale: Locale): string {
+  const { template, profile } = TEXTS[locale].design.errors
+  // Die Bezeichnung eines Teils der Vorlage ist in jeder Sprache eine andere und steht deshalb im Wörterbuch.
+  if (code === 'forbiddenXml' || code === 'damaged') return template[code](template.parts[params[0] as XmlPart])
+  if (code === 'partMissing') return template.partMissing(template.missingParts[params[0] as MissingPart])
+  const entry = (code in profile ? profile[code as ProfileErrorCode] : template[code as TemplateErrorCode]) as
+    | string
+    | ((...args: (string | number)[]) => string)
+  return typeof entry === 'function' ? entry(...params) : entry
+}
+
+/** Der Fehler zu einer Kennung; seine Meldung ist der deutsche Text. */
+export function designError<C extends DesignErrorCode>(code: C, ...params: DesignErrorParams<C>): DesignProfileError {
+  return new DesignProfileError(designErrorText(code, params, 'de'), code, params)
 }
 
 /** Dateiname, unter dem der Dialog das Profil anbietet. */
@@ -138,12 +197,12 @@ const round2 = (value: number) => Math.round(value * 100) / 100
 
 const NS_RELATIONSHIPS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
 
-function parseXml(text: string, label: string): Document {
+function parseXml(text: string, part: XmlPart): Document {
   // Teile einer Präsentation haben nie eine DOCTYPE-Angabe; Entitäten („Billion Laughs“) lässt der Reader gar nicht erst zu.
-  if (/<!DOCTYPE|<!ENTITY/i.test(text)) throw new DesignProfileError(`Die Vorlage ist nicht lesbar: ${label} enthält unzulässiges XML.`)
+  if (/<!DOCTYPE|<!ENTITY/i.test(text)) throw designError('forbiddenXml', part)
   const doc = new DOMParser().parseFromString(text, 'application/xml')
   if (!doc.documentElement || doc.documentElement.localName === 'parsererror' || doc.getElementsByTagName('parsererror').length > 0) {
-    throw new DesignProfileError(`Die Vorlage ist beschädigt: ${label} lässt sich nicht lesen.`)
+    throw designError('damaged', part)
   }
   return doc
 }
@@ -199,7 +258,7 @@ async function readRelationships(zip: ZipArchive, part: string): Promise<Map<str
   const text = await zip.readText(relationshipsPartOf(part))
   const result = new Map<string, Relationship>()
   if (text === null) return result
-  for (const element of descendants(parseXml(text, 'eine Beziehungsdatei').documentElement, 'Relationship')) {
+  for (const element of descendants(parseXml(text, 'relationshipsFile').documentElement, 'Relationship')) {
     const target = element.getAttribute('Target') ?? ''
     result.set(element.getAttribute('Id') ?? '', {
       type: (element.getAttribute('Type') ?? '').split('/').pop() ?? '',
@@ -316,7 +375,7 @@ function xfrmOf(element: Element, kind: ShapeKind): Element | null {
 /** Sammelt die Formen eines Baums (Gruppen aufgelöst, versteckte Formen ausgelassen). Von den Texten einer Form liest sie nichts. */
 function collectShapes(container: Element, transform: Transform, scale: Scale, out: Shape[]): void {
   for (const element of Array.from(container.children)) {
-    if (out.length > MAX_SHAPES_PER_PART) throw new DesignProfileError('Die Vorlage ist zu komplex (zu viele Formen in einem Master oder Layout).')
+    if (out.length > MAX_SHAPES_PER_PART) throw designError('tooComplex')
     if (element.localName === 'AlternateContent') {
       const branch = child(element, 'Choice') ?? child(element, 'Fallback')
       if (branch) collectShapes(branch, transform, scale, out)
@@ -538,7 +597,7 @@ function colorOf(element: Element | null): string | null {
 
 function readTheme(doc: Document): { colors: Record<ThemeColorRole, string>; fonts: { heading: string; body: string } } {
   const scheme = descendants(doc.documentElement, 'clrScheme')[0]
-  if (!scheme) throw new DesignProfileError('Die Vorlage enthält kein Farbschema (Theme).')
+  if (!scheme) throw designError('noColorScheme')
   const colors = { ...FALLBACK_COLORS }
   for (const role of THEME_COLOR_ROLES) colors[role] = colorOf(child(scheme, role)) ?? FALLBACK_COLORS[role]
   const fontScheme = descendants(doc.documentElement, 'fontScheme')[0]
@@ -568,9 +627,9 @@ async function mapLimit<T, R>(items: readonly T[], limit: number, task: (item: T
   return results
 }
 
-async function requireText(zip: ZipArchive, part: string, what: string): Promise<string> {
+async function requireText(zip: ZipArchive, part: string, what: MissingPart): Promise<string> {
   const text = await zip.readText(part)
-  if (text === null) throw new DesignProfileError(`Die Datei ist keine brauchbare PowerPoint-Vorlage: ${what} fehlt.`)
+  if (text === null) throw designError('partMissing', what)
   return text
 }
 
@@ -578,7 +637,7 @@ async function requireText(zip: ZipArchive, part: string, what: string): Promise
 async function findPresentationPart(zip: ZipArchive): Promise<string> {
   const text = await zip.readText('_rels/.rels')
   if (text !== null) {
-    for (const element of descendants(parseXml(text, 'die Beziehungen des Pakets').documentElement, 'Relationship')) {
+    for (const element of descendants(parseXml(text, 'packageRelationships').documentElement, 'Relationship')) {
       if (element.getAttribute('Type')?.endsWith('/officeDocument') && element.getAttribute('TargetMode') !== 'External') {
         return resolvePart('_', element.getAttribute('Target') ?? '')
       }
@@ -610,13 +669,11 @@ export async function readTemplateProfile(blob: Blob): Promise<PptxDesignProfile
     ...[...zip.entries.keys()].filter((name) => /^ppt\/slideLayouts\/[^/]+\.xml$/i.test(name)).slice(0, MAX_LAYOUTS),
   ])
 
-  const presentation = parseXml(await requireText(zip, presentationPart, 'die Präsentation (presentation.xml)'), 'die Präsentation')
+  const presentation = parseXml(await requireText(zip, presentationPart, 'presentation'), 'presentation')
   const size = descendants(presentation.documentElement, 'sldSz')[0]
   const slideWidth = number(size ?? null, 'cx') / EMU_PER_INCH
   const slideHeight = number(size ?? null, 'cy') / EMU_PER_INCH
-  if (!(slideWidth >= 1 && slideWidth <= 60 && slideHeight >= 1 && slideHeight <= 60)) {
-    throw new DesignProfileError('Die Vorlage nennt keine brauchbare Foliengröße.')
-  }
+  if (!(slideWidth >= 1 && slideWidth <= 60 && slideHeight >= 1 && slideHeight <= 60)) throw designError('noSlideSize')
   // Maße der Vorlage auf die Exportfolie umrechnen; ein Unterschied unter einem halben Prozent ist Rundung.
   const ratio = (reference: number, actual: number) => (Math.abs(reference / actual - 1) < 0.005 ? 1 : reference / actual)
   const scale: Scale = { x: ratio(SLIDE_SIZE.width, slideWidth), y: ratio(SLIDE_SIZE.height, slideHeight) }
@@ -627,13 +684,13 @@ export async function readTemplateProfile(blob: Blob): Promise<PptxDesignProfile
     masterIds.map((id) => presentationRelations.get(relationshipId(id))?.target).find((target): target is string => typeof target === 'string') ??
     [...presentationRelations.values()].find((relation) => relation.type === 'slideMaster')?.target ??
     null
-  if (!masterPart) throw new DesignProfileError('Die Vorlage enthält keinen Folienmaster.')
+  if (!masterPart) throw designError('noMaster')
 
-  const masterDoc = parseXml(await requireText(zip, masterPart, 'der Folienmaster'), 'der Folienmaster')
+  const masterDoc = parseXml(await requireText(zip, masterPart, 'master'), 'master')
   const masterRelations = await readRelationships(zip, masterPart)
   const themePart = [...masterRelations.values()].find((relation) => relation.type === 'theme')?.target
-  if (!themePart) throw new DesignProfileError('Der Folienmaster der Vorlage hat kein Theme.')
-  const theme = readTheme(parseXml(await requireText(zip, themePart, 'das Theme'), 'das Theme'))
+  if (!themePart) throw designError('masterWithoutTheme')
+  const theme = readTheme(parseXml(await requireText(zip, themePart, 'theme'), 'theme'))
 
   const master = scanPart(masterDoc, scale)
   const layoutParts = descendants(masterDoc.documentElement, 'sldLayoutId')
@@ -642,7 +699,7 @@ export async function readTemplateProfile(blob: Blob): Promise<PptxDesignProfile
   const analyses = await mapLimit(layoutParts.slice(0, MAX_LAYOUTS), READ_CONCURRENCY, async (part) => {
     const text = await zip.readText(part)
     if (text === null) return null
-    const scan = scanPart(parseXml(text, 'ein Layout'), scale)
+    const scan = scanPart(parseXml(text, 'layout'), scale)
     const analysis = analyzeLayout(scan, master, SLIDE_SIZE.width, SLIDE_SIZE.height)
     return analysis ? { name: scan.name || 'Layout', ...analysis } : null
   })
@@ -674,28 +731,24 @@ export function serializeDesignProfile(profile: PptxDesignProfile): string {
   return `${JSON.stringify(profile, null, 2)}\n`
 }
 
-function fail(reason: string): never {
-  throw new DesignProfileError(`Das Design-Profil ist ungültig: ${reason}.`)
+function fail<C extends ProfileErrorCode>(code: C, ...params: DesignErrorParams<C>): never {
+  throw designError(code, ...params)
 }
 
-function record(value: unknown, what: string): Record<string, unknown> {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) fail(`${what} fehlt`)
-  return value as Record<string, unknown>
-}
+const asRecord = (value: unknown): Record<string, unknown> | null =>
+  typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : null
 
-function finite(value: unknown, what: string, min: number, max: number): number {
-  if (typeof value !== 'number' || !Number.isFinite(value) || value < min || value > max) fail(`${what} liegt außerhalb des zulässigen Bereichs`)
-  return value
-}
+const asNumber = (value: unknown, min: number, max: number): number | null =>
+  typeof value === 'number' && Number.isFinite(value) && value >= min && value <= max ? value : null
 
-function rectOf(value: unknown, what: string): DesignRect {
-  const source = record(value, what)
+function rectOf(value: unknown, layout: number): DesignRect {
+  const source = asRecord(value) ?? fail('areaMissing', layout)
   const limit = { x: SLIDE_SIZE.width + 0.1, y: SLIDE_SIZE.height + 0.1 }
-  const x = finite(source.x, `${what} (x)`, 0, limit.x)
-  const y = finite(source.y, `${what} (y)`, 0, limit.y)
-  const width = finite(source.width, `${what} (Breite)`, 0.1, limit.x)
-  const height = finite(source.height, `${what} (Höhe)`, 0.1, limit.y)
-  if (x + width > limit.x || y + height > limit.y) fail(`${what} ragt über die Folie`)
+  const x = asNumber(source.x, 0, limit.x) ?? fail('areaXRange', layout)
+  const y = asNumber(source.y, 0, limit.y) ?? fail('areaYRange', layout)
+  const width = asNumber(source.width, 0.1, limit.x) ?? fail('areaWidthRange', layout)
+  const height = asNumber(source.height, 0.1, limit.y) ?? fail('areaHeightRange', layout)
+  if (x + width > limit.x || y + height > limit.y) fail('areaBeyondSlide', layout)
   return { x, y, width, height }
 }
 
@@ -705,38 +758,39 @@ function rectOf(value: unknown, what: string): DesignRect {
  * @throws DesignProfileError bei einem unbrauchbaren Profil
  */
 export function parseDesignProfile(input: unknown): PptxDesignProfile {
-  const source = record(input, 'das Profil')
-  if (source.format !== DESIGN_FORMAT) fail('es ist kein Design-Profil von BR-OrgBoard')
-  if (source.version !== DESIGN_VERSION) fail('die Version des Profils wird nicht unterstützt')
+  const source = asRecord(input) ?? fail('profileMissing')
+  if (source.format !== DESIGN_FORMAT) fail('notProfile')
+  if (source.version !== DESIGN_VERSION) fail('version')
 
-  const slide = record(source.slide, 'die Foliengröße')
-  const fonts = record(source.fonts, 'die Schriften')
-  const colorsSource = record(source.colors, 'die Farben')
+  const slide = asRecord(source.slide) ?? fail('slideMissing')
+  const fonts = asRecord(source.fonts) ?? fail('fontsMissing')
+  const colorsSource = asRecord(source.colors) ?? fail('colorsMissing')
   const colors = { ...FALLBACK_COLORS }
   for (const role of THEME_COLOR_ROLES) {
     const value = colorsSource[role]
-    if (typeof value !== 'string' || !HEX_COLOR.test(value)) fail(`die Farbe ${role} ist kein Hex-Code`)
+    if (typeof value !== 'string' || !HEX_COLOR.test(value)) fail('colorNotHex', role)
     colors[role] = (value as string).toUpperCase()
   }
 
-  if (!Array.isArray(source.layouts) || source.layouts.length > MAX_LAYOUTS) fail('die Layouts fehlen oder sind zu zahlreich')
+  if (!Array.isArray(source.layouts) || source.layouts.length > MAX_LAYOUTS) fail('layoutsInvalid')
   const layouts: DesignLayout[] = (source.layouts as unknown[]).map((entry, index) => {
-    const layout = record(entry, `Layout ${index + 1}`)
-    const area = rectOf(layout.area, `die Fläche von Layout ${index + 1}`)
+    const layoutNumber = index + 1
+    const layout = asRecord(entry) ?? fail('layoutMissing', layoutNumber)
+    const area = rectOf(layout.area, layoutNumber)
     return {
-      name: cleanLabel(typeof layout.name === 'string' ? layout.name : '', 120) || `Layout ${index + 1}`,
+      name: cleanLabel(typeof layout.name === 'string' ? layout.name : '', 120) || `Layout ${layoutNumber}`,
       area,
-      headerRight: finite(layout.headerRight, `die Kopfzeile von Layout ${index + 1}`, area.x, SLIDE_SIZE.width + 0.1),
+      headerRight: asNumber(layout.headerRight, area.x, SLIDE_SIZE.width + 0.1) ?? fail('headerRange', layoutNumber),
     }
   })
-  const layoutIndex = finite(source.layoutIndex, 'das gewählte Layout', -1, Math.max(-1, layouts.length - 1))
-  if (!Number.isInteger(layoutIndex) || (layouts.length === 0) !== (layoutIndex === -1)) fail('das gewählte Layout passt nicht zur Liste')
+  const layoutIndex = asNumber(source.layoutIndex, -1, Math.max(-1, layouts.length - 1)) ?? fail('selectedRange')
+  if (!Number.isInteger(layoutIndex) || (layouts.length === 0) !== (layoutIndex === -1)) fail('selectedMismatch')
 
-  const counts = record(source.source, 'die Angaben zur Vorlage')
+  const counts = asRecord(source.source) ?? fail('sourceMissing')
   return {
     format: DESIGN_FORMAT,
     version: DESIGN_VERSION,
-    slide: { width: finite(slide.width, 'die Foliengröße', 1, 60), height: finite(slide.height, 'die Foliengröße', 1, 60) },
+    slide: { width: asNumber(slide.width, 1, 60) ?? fail('slideRange'), height: asNumber(slide.height, 1, 60) ?? fail('slideRange') },
     fonts: {
       heading: cleanFont(typeof fonts.heading === 'string' ? fonts.heading : '') || DEFAULT_FONT,
       body: cleanFont(typeof fonts.body === 'string' ? fonts.body : '') || DEFAULT_FONT,
@@ -745,8 +799,8 @@ export function parseDesignProfile(input: unknown): PptxDesignProfile {
     layouts,
     layoutIndex,
     source: {
-      masters: finite(counts.masters, 'die Zahl der Master', 0, 1000),
-      layouts: finite(counts.layouts, 'die Zahl der Layouts', 0, 100_000),
+      masters: asNumber(counts.masters, 0, 1000) ?? fail('mastersRange'),
+      layouts: asNumber(counts.layouts, 0, 100_000) ?? fail('layoutCountRange'),
     },
   }
 }
@@ -757,8 +811,20 @@ export function withLayout(profile: PptxDesignProfile, layoutIndex: number): Ppt
   return { ...profile, layoutIndex }
 }
 
-/** Hilfsmittel für die Oberfläche: Fehlermeldung für Anwender aus einem beliebigen Fehler beim Lesen einer Vorlage. */
-export function designErrorMessage(error: unknown): string {
-  if (error instanceof DesignProfileError || error instanceof ZipReadError) return error.message
-  return 'Die Datei konnte nicht gelesen werden.'
+/**
+ * Hilfsmittel für die Oberfläche: Fehlermeldung für Anwender aus einem beliebigen Fehler beim Lesen einer Vorlage, in der Sprache
+ * `locale`. Deutsch ist die Meldung des Fehlers selbst; die anderen Sprachen bilden den Text aus Kennung und Angaben des Fehlers.
+ * Fehler ohne Kennung (frei formulierter Text, unerwartete Ausnahmen) zeigen die allgemeine Meldung.
+ */
+export function designErrorMessage(error: unknown, locale: Locale = 'de'): string {
+  const generic = TEXTS[locale].design.errors.unknown
+  if (error instanceof ZipReadError) {
+    if (locale === 'de') return error.message
+    return error.code === undefined ? generic : zipErrorText(error.code, error.params, locale)
+  }
+  if (error instanceof DesignProfileError) {
+    if (locale === 'de') return error.message
+    return error.code === undefined ? generic : designErrorText(error.code, error.params, locale)
+  }
+  return generic
 }

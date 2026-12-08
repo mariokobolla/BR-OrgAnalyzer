@@ -1,11 +1,10 @@
 import { useEffect, useEffectEvent, useMemo, useState, type DragEvent } from 'react'
 import { BookOpen, Check, ChevronDown, ChevronRight, Focus, MapPin, Pencil, Plus, Trash2, UserMinus, UserPlus } from 'lucide-react'
+import { formatFteFor, formatPercentFor, useI18n, type Locale } from '../i18n/index.ts'
 import type { DiffFinding, EmployeeNode, GovernanceFinding, OrgTree } from '../types.ts'
-import { LOCATION_LABELS, displayName } from '../utils/betrvg.ts'
 import type { FindingText } from '../utils/findingText.ts'
-import { formatFte, formatPercent } from '../utils/fte.ts'
-import { SEVERITY_LABELS } from '../utils/governanceCheck.ts'
-import { occupancyOf, occupantName } from '../utils/occupancy.ts'
+import { severityPrefix } from '../utils/governanceCheck.ts'
+import { displayName, occupancyOf, occupantName } from '../utils/occupancy.ts'
 import { flattenTree } from '../utils/tree.ts'
 import { hiddenCounts, isShownByFilter, type TreeFilterResult } from '../utils/treeFilter.ts'
 import { FINDING_STYLES, OUTSIDE_BADGE, tileStyle } from './findingStyles.ts'
@@ -60,7 +59,11 @@ interface OrgTreeViewProps {
   /** Wirksame Abteilung je Stelle */
   departments: ReadonlyMap<string, string>
   findingsByNode: ReadonlyMap<string, readonly DiffFinding[]>
-  describe: (finding: DiffFinding) => FindingText
+  /**
+   * Texte eines Prüfpunkts in der Sprache der Oberfläche (zweite Angabe), gebunden an die Stellen des IST und des SOLL:
+   * `describeFinding(finding, oldById, newById, locale)`
+   */
+  describe: (finding: DiffFinding, locale: Locale) => FindingText
   /** Befunde zur bankinternen Kompetenzordnung je Stelle: Die Kachel zeigt dafür ein dezentes Symbol mit Fundstelle */
   governanceByNode?: ReadonlyMap<string, readonly GovernanceFinding[]>
   /** Aktiviert Drag & Drop und Bearbeitung; ohne diese Angabe ist der Baum nur zur Ansicht */
@@ -91,14 +94,23 @@ const NO_GOVERNANCE: readonly GovernanceFinding[] = []
 /** Was beim Ablegen geschieht: umhängen, eine Stelle besetzen (mit Rückfrage) oder eine Person aus dem Pool einsetzen. */
 type DropMode = 'move' | 'fill' | 'pool'
 
+/** Prozent in der Schreibweise der Sprache; im Französischen mit geschütztem Leerzeichen vor dem Prozentzeichen. */
+function percentText(value: number, locale: Locale): string {
+  const text = formatPercentFor(value, locale)
+  return locale === 'fr' ? text.replace(' ', '\u00A0') : text
+}
+
 /** Dezentes Buch-Symbol: Befunde zur Kompetenzordnung an dieser Stelle. Der Tooltip nennt Befund und Fundstelle. */
 function GovernanceMark({ findings }: { findings: readonly GovernanceFinding[] }) {
-  const details = findings.map((finding) => `${SEVERITY_LABELS[finding.severity]}: ${finding.text}`).join('\n')
+  const { locale, t } = useI18n()
+  const text = t.tree.governance
+  // Der Befundtext kommt schon in der Sprache der Oberfläche aus `checkGovernance`; hier steht nur das Gewicht davor.
+  const details = findings.map((finding) => `${severityPrefix(finding.severity, locale)} ${finding.text}`).join('\n')
   return (
     <span
       role="img"
-      aria-label={`Bank-Governance, ${findings.length} ${findings.length === 1 ? 'Hinweis' : 'Hinweise'}: ${details}`}
-      title={`Bank-Governance (nicht blockierend)\n${details}`}
+      aria-label={text.label(findings.length, details)}
+      title={text.title(details)}
       className="inline-flex shrink-0 text-blue-600"
     >
       <BookOpen size={14} aria-hidden />
@@ -122,6 +134,9 @@ export function OrgTreeView({
   showRootDrop = true,
   emptyText,
 }: OrgTreeViewProps) {
+  const { locale, t } = useI18n()
+  const labels = t.tree
+  const locationNames: Readonly<Record<string, string>> = t.locations
   const [dragId, setDragId] = useState<string | null>(null)
   /** Gezogene Person einer geteilten Stelle (Position unter den Besetzungen von `dragId`); null = ganze Kachel */
   const [dragOccupant, setDragOccupant] = useState<number | null>(null)
@@ -229,7 +244,8 @@ export function OrgTreeView({
     const freeCapacity = occupancy.remainingFte > 0
     const removed = findings.some((finding) => finding.kind === 'WEGFALL' && finding.positionRemoved)
     const department = departments.get(node.id) ?? ''
-    const locationName = LOCATION_LABELS[node.location] ?? node.location
+    const locationName = Object.hasOwn(locationNames, node.location) ? locationNames[node.location] : node.location
+    const employment = node.isInternal ? labels.tile.internal : labels.tile.external
     // Personalnummer in den Tooltips der Prüfpunkte: „Emil Probe [b10003] – …“
     const personTag =
       !vacant && !shared && node.personnelNumber
@@ -281,8 +297,8 @@ export function OrgTreeView({
               onClick={() => setExpanded(node.id, isCollapsed)}
               disabled={filter !== null}
               aria-expanded={!isCollapsed}
-              aria-label={`Unterstellte Stellen von ${node.id} ${isCollapsed ? 'einblenden' : 'ausblenden'}`}
-              title={filter ? 'Beim Filtern stehen alle Treffer aufgeklappt' : undefined}
+              aria-label={isCollapsed ? labels.branch.show(node.id) : labels.branch.hide(node.id)}
+              title={filter ? labels.branch.whileFiltering : undefined}
             >
               {isCollapsed ? <ChevronRight size={16} /> : <ChevronDown size={16} />}
             </button>
@@ -294,60 +310,57 @@ export function OrgTreeView({
             <div className="flex min-h-6 flex-wrap items-center gap-x-1.5 gap-y-1">
               <span className="font-mono text-xs font-semibold text-slate-500">{node.id}</span>
               <span
-                title={node.personnelNumber ? `Personalnummer ${node.personnelNumber}` : undefined}
+                title={node.personnelNumber ? labels.tile.personnelNumber(node.personnelNumber) : undefined}
                 className={[
                   'text-sm font-semibold',
                   vacant ? 'italic text-slate-500' : 'text-slate-900',
                   removed ? 'line-through' : '',
                 ].join(' ')}
               >
-                {vacant ? 'Vakant' : shared ? `Geteilte Stelle (${occupancy.headcount} Personen)` : displayName(node)}
+                {vacant ? labels.tile.vacant : shared ? labels.tile.shared(occupancy.headcount) : displayName(node)}
               </span>
               {!vacant && !shared && node.personnelNumber && node.name.trim() !== '' && (
                 <span
                   className="font-mono text-[11px] text-slate-400"
-                  title={`Personalnummer ${node.personnelNumber}`}
+                  title={labels.tile.personnelNumber(node.personnelNumber)}
                 >
                   [{node.personnelNumber}]
                 </span>
               )}
               {node.fte !== undefined && (
-                <span className="font-mono text-[11px] text-slate-500" title="Stellenanteil in FTE (1,0 = Vollzeit)">
-                  [{formatFte(node.fte)} FTE]
+                <span className="font-mono text-[11px] text-slate-500" title={labels.tile.fteTitle}>
+                  {labels.tile.fte(formatFteFor(node.fte, locale))}
                 </span>
               )}
               {(shared || node.positionCapacity !== undefined) && (
-                <span
-                  className="font-mono text-[11px] text-slate-500"
-                  title="Kapazität der Planstelle in FTE (höchstens 1,0); mehrere Personen können sich die Stelle teilen"
-                >
-                  [Kapazität {formatFte(occupancy.capacity)} FTE]
+                <span className="font-mono text-[11px] text-slate-500" title={labels.tile.capacityTitle}>
+                  {labels.tile.capacity(formatFteFor(occupancy.capacity, locale))}
                 </span>
               )}
               <span
                 className={`${TAG} ${node.isBrRelevant ? 'bg-blue-100 text-blue-900 ring-blue-300' : 'bg-slate-100 text-slate-500 ring-slate-300'}`}
-                title={`${locationName} – ${node.isBrRelevant ? 'BR-Zuständigkeit gegeben' : 'außerhalb der BR-Zuständigkeit'}`}
+                title={node.isBrRelevant ? labels.tile.withinBr(locationName) : labels.tile.outsideBr(locationName)}
               >
                 <MapPin size={11} aria-hidden />
                 {node.location}
               </span>
               <span
                 className={`${TAG} ${node.isInternal ? 'bg-white text-slate-600 ring-slate-300' : 'bg-slate-700 text-white ring-slate-700'}`}
-                title={node.isInternal ? 'Intern' : 'Extern'}
+                title={employment.title}
               >
-                {node.isInternal ? 'INT' : 'EXT'}
+                {employment.tag}
               </span>
               {editing ? (
                 <select
-                  aria-label={`Grade von ${node.id}`}
-                  title="Grade"
+                  aria-label={labels.tile.grade.label(node.id)}
+                  title={labels.tile.grade.title}
                   className="h-[22px] cursor-pointer rounded border border-slate-300 bg-white px-1 text-[11px] font-semibold text-slate-700 focus:outline-2 focus:outline-blue-600/40"
                   value={node.grade ?? ''}
                   onChange={(event) =>
                     editing.onGradeChange(node.id, event.target.value === '' ? null : Number(event.target.value))
                   }
                 >
-                  <option value="">G –</option>
+                  <option value="">{labels.tile.grade.none}</option>
                   {editing.gradeOptions.map((grade) => (
                     <option key={grade} value={grade}>
                       G{grade}
@@ -361,22 +374,22 @@ export function OrgTreeView({
             </div>
 
             <p className="mt-0.5 text-xs text-slate-600">
-              {node.title || 'ohne Bezeichnung'}
+              {node.title || labels.tile.noTitle}
               {department && <span className="text-slate-500"> · {department}</span>}
               {isCollapsed && (
-                <span className="text-slate-500"> · {flattenTree(node.children).length} unterstellte Stellen ausgeblendet</span>
+                <span className="text-slate-500"> · {labels.branch.hidden(flattenTree(node.children).length)}</span>
               )}
-              {context && <span className="text-slate-500"> · Führungskraft eines Treffers</span>}
+              {context && <span className="text-slate-500"> · {labels.branch.context}</span>}
               {hiddenBelow > 0 && (
                 <span className="text-slate-500">
                   {' '}
-                  · {hiddenBelow} {hiddenBelow === 1 ? 'Stelle' : 'Stellen'} durch Filter ausgeblendet
+                  · {labels.branch.hiddenByFilter(hiddenBelow)}
                 </span>
               )}
             </p>
 
             {(shared || (!vacant && freeCapacity) || occupancy.overbookedFte > 0) && (
-              <ul className="mt-1 space-y-0.5" aria-label={`Besetzung von ${node.id}`}>
+              <ul className="mt-1 space-y-0.5" aria-label={labels.occupants.list(node.id)}>
                 {shared &&
                   occupancy.occupants.map((person, index) => {
                     const name = occupantName(person)
@@ -408,26 +421,28 @@ export function OrgTreeView({
                           pool ? 'cursor-grab hover:bg-white/70 active:cursor-grabbing' : '',
                           dragId === node.id && dragOccupant === index ? 'opacity-50' : '',
                         ].join(' ')}
-                        title={pool ? 'Person per Drag & Drop auf eine Stelle mit freier Kapazität oder in den Pool ziehen' : undefined}
+                        title={pool ? labels.occupants.dragTitle : undefined}
                       >
                         <span aria-hidden>•</span>
                         <span className="font-semibold">{name}</span>
                         {person.personnelNumber && person.name.trim() !== '' && (
-                          <span className="font-mono text-[11px] text-slate-400" title={`Personalnummer ${person.personnelNumber}`}>
+                          <span className="font-mono text-[11px] text-slate-400" title={labels.tile.personnelNumber(person.personnelNumber)}>
                             [{person.personnelNumber}]
                           </span>
                         )}
                         <span>
-                          · {formatPercent(person.fte)} ({formatFte(person.fte)} FTE)
+                          · {labels.occupants.share(percentText(person.fte, locale), formatFteFor(person.fte, locale))}
                         </span>
-                        {!person.isInternal && <span className={`${TAG} bg-slate-700 text-white ring-slate-700`}>EXT</span>}
+                        {!person.isInternal && (
+                          <span className={`${TAG} bg-slate-700 text-white ring-slate-700`}>{labels.tile.external.tag}</span>
+                        )}
                         {pool && (
                           <button
                             type="button"
                             className={`${ICON_BUTTON} size-5`}
                             onClick={() => pool.onReleaseOccupant(node.id, index)}
-                            aria-label={`${name} von Stelle ${node.id} lösen`}
-                            title="Person von der Stelle lösen (Pool oder Austritt); die andere Besetzung bleibt"
+                            aria-label={labels.occupants.release.label(name, node.id)}
+                            title={labels.occupants.release.title}
                           >
                             <UserMinus size={12} aria-hidden />
                           </button>
@@ -437,47 +452,55 @@ export function OrgTreeView({
                   })}
                 {!vacant && freeCapacity && (
                   <li className="text-xs font-semibold text-amber-800">
-                    • [Teilvakanz: {formatPercent(occupancy.remainingFte)} / {formatFte(occupancy.remainingFte)} FTE offen]
+                    •{' '}
+                    {labels.occupants.partVacancy(
+                      percentText(occupancy.remainingFte, locale),
+                      formatFteFor(occupancy.remainingFte, locale),
+                    )}
                   </li>
                 )}
                 {occupancy.overbookedFte > 0 && (
                   <li className="text-xs font-bold text-red-700" role="alert">
-                    ⚠ Überbelegung: {formatPercent(occupancy.occupiedFte)} ({formatFte(occupancy.occupiedFte)} FTE) bei einer
-                    Kapazität von {formatPercent(occupancy.capacity)} – Ziff. 6 Kompetenzordnung
+                    ⚠{' '}
+                    {labels.occupants.overbooked(
+                      percentText(occupancy.occupiedFte, locale),
+                      formatFteFor(occupancy.occupiedFte, locale),
+                      percentText(occupancy.capacity, locale),
+                    )}
                   </li>
                 )}
               </ul>
             )}
 
             {freeCapacity && node.suggestedOccupants && node.suggestedOccupants.length > 0 && (
-              <ul className="mt-1 space-y-1" aria-label={`Besetzungsvorschläge für ${node.id}`}>
+              <ul className="mt-1 space-y-1" aria-label={labels.suggestions.list(node.id)}>
                 {node.suggestedOccupants.map((person, index) => {
                   const name = occupantName(person)
                   return (
                     <li
                       key={`${index}-${name}`}
-                      title="Besetzungsvorschlag (§ 613a BGB): Die Stelle bleibt vakant, bis der Vorschlag übernommen wird"
+                      title={labels.suggestions.title}
                       className="flex flex-wrap items-center gap-x-1.5 gap-y-1 rounded-md border border-indigo-200 bg-indigo-50 px-2 py-1 text-xs text-indigo-950"
                     >
                       <span>
                         <span aria-hidden>💡 </span>
-                        Vorschlag (§ 613a): <strong>{name}</strong>
+                        {labels.suggestions.label} <strong>{name}</strong>
                         {person.personnelNumber && person.name.trim() !== '' && (
                           <span className="font-mono text-[11px] text-indigo-700"> [{person.personnelNumber}]</span>
                         )}{' '}
-                        · {formatPercent(person.fte)}
-                        {!person.isInternal && ' · extern'}
+                        · {percentText(person.fte, locale)}
+                        {!person.isInternal && ` · ${labels.suggestions.external}`}
                       </span>
                       {fill?.onAcceptSuggestion && (
                         <button
                           type="button"
                           className={BUTTON_SMALL}
                           onClick={() => fill.onAcceptSuggestion?.(node.id, index)}
-                          aria-label={`Vorschlag ${name} für Stelle ${node.id} übernehmen`}
-                          title="Die vorgeschlagene Person auf diese Stelle setzen; sie verschwindet aus Pool 1 bzw. Pool 2"
+                          aria-label={labels.suggestions.accept.aria(name, node.id)}
+                          title={labels.suggestions.accept.title}
                         >
                           <Check size={13} aria-hidden />
-                          Vorschlag übernehmen
+                          {labels.suggestions.accept.label}
                         </button>
                       )}
                     </li>
@@ -488,17 +511,17 @@ export function OrgTreeView({
 
             {dropTarget?.managerId === node.id && dropTarget.mode === 'fill' && (
               <p className="mt-1 text-xs font-semibold text-emerald-800">
-                {dragOccupant === null ? 'Loslassen: Stelle besetzen oder unterstellen' : 'Loslassen: Person auf diese Stelle setzen'}
+                {dragOccupant === null ? labels.drop.fill : labels.drop.person}
               </p>
             )}
             {dropTarget?.managerId === node.id && dropTarget.mode === 'pool' && (
-              <p className="mt-1 text-xs font-semibold text-emerald-800">Loslassen: Person aus dem Pool auf diese Stelle setzen</p>
+              <p className="mt-1 text-xs font-semibold text-emerald-800">{labels.drop.fromPool}</p>
             )}
 
             {findings.length > 0 && (
               <ul className="mt-1 flex flex-wrap gap-1">
                 {findings.map((finding, index) => {
-                  const text = describe(finding)
+                  const text = describe(finding, locale)
                   const Icon = FINDING_STYLES[finding.kind].icon
                   return (
                     <li
@@ -507,7 +530,7 @@ export function OrgTreeView({
                       className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-semibold ring-1 ring-inset ${finding.brRelevant ? FINDING_STYLES[finding.kind].badge : OUTSIDE_BADGE}`}
                     >
                       <Icon size={12} className="shrink-0" aria-hidden />
-                      {finding.brRelevant ? text.badge : `${text.measure} (außerhalb BR-Zuständigkeit)`}
+                      {finding.brRelevant ? text.badge : labels.findings.outsideBr(text.measure)}
                     </li>
                   )
                 })}
@@ -519,14 +542,10 @@ export function OrgTreeView({
                 type="button"
                 className={`${BUTTON_SMALL} mt-1.5`}
                 onClick={() => fill.onFill(node.id)}
-                aria-label={
-                  vacant
-                    ? `Vakante Stelle ${node.id} mit vorhandener Person besetzen`
-                    : `Teilvakanz der Stelle ${node.id} mit vorhandener Person besetzen`
-                }
+                aria-label={vacant ? labels.fill.vacantLabel(node.id) : labels.fill.partLabel(node.id)}
               >
                 <UserPlus size={13} aria-hidden />
-                {vacant ? 'Mit vorhandener Person besetzen' : 'Teilvakanz besetzen'}
+                {vacant ? labels.fill.vacant : labels.fill.part}
               </button>
             )}
           </div>
@@ -538,8 +557,8 @@ export function OrgTreeView({
                   type="button"
                   className={ICON_BUTTON}
                   onClick={() => onFocus(node.id)}
-                  aria-label={`Auf Teilbaum von ${node.id} fokussieren`}
-                  title="Auf Teilbaum fokussieren"
+                  aria-label={labels.actions.focus.label(node.id)}
+                  title={labels.actions.focus.title}
                 >
                   <Focus size={14} />
                 </button>
@@ -553,8 +572,8 @@ export function OrgTreeView({
                       setExpanded(node.id, true)
                       editing.onAdd(node.id)
                     }}
-                    aria-label={`Neue Stelle unter ${node.id}`}
-                    title="Neue unterstellte Stelle"
+                    aria-label={labels.actions.add.label(node.id)}
+                    title={labels.actions.add.title}
                   >
                     <Plus size={15} />
                   </button>
@@ -562,8 +581,8 @@ export function OrgTreeView({
                     type="button"
                     className={ICON_BUTTON}
                     onClick={() => editing.onEdit(node.id)}
-                    aria-label={`${node.id} bearbeiten`}
-                    title="Bearbeiten"
+                    aria-label={labels.actions.edit.label(node.id)}
+                    title={labels.actions.edit.title}
                   >
                     <Pencil size={14} />
                   </button>
@@ -571,8 +590,8 @@ export function OrgTreeView({
                     type="button"
                     className={ICON_BUTTON}
                     onClick={() => editing.onRemove(node.id)}
-                    aria-label={`${node.id} entfernen`}
-                    title="Stelle entfernen"
+                    aria-label={labels.actions.remove.label(node.id)}
+                    title={labels.actions.remove.title}
                   >
                     <Trash2 size={14} />
                   </button>
@@ -606,18 +625,16 @@ export function OrgTreeView({
                 : 'border-transparent text-slate-500',
           ].join(' ')}
         >
-          {dragId !== null
-            ? 'Hier ablegen: oberste Ebene (ohne Führungskraft)'
-            : (hint ?? 'Kacheln per Drag & Drop umhängen.')}
+          {dragId !== null ? labels.drop.topLevel : (hint ?? labels.hints.move)}
         </div>
       ) : (
         <div className="flex h-8 items-center px-2.5 text-xs text-slate-500">
-          {hint ?? (editing ? 'Kacheln per Drag & Drop umhängen.' : 'Nur zur Ansicht.')}
+          {hint ?? (editing ? labels.hints.move : labels.hints.viewOnly)}
         </div>
       )}
       {roots.length === 0 && (
         <p className="rounded-md border border-dashed border-slate-300 px-3 py-4 text-center text-xs text-slate-500">
-          {emptyText ?? (tree.length === 0 ? 'Noch keine Stellen. Mit „Neue Stelle“ beginnen.' : 'Keine Stelle erfüllt Suche und Filter.')}
+          {emptyText ?? (tree.length === 0 ? labels.empty.none : labels.empty.noMatch)}
         </p>
       )}
       <ul className="space-y-1.5">{roots.map(renderNode)}</ul>

@@ -38,7 +38,7 @@ import { TreeToolbar, TREE_SEARCH_ID, type FocusCrumb } from './components/TreeT
 import { BUTTON_SECONDARY, BUTTON_SMALL, CARD, INPUT, LABEL } from './components/ui.ts'
 import { VersionBadge } from './components/VersionBadge.tsx'
 import { ViewTabs, type ViewTab } from './components/ViewTabs.tsx'
-import { useI18n, type Locale } from './i18n/index.ts'
+import { formatFteFor, formatPercentFor, useI18n, type Locale } from './i18n/index.ts'
 import { SAMPLE_CHOICES, SAMPLE_HYBRID_BANK, SAMPLE_PART_TIME_BANK, SAMPLE_QUICK_INPUT, type SampleId } from './sampleData.ts'
 import type { BrDecision, DiffFinding, EmployeeNode, MeetingMeta, OrgTree, PoolPerson, TomCapability, TransferConsent } from './types.ts'
 import {
@@ -76,6 +76,7 @@ import {
 } from './utils/board.ts'
 import { buildCopyText } from './utils/buildInfo.ts'
 import { extractCarveOutXml, type CarveOutOptions } from './utils/carveOut.ts'
+import { clipboardMessage } from './utils/clipboardMessage.ts'
 import { csvFileName, exportOrgToCsv, exportTomToCsv } from './utils/csvExport.ts'
 import { NO_DECISIONS, decisionsFor, hasDecisions, withDecision, type DecisionMap } from './utils/decisions.ts'
 import { downloadBlob } from './utils/download.ts'
@@ -93,24 +94,30 @@ import {
   nodeLabelWithNumber,
   personLabel,
   poolPersonLabel,
+  shortGrade,
 } from './utils/findingText.ts'
-import { formatFte, formatPercent } from './utils/fte.ts'
 import { analyzeObsConflicts } from './utils/governance.ts'
 import {
-  LEVEL_MISFIT_NOTICE,
   checkGovernance,
   groupGovernanceByNode,
   introducesLevelMisfit,
+  levelMisfitNotice,
 } from './utils/governanceCheck.ts'
 import { exportToMeetingMarkdown, importFromMeetingMarkdown } from './utils/markdownExport.ts'
-import { EMPTY_META, TRANSITION_MANDATE_LABEL, listConsentCases, meetingFileName } from './utils/meetingDocument.ts'
+import { EMPTY_META, listConsentCases, meetingFileName } from './utils/meetingDocument.ts'
 import { getNodeOccupants, occupancyOf, occupantName, sameOccupants } from './utils/occupancy.ts'
 import { copyFormattedEmailToClipboard, downloadOutlookDraft } from './utils/outlookExport.ts'
 import type { ReleaseMode } from './utils/pool.ts'
 import { clearStoredDesign, loadStoredDesign, storeDesign } from './utils/pptxDesignStore.ts'
 import { orgChartFileName, type PowerPointScope } from './utils/pptxFileName.ts'
 import type { PptxDesignProfile } from './utils/pptxTheme.ts'
-import { parseQuickInput, parseSollReturnInput, summarizeWarnings, type QuickInputIssue } from './utils/quickInput.ts'
+import {
+  localizeBuildIssue,
+  parseQuickInput,
+  parseSollReturnInput,
+  summarizeWarnings,
+  type QuickInputIssue,
+} from './utils/quickInput.ts'
 import { isTextEntryTarget, shortcutAction } from './utils/shortcuts.ts'
 import {
   capabilityHeads,
@@ -197,15 +204,20 @@ const NOTICE_DURATION = 8000
 /** Nichts zugeklappt: Alle Äste stehen offen. */
 const NO_COLLAPSED: ReadonlySet<string> = new Set()
 
-/** Stelle mit Bezeichnung, aber ohne Personennamen, z. B. „P002 Abteilungsleitung Zahlungsverkehr“. */
-const positionTitle = (node: EmployeeNode) => `${node.id} ${node.title.trim() || 'Stelle'}`
+/** Stelle mit Bezeichnung, aber ohne Personennamen, z. B. „P002 Abteilungsleitung Zahlungsverkehr“; `fallback` steht ohne Bezeichnung. */
+const positionTitle = (node: EmployeeNode, fallback: string) => `${node.id} ${node.title.trim() || fallback}`
 
-/** Zusatz zur Meldung nach dem Laden einer großen Organisation, deren Bäume zunächst nur zum Teil aufgeklappt sind. */
-const LARGE_TREE_NOTICE =
-  ' Die Organisation ist groß: Die Bäume zeigen zunächst nur die obersten Ebenen. „Alles aufklappen“, Suche, Filter und Fokus führen zu den Einzelheiten.'
+/** Prozent in der Schreibweise der Sprache; im Französischen mit geschütztem Leerzeichen vor dem Prozentzeichen. */
+function percentText(value: number, locale: Locale): string {
+  const text = formatPercentFor(value, locale)
+  return locale === 'fr' ? text.replace(' ', '\u00A0') : text
+}
+
+const NO_NODES: readonly EmployeeNode[] = []
 
 export default function App() {
-  const { t } = useI18n()
+  const { locale, t } = useI18n()
+  const texts = t.app
   const [board, setBoard] = useState<Board | null>(null)
   const [meta, setMeta] = useState<MeetingMeta>(EMPTY_META)
   const [saved, setSaved] = useState<{ board: Board | null; meta: MeetingMeta }>({ board: null, meta: EMPTY_META })
@@ -306,32 +318,12 @@ export default function App() {
       locations.add(node.location)
     }
 
-    /** Befunde zur Kompetenzordnung im BR-Bereich: nur Anzeige, sie sperren weder Bearbeiten noch Exporte */
-    const governance = checkGovernance(istTree, sollTree).filter((finding) => finding.brRelevant)
-
     return {
       diff,
-      /** Zustimmungspflichtige Maßnahmen (§ 99 BetrVG) im BR-Bereich in der Nummerierung der Beschlussvorlage, für die Beschlussfassung */
-      consentCases: listConsentCases(istTree, sollTree, diff),
       /** Verbleibsanfragen im BR-Bereich (auch Personen im Pool) für den Zähler gegenüber dem Orientierungswert (§ 111 BetrVG) */
       staffReduction: countStaffReduction(diff.findings, istTree),
-      /** Personen im Pool und unbesetzte Stellen im SOLL zugleich: Weiterbeschäftigung prüfen */
-      continuedEmployment: checkContinuedEmployment(diff.findings, sollTree),
       /** Stellen im SOLL mit freier Kapazität (vakant oder Teilvakanz): Ziele für Personen aus dem Pool */
       vacancies: [...sollById.values()].filter((node) => occupancyOf(node).remainingFte > 0),
-      /** Mögliche Zielstellen beim neuen Arbeitgeber für Pool 2: Stellen des IST, die es im SOLL nicht mehr gibt */
-      poolTargets: [...istById.values()]
-        .filter((node) => !sollById.has(node.id))
-        .map(
-          (node): PoolTarget => ({
-            id: node.id,
-            label: `${nodeLabelWithNumber(node)}${node.grade === null ? '' : ` · G${node.grade}`} · ${node.location}`,
-          }),
-        ),
-      governance,
-      governanceByNode: groupGovernanceByNode(governance),
-      /** Konflikte mit der Konzern-Regelungsabrede: gelten unabhängig von der BR-Zuständigkeit der betroffenen Stelle */
-      obsConflicts: analyzeObsConflicts(sollTree),
       istById,
       sollById,
       istFindings,
@@ -343,18 +335,63 @@ export default function App() {
       planEqual: sameTree(istTree, sollTree) && poolPersons.length === 0,
       gradeOptions: [...grades].sort((a, b) => a - b),
       locationOptions: [...locations],
-      describe: (finding: DiffFinding) => describeFinding(finding, istById, sollById),
+      /** Die Texte eines Prüfpunkts entstehen erst bei der Anzeige in der Sprache der Oberfläche, nicht in dieser Auswertung. */
+      describe: (finding: DiffFinding, language: Locale) => describeFinding(finding, istById, sollById, language),
     }
   }, [istTree, sollTree, poolPersons])
+
+  /**
+   * Prüfhinweise in der Sprache der Oberfläche: Kompetenzordnung, Regelungsabrede (OBS) und Weiterbeschäftigung. Sie hängen an
+   * der Sprache und nicht an der aufwendigen Auswertung in `view`: Ein Wechsel der Sprache rechnet `analyzeDiff` nicht neu.
+   */
+  const checks = useMemo(() => {
+    if (!istTree || !sollTree || !view) return null
+    /** Befunde zur Kompetenzordnung im BR-Bereich: nur Anzeige, sie sperren weder Bearbeiten noch Exporte */
+    const governance = checkGovernance(istTree, sollTree, locale).filter((finding) => finding.brRelevant)
+    return {
+      governance,
+      governanceByNode: groupGovernanceByNode(governance),
+      /** Konflikte mit der Konzern-Regelungsabrede: gelten unabhängig von der BR-Zuständigkeit der betroffenen Stelle */
+      obsConflicts: analyzeObsConflicts(sollTree, locale),
+      /** Personen im Pool und unbesetzte Stellen im SOLL zugleich: Weiterbeschäftigung prüfen */
+      continuedEmployment: checkContinuedEmployment(view.diff.findings, sollTree, locale),
+    }
+  }, [istTree, sollTree, view, locale])
+
+  /**
+   * Zustimmungspflichtige Maßnahmen (§ 99 BetrVG) im BR-Bereich in der Nummerierung der Beschlussvorlage, für die Beschlussfassung.
+   * Die Texte der Fälle stehen in der Sprache der Oberfläche; die Beschlussvorlage erzeugt ihre eigene, deutsche Liste (`exportData`).
+   */
+  const consentCases = useMemo(
+    () => (istTree && sollTree && view ? listConsentCases(istTree, sollTree, view.diff, undefined, locale) : []),
+    [istTree, sollTree, view, locale],
+  )
+
+  /** Mögliche Zielstellen beim neuen Arbeitgeber für Pool 2: Stellen des IST, die es im SOLL nicht mehr gibt */
+  const poolTargets = useMemo(
+    () =>
+      view
+        ? [...view.istById.values()]
+            .filter((node) => !view.sollById.has(node.id))
+            .map(
+              (node): PoolTarget => ({
+                id: node.id,
+                label: `${nodeLabelWithNumber(node, locale)}${node.grade === null ? '' : ` · ${shortGrade(node.grade, locale)}`} · ${node.location}`,
+              }),
+            )
+        : [],
+    [view, locale],
+  )
 
   /** Stellen mit Prüfpunkt bzw. Befund: Grundlage der Filtermodi und von „Nur geänderte Äste aufklappen“ */
   const filterFacts = useMemo(
     () =>
-      view && {
+      view &&
+      checks && {
         changedIds: changedNodeIds(view.istFindings, view.sollFindings),
-        conflictIds: conflictNodeIds(view.governanceByNode, view.obsConflicts),
+        conflictIds: conflictNodeIds(checks.governanceByNode, checks.obsConflicts),
       },
-    [view],
+    [view, checks],
   )
 
   /**
@@ -371,7 +408,7 @@ export default function App() {
     }
     const ist = cut(istTree, view.istById)
     const soll = cut(sollTree, view.sollById)
-    const path = focus === null ? [] : pathTo(view.sollById.has(focus) ? view.sollById : view.istById, focus)
+    const path = focus === null ? NO_NODES : pathTo(view.sollById.has(focus) ? view.sollById : view.istById, focus)
     return {
       focus,
       ist,
@@ -380,16 +417,26 @@ export default function App() {
       sollFilter: filterTree(soll, filter, { ...filterFacts, departments: view.sollDepartments }),
       istTotal: flattenTree(ist).length,
       sollTotal: flattenTree(soll).length,
-      focusLabel: path.length > 0 ? positionTitle(path[path.length - 1]) : '',
-      focusPath: path.map(
+      /** Die Stellen vom obersten Ast bis zur fokussierten Stelle; ihre Bezeichnungen stehen in `focusTexts` */
+      focusNodes: path,
+    }
+  }, [istTree, sollTree, view, filterFacts, focusId, filter])
+
+  /** Bezeichnungen des Fokus in der Sprache der Oberfläche (eine Stelle ohne Bezeichnung nennt Kennung und ein Wort) */
+  const untitledPosition = t.findings.labels.position
+  const focusTexts = useMemo(() => {
+    const path = shown?.focusNodes ?? NO_NODES
+    return {
+      label: path.length > 0 ? positionTitle(path[path.length - 1], untitledPosition) : '',
+      path: path.map(
         (node): FocusCrumb => ({
           id: node.id,
           label: node.department.trim() || node.title.trim() || node.id,
-          title: positionTitle(node),
+          title: positionTitle(node, untitledPosition),
         }),
       ),
     }
-  }, [istTree, sollTree, view, filterFacts, focusId, filter])
+  }, [shown?.focusNodes, untitledPosition])
 
   /** Der gesamte Datenstand für Zerlegen, Zusammenführen und XML; eine geöffnete Teil-XML behält ihren Umfang. */
   const boardDecisions = board?.decisions
@@ -409,7 +456,7 @@ export default function App() {
     [istTree, sollTree, poolPersons, capabilities, boardDecisions, meta, partialScope],
   )
 
-  /** Bilanz, Hinweis zu Betriebsänderung und Sozialplan, Köpfe sowie veraltete Funktionsblöcke des TOM */
+  /** Bilanz, Köpfe sowie veraltete Funktionsblöcke des TOM */
   const tomView = useMemo(() => {
     if (!istTree || !capabilities) return null
     const heads = capabilityHeads(istTree, capabilities)
@@ -418,13 +465,25 @@ export default function App() {
     return {
       summary,
       heads,
-      alert: tomAlert(summary),
       unbalancedNames: capabilities.filter(({ id }) => unbalanced.has(id)).map(({ id, name }) => name.trim() || id),
       staleIds: new Set(staleCapabilityIds(istTree, capabilities)),
     }
   }, [istTree, capabilities])
 
-  const confirmDiscard = () => !dirty || window.confirm('Nicht exportierte Änderungen gehen verloren. Fortfahren?')
+  /** Hinweis zu Betriebsänderung und Sozialplan in der Sprache der Oberfläche (die Beschlussvorlage erzeugt ihn selbst, deutsch) */
+  const tomAlertNote = useMemo(() => (tomView ? tomAlert(tomView.summary, locale) : null), [tomView, locale])
+
+  const confirmDiscard = () => !dirty || window.confirm(texts.confirms.discard)
+
+  /** Hängt den Hinweis zur großen Organisation an eine Meldung an: Deren Bäume sind nach dem Laden zunächst nur zum Teil aufgeklappt. */
+  const withLargeNotice = (text: string, large: boolean) => (large ? `${text} ${texts.notices.largeTree}` : text)
+
+  /**
+   * Meldung zu einem Fehler aus einer Datei oder einer Prüfung: Deren `Error.message` ist deutsch (siehe `errors.withOriginal`);
+   * ohne Fehlerobjekt steht nur der Satz der Aktion.
+   */
+  const failureText = (error: unknown, action: string) =>
+    error instanceof Error ? texts.errors.withOriginal(action, error.message) : action
 
   /** Öffnet eine Organisation; gibt an, ob sie so groß ist, dass die Bäume zunächst nur zum Teil aufgeklappt sind. */
   const openBoard = (
@@ -465,17 +524,15 @@ export default function App() {
   }
 
   const loadIst = () => {
-    const result = parseQuickInput(inputText)
+    const result = parseQuickInput(inputText, locale)
     setInputIssues(result.issues)
     if (result.issues.length > 0 || !confirmDiscard()) return
     const large = openBoard(result.tree, result.tree, meta)
-    const loaded =
-      `IST-Zustand mit ${flattenTree(result.tree).length} Stellen geladen. Der SOLL-Baum startet als Kopie.` +
-      (large ? LARGE_TREE_NOTICE : '')
+    const loaded = withLargeNotice(texts.notices.istLoaded(flattenTree(result.tree).length), large)
     setNotice(
       result.warnings.length === 0
         ? { kind: 'success', text: loaded }
-        : { kind: 'warning', text: `${loaded} Bitte prüfen: ${summarizeWarnings(result.warnings)}` },
+        : { kind: 'warning', text: texts.notices.check(loaded, summarizeWarnings(result.warnings, locale)) },
     )
   }
 
@@ -483,10 +540,7 @@ export default function App() {
     if (!confirmDiscard()) return
     openBoard([], [], meta)
     setInputIssues([])
-    setNotice({
-      kind: 'success',
-      text: 'Leere Organisation angelegt. Im IST mit „Neue Stelle“ beginnen; das SOLL folgt dem IST, bis dort geplant wird.',
-    })
+    setNotice({ kind: 'success', text: texts.notices.emptyCreated })
   }
 
   /**
@@ -496,19 +550,16 @@ export default function App() {
    */
   const loadSollReturn = () => {
     if (!board || !view) return
-    const result = parseSollReturnInput(inputText, { existingPool: board.sollPool })
+    const result = parseSollReturnInput(inputText, { existingPool: board.sollPool, locale })
     setInputIssues(result.issues)
     if (result.issues.length > 0) return
 
     const next = replaceSoll(board, result.soll, result.pool)
     if (next === board) {
-      setNotice({ kind: 'success', text: 'Der Rücklauf entspricht dem aktuellen SOLL-Stand: Es gab nichts zu ändern.' })
+      setNotice({ kind: 'success', text: texts.notices.returnSame })
       return
     }
-    const question =
-      `Der aktuelle SOLL-Stand${board.sollPool.length > 0 ? ' samt Mitarbeiter-Pool' : ''} wird durch den Rücklauf ersetzt. ` +
-      'Das IST bleibt unverändert; „Rückgängig“ stellt den bisherigen Stand wieder her. Fortfahren?'
-    if (!view.planEqual && !window.confirm(question)) return
+    if (!view.planEqual && !window.confirm(texts.confirms.replaceReturn(board.sollPool.length > 0))) return
 
     setBoard(next)
     const positions = flattenTree(result.soll)
@@ -516,24 +567,19 @@ export default function App() {
     const istIds = new Set(flattenTree(board.ist).map((node) => node.id))
     const placed = (result.pool?.length ?? board.sollPool.length) - next.sollPool.length
     const extra: string[] = []
-    if (istIds.size > 0 && !positions.some((node) => istIds.has(node.id))) {
-      extra.push(
-        'Keine Stellen-ID des Rücklaufs gibt es im IST: Stammt die Datei aus einem anderen Datenstand? Das SOLL besteht nur aus neuen Stellen.',
-      )
-    }
-    if (placed > 0) {
-      extra.push(
-        `${placed === 1 ? '1 Person' : `${placed} Personen`} aus dem Pool ${placed === 1 ? 'hat' : 'haben'} im neuen SOLL eine Stelle und ` +
-          `${placed === 1 ? 'liegt' : 'liegen'} nicht mehr im Pool.`,
-      )
-    }
-    const hints = [...extra, ...(result.warnings.length > 0 ? [summarizeWarnings(result.warnings)] : [])]
-    const loaded =
-      `HR-Rücklauf geladen: ${positions.length} ${positions.length === 1 ? 'Stelle' : 'Stellen'} im neuen SOLL ` +
-      `(${positions.filter(isVacant).length} vakant)` +
-      (counts ? `, Pool 1: ${counts.pool1}, Pool 2: ${counts.pool2}; ${counts.ist + counts.removed} Zeilen IST/Entfallen übersprungen` : '') +
-      '. Das IST bleibt unverändert; „Rückgängig“ stellt den bisherigen Stand wieder her.'
-    setNotice(hints.length === 0 ? { kind: 'success', text: loaded } : { kind: 'warning', text: `${loaded} Bitte prüfen: ${hints.join(' ')}` })
+    if (istIds.size > 0 && !positions.some((node) => istIds.has(node.id))) extra.push(texts.notices.returnNoKnownIds)
+    if (placed > 0) extra.push(texts.notices.returnPlaced(placed))
+    const hints = [...extra, ...(result.warnings.length > 0 ? [summarizeWarnings(result.warnings, locale)] : [])]
+    const loaded = texts.notices.returnLoaded(
+      positions.length,
+      positions.filter(isVacant).length,
+      counts ? texts.notices.returnCounts(counts.pool1, counts.pool2, counts.ist + counts.removed) : '',
+    )
+    setNotice(
+      hints.length === 0
+        ? { kind: 'success', text: loaded }
+        : { kind: 'warning', text: texts.notices.check(loaded, hints.join(' ')) },
+    )
     setInputOpen(false)
   }
 
@@ -552,9 +598,7 @@ export default function App() {
     const heads = flattenTree(ist).reduce((sum, node) => sum + getNodeOccupants(node).length, 0)
     setNotice({
       kind: 'success',
-      text:
-        `Musterfall geladen: ${flattenTree(ist).length} Stellen mit ${heads} ${heads === 1 ? 'Person' : 'Personen'}, ${tom.length} Funktionsblöcke. ` +
-        'Das SOLL startet als Kopie des IST; mit „In SOLL-Organisation & Pool überführen“ entsteht es aus dem vorbereiteten TOM.',
+      text: texts.notices.sampleLoaded(flattenTree(ist).length, heads, tom.length, t.tom.apply.button.label),
     })
   }
 
@@ -573,36 +617,30 @@ export default function App() {
       if (carveOut) {
         const positions = flattenTree(imported.soll)
         const proposals = positions.reduce((sum, node) => sum + (node.suggestedOccupants?.length ?? 0), 0)
-        const blocks = imported.tom.length
         setNotice({
           kind: 'success',
-          text:
-            `„${file.name}“ geladen: Übergangs-Export für den neuen Arbeitgeber als neues Projekt. Es gibt noch kein IST; im SOLL ` +
-            `${positions.length === 1 ? 'steht 1 übertragene Stelle' : `stehen ${positions.length} übertragene Stellen`} ` +
-            `(${positions.filter(isVacant).length} vakant${proposals > 0 ? `, ${proposals} ${proposals === 1 ? 'Besetzungsvorschlag' : 'Besetzungsvorschläge'} nach § 613a` : ''}), ` +
-            `${imported.sollPool.length} in Pool 2, ${blocks} ${blocks === 1 ? 'Funktionsblock' : 'Funktionsblöcke'} im TOM.` +
-            `${proposals > 0 ? ' „Vorschlag übernehmen“ besetzt eine Stelle mit der vorgeschlagenen Person.' : ''}` +
-            `${imported.meta.transitionMandate ? ' Übergangsmandat (§ 21a BetrVG) ist vermerkt.' : ''}` +
-            `${large ? LARGE_TREE_NOTICE : ''}`,
+          text: withLargeNotice(
+            texts.notices.openedCarveOut(
+              file.name,
+              positions.length,
+              positions.filter(isVacant).length,
+              proposals,
+              imported.sollPool.length,
+              imported.tom.length,
+              Boolean(imported.meta.transitionMandate),
+            ),
+            large,
+          ),
         })
         return
       }
       setNotice(
         scope
-          ? {
-              kind: 'warning',
-              text:
-                `„${file.name}“ geladen. Es ist ein Teilstand${scope.rootId ? ` (Wurzel ${scope.rootId})` : ''}: Prüfpunkte und ` +
-                'Schwellenwerte gelten nur für diesen Ausschnitt. „Teil-XML zusammenführen“ führt ihn in den Gesamtstand zurück.' +
-                (large ? LARGE_TREE_NOTICE : ''),
-            }
-          : { kind: 'success', text: `„${file.name}“ geladen.${large ? LARGE_TREE_NOTICE : ''}` },
+          ? { kind: 'warning', text: withLargeNotice(texts.notices.openedPartial(file.name, scope.rootId ?? ''), large) }
+          : { kind: 'success', text: withLargeNotice(texts.notices.openedFile(file.name), large) },
       )
     } catch (error) {
-      setNotice({
-        kind: 'error',
-        text: error instanceof Error ? error.message : 'Die Datei konnte nicht gelesen werden.',
-      })
+      setNotice({ kind: 'error', text: failureText(error, texts.errors.readFile) })
     }
   }
 
@@ -613,7 +651,8 @@ export default function App() {
    */
   const announce = (before: Board, after: Board, message?: string) => {
     if (introducesLevelMisfit(before.ist, before.soll, after.soll)) {
-      setNotice({ kind: 'warning', text: message ? `${message} ${LEVEL_MISFIT_NOTICE}` : LEVEL_MISFIT_NOTICE })
+      const misfit = levelMisfitNotice(locale)
+      setNotice({ kind: 'warning', text: message ? `${message} ${misfit}` : misfit })
     } else if (message) {
       setNotice({ kind: 'success', text: message })
     }
@@ -635,7 +674,7 @@ export default function App() {
     if (result.sync === 'conflict') {
       setNotice({
         kind: 'error',
-        text: `Das IST wurde geändert, im SOLL aber nicht nachgeführt: ${result.issues[0].message} Bitte das SOLL prüfen.`,
+        text: texts.notices.istNotFollowed(localizeBuildIssue(result.issues[0].message, locale)),
       })
     }
   }
@@ -675,35 +714,22 @@ export default function App() {
 
   const transferIstToSoll = () => {
     if (!board || (sameTree(board.ist, board.soll) && board.sollPool.length === 0)) return
-    const pool = board.sollPool.length > 0 ? ' einschließlich des Mitarbeiter-Pools' : ''
-    const decided = hasDecisions(board.decisions) ? ' Die festgehaltenen Beschlüsse zu den § 99-Maßnahmen entfallen damit ebenfalls.' : ''
-    const question =
-      `Die geplanten Änderungen im SOLL${pool} werden verworfen: Das SOLL entspricht danach wieder dem IST.${decided} ` +
-      '„Rückgängig“ stellt sie wieder her. Fortfahren?'
-    if (!window.confirm(question)) return
+    if (!window.confirm(texts.confirms.copyIstToSoll(board.sollPool.length > 0, hasDecisions(board.decisions)))) return
     setBoard(copyIstToSoll(board))
-    setNotice({ kind: 'success', text: 'Das SOLL entspricht jetzt dem IST-Stand.' })
+    setNotice({ kind: 'success', text: texts.notices.sollEqualsIst })
   }
 
   const adoptSollAsBaseline = () => {
     if (!board || sameTree(board.ist, clearAllSuggestions(board.soll))) return
-    const unsaved = dirty ? 'Der aktuelle Stand ist noch nicht als Markdown (.md) oder XML gesichert. ' : ''
-    const pool =
-      board.sollPool.length > 0
-        ? ' Der Mitarbeiter-Pool bleibt bestehen: Wer ohne Planstelle ist, bleibt ein ungeklärter Fall.'
-        : ''
-    const tomHint =
-      board.tom.length > 0 ? ' Das TOM bezieht sich weiter auf den bisherigen IST-Stand und lässt sich neu ableiten.' : ''
-    const decided = hasDecisions(board.decisions) ? ' Die festgehaltenen Beschlüsse zu den bisherigen § 99-Maßnahmen entfallen.' : ''
-    const question =
-      `${unsaved}Der SOLL-Stand wird zur neuen Ausgangslage: Der bisherige IST-Stand wird ersetzt, und die Befunde ` +
-      `beginnen von vorn.${pool}${tomHint}${decided} „Rückgängig“ stellt den vorherigen Stand wieder her. Fortfahren?`
+    const question = texts.confirms.adoptSoll(
+      dirty,
+      board.sollPool.length > 0,
+      board.tom.length > 0,
+      hasDecisions(board.decisions),
+    )
     if (!window.confirm(question)) return
     setBoard(adoptSollAsIst(board))
-    setNotice({
-      kind: 'success',
-      text: 'Der SOLL-Stand ist jetzt das IST. Weitere Änderungen im SOLL werden gegen diesen Stand verglichen.',
-    })
+    setNotice({ kind: 'success', text: texts.notices.sollAdopted })
   }
 
   /** Ändert das TOM; Eingaben im selben Feld bilden mit `coalesceKey` einen einzigen Schritt für „Rückgängig“. */
@@ -722,28 +748,20 @@ export default function App() {
 
   const deriveTom = () => {
     if (!board) return
-    const derived = reverseEngineerTom(board.ist)
+    const derived = reverseEngineerTom(board.ist, locale)
     if (derived.length === 0) {
-      setNotice({
-        kind: 'warning',
-        text: 'Das IST enthält keine internen Stellen: Es lässt sich kein Funktionsblock ableiten.',
-      })
+      setNotice({ kind: 'warning', text: texts.notices.deriveNone })
       return
     }
-    const question =
-      'Das vorhandene TOM wird durch die Ableitung aus dem IST-Organigramm ersetzt: Die bisherige Planung (Verbleib, ' +
-      'Übergang, Abbau, Begründungen) geht verloren. „Rückgängig“ stellt sie wieder her. Fortfahren?'
-    if (board.tom.length > 0 && !window.confirm(question)) return
+    if (board.tom.length > 0 && !window.confirm(texts.confirms.deriveTom)) return
     changeTom(() => derived)
     setNotice({
       kind: 'success',
-      text:
-        `${derived.length} Funktionsblöcke mit ${formatFte(summarizeTom(derived).istFte)} FTE aus dem IST abgeleitet. ` +
-        'Zunächst bleibt alles in der Bank SE; die Planung tragen Sie im SOLL-TOM ein.',
+      text: texts.notices.derived(derived.length, formatFteFor(summarizeTom(derived).istFte, locale)),
     })
   }
 
-  const addCapability = () => changeTom((capabilities) => [...capabilities, newCapability(capabilities)])
+  const addCapability = () => changeTom((capabilities) => [...capabilities, newCapability(capabilities, locale)])
 
   const editCapability = (id: string, edit: TomCapabilityEdit, field: keyof TomCapabilityEdit) =>
     changeTom((capabilities) => updateCapability(capabilities, id, edit), `${id}:${field}`)
@@ -754,15 +772,10 @@ export default function App() {
   /** Ersetzt SOLL-Organisation und Mitarbeiter-Pool durch den aus dem TOM abgeleiteten Stand. */
   const applyTomPlan = (mode: TomApplyMode, keepLeaders: boolean) => {
     if (!board || !view) return
-    if (!view.planEqual) {
-      const subject = board.sollPool.length > 0 ? 'Die SOLL-Organisation und der Mitarbeiter-Pool werden' : 'Die SOLL-Organisation wird'
-      const question =
-        `${subject} durch den aus dem TOM abgeleiteten Stand ersetzt: Geplante Änderungen im SOLL gehen dabei ` +
-        'verloren. „Rückgängig“ stellt den bisherigen Stand wieder her. Fortfahren?'
-      if (!window.confirm(question)) return
-    }
+    if (!view.planEqual && !window.confirm(texts.confirms.applyTom(board.sollPool.length > 0))) return
     try {
-      const { board: next, result } = applyTom(board, { mode, keepLeaders })
+      // Die Hinweise des Ergebnisses entstehen in der Sprache, die jetzt gilt, und bleiben danach unverändert stehen.
+      const { board: next, result } = applyTom(board, { mode, keepLeaders, locale })
       const positions = flattenTree(result.soll)
       setBoard(next)
       setApplied({
@@ -779,10 +792,7 @@ export default function App() {
       announce(board, next)
     } catch (error) {
       console.error(error)
-      setNotice({
-        kind: 'error',
-        text: error instanceof Error ? error.message : 'Das SOLL konnte nicht aus dem TOM abgeleitet werden.',
-      })
+      setNotice({ kind: 'error', text: failureText(error, texts.errors.applyTom) })
     }
   }
 
@@ -806,7 +816,8 @@ export default function App() {
       diff,
       meta: { ...meta, title: `${meta.title.trim() || 'Reorganisation'} – Ausschnitt ${name}` },
       tom: state.tom,
-      // Der Ausschnitt trägt nur die Beschlüsse zu seinen eigenen Maßnahmen, nicht die zu Personen anderer Bereiche.
+      // Der Ausschnitt trägt nur die Beschlüsse zu seinen eigenen Maßnahmen, nicht die zu Personen anderer Bereiche; die Schlüssel
+      // der Fälle sind sprachunabhängig.
       decisions: decisionsFor(
         board.decisions,
         listConsentCases(state.ist, state.soll, diff).map((item) => item.key),
@@ -836,14 +847,11 @@ export default function App() {
     const fileName = meetingFileName(doc.meta)
     downloadBlob(fileName, new Blob([doc.markdown], { type: 'text/markdown;charset=utf-8' }))
     if (doc.excerpt) {
-      setNotice({
-        kind: 'success',
-        text: `Sitzungsvorlage „${fileName}“ für den Ausschnitt erzeugt (Download-Ordner des Browsers). Das gilt nicht als Sicherung des Gesamtstands.`,
-      })
+      setNotice({ kind: 'success', text: texts.notices.templateExcerptSaved(fileName) })
       return
     }
     setSaved({ board, meta })
-    setNotice({ kind: 'success', text: `Sitzungsvorlage „${fileName}“ erzeugt (Download-Ordner des Browsers).` })
+    setNotice({ kind: 'success', text: texts.notices.templateSaved(fileName) })
   }
 
   /** Sichert den Fokus-Teilbaum mit Funktionsblöcken und Pool-Personen als Teil-XML; der Gesamtstand gilt dadurch nicht als gesichert. */
@@ -851,21 +859,22 @@ export default function App() {
     const focus = shown?.focus
     if (!masterState || !focus) return
     try {
-      const file = extractPartialXml(masterState, focus)
+      // Die Hinweise erscheinen in der Oberfläche und folgen deren Sprache; Datei und Dateiname bleiben deutsch.
+      const file = extractPartialXml(masterState, focus, { locale })
       downloadBlob(file.fileName, new Blob([file.xml], { type: 'application/xml;charset=utf-8' }))
+      const message = texts.notices.focusXmlSaved(
+        file.fileName,
+        flattenTree(file.state.soll).length,
+        file.state.tom.length,
+        file.state.sollPool.length,
+      )
       setNotice({
         kind: file.notes.length > 0 ? 'warning' : 'success',
-        text:
-          `Teil-XML „${file.fileName}“ gesichert (Download-Ordner des Browsers): ${flattenTree(file.state.soll).length} Stellen im SOLL, ` +
-          `${file.state.tom.length} Funktionsblöcke, ${file.state.sollPool.length} Personen im Pool. Das gilt nicht als Sicherung des ` +
-          `Gesamtstands; „Teil-XML zusammenführen“ führt sie in den Gesamtstand zurück.${file.notes.length > 0 ? ` ${file.notes.join(' ')}` : ''}`,
+        text: file.notes.length > 0 ? `${message} ${file.notes.join(' ')}` : message,
       })
     } catch (error) {
       console.error(error)
-      setNotice({
-        kind: 'error',
-        text: error instanceof Error ? error.message : 'Die Teil-XML konnte nicht erzeugt werden.',
-      })
+      setNotice({ kind: 'error', text: failureText(error, texts.errors.partialXml) })
     }
   }
 
@@ -881,16 +890,10 @@ export default function App() {
       const xml = exportToXml(masterState)
       downloadBlob(fileName, new Blob([xml], { type: 'application/xml;charset=utf-8' }))
       setSaved({ board, meta })
-      setNotice({
-        kind: 'success',
-        text: `XML-Datei „${fileName}“ gesichert (Download-Ordner des Browsers). „XML öffnen“ lädt sie wieder.`,
-      })
+      setNotice({ kind: 'success', text: texts.notices.xmlSaved(fileName) })
     } catch (error) {
       console.error(error)
-      setNotice({
-        kind: 'error',
-        text: 'Die XML-Datei konnte nicht erzeugt werden. Bitte den Stand als Markdown (.md) sichern.',
-      })
+      setNotice({ kind: 'error', text: texts.errors.xml })
     }
   }
 
@@ -910,15 +913,10 @@ export default function App() {
       downloadBlob(fileName, new Blob([csv], { type: 'text/csv;charset=utf-8' }))
       // Kopfzeile und abschließender Zeilenumbruch gehören nicht zu den Datenzeilen.
       const rows = csv.split('\r\n').length - 2
-      setNotice({
-        kind: 'success',
-        text:
-          `CSV-Datei „${fileName}“ erzeugt (Download-Ordner des Browsers): ${rows} ${rows === 1 ? 'Zeile' : 'Zeilen'}${data.excerpt ? ' für den Ausschnitt' : ''}. ` +
-          'Per Doppelklick im deutschen Excel öffnen. Die Datei enthält personenbezogene Daten (Namen, Personalnummern): bitte vertraulich behandeln.',
-      })
+      setNotice({ kind: 'success', text: texts.notices.csvSaved(fileName, rows, data.excerpt) })
     } catch (error) {
       console.error(error)
-      setNotice({ kind: 'error', text: 'Die CSV-Datei konnte nicht erzeugt werden.' })
+      setNotice({ kind: 'error', text: texts.errors.csv })
     }
   }
 
@@ -927,7 +925,7 @@ export default function App() {
     const data = exportData()
     if (!data) return
     if (data.tom.length === 0) {
-      setNotice({ kind: 'warning', text: 'Das TOM hat noch keine Funktionsblöcke: Es gibt keine Bilanz zu exportieren.' })
+      setNotice({ kind: 'warning', text: texts.notices.csvTomEmpty })
       return
     }
     try {
@@ -935,13 +933,10 @@ export default function App() {
       const csv = exportTomToCsv(data.tom, summarizeTom(data.tom, heads), heads)
       const fileName = csvFileName('tom', data.meta)
       downloadBlob(fileName, new Blob([csv], { type: 'text/csv;charset=utf-8' }))
-      setNotice({
-        kind: 'success',
-        text: `TOM-Bilanz „${fileName}“ als CSV erzeugt (Download-Ordner des Browsers): ${data.tom.length} ${data.tom.length === 1 ? 'Funktionsblock' : 'Funktionsblöcke'} und Summenzeile.`,
-      })
+      setNotice({ kind: 'success', text: texts.notices.csvTomSaved(fileName, data.tom.length) })
     } catch (error) {
       console.error(error)
-      setNotice({ kind: 'error', text: 'Die TOM-Bilanz konnte nicht als CSV erzeugt werden.' })
+      setNotice({ kind: 'error', text: texts.errors.csvTom })
     }
   }
 
@@ -953,25 +948,25 @@ export default function App() {
     setCarveOutOpen(false)
     if (!masterState) return
     try {
-      const file = extractCarveOutXml(masterState, options)
+      // Die Hinweise erscheinen in der Oberfläche und folgen deren Sprache; Datei und Dateiname bleiben deutsch.
+      const file = extractCarveOutXml(masterState, options, { locale })
       downloadBlob(file.fileName, new Blob([file.xml], { type: 'application/xml;charset=utf-8' }))
       const { summary } = file
+      const message = texts.notices.carveOutSaved(
+        file.fileName,
+        summary.positions,
+        summary.placedPersons,
+        options.occupancyMode === 'assigned',
+        summary.poolPersons,
+        summary.capabilities,
+      )
       setNotice({
         kind: file.notes.length > 0 ? 'warning' : 'success',
-        text:
-          `Übergangs-XML „${file.fileName}“ gesichert (Download-Ordner des Browsers): ` +
-          `${summary.positions} ${summary.positions === 1 ? 'Stelle' : 'Stellen'}, ${summary.placedPersons} ` +
-          `${options.occupancyMode === 'assigned' ? 'direkt besetzt' : 'als Besetzungsvorschlag'}, ${summary.poolPersons} in Pool 2, ` +
-          `${summary.capabilities} ${summary.capabilities === 1 ? 'Funktionsblock' : 'Funktionsblöcke'} im Ziel-TOM. ` +
-          `Der aktuelle Stand bleibt unverändert; beim neuen Arbeitgeber öffnet die Datei als neues Projekt mit leerem IST.` +
-          `${file.notes.length > 0 ? ` ${file.notes.join(' ')}` : ''}`,
+        text: file.notes.length > 0 ? `${message} ${file.notes.join(' ')}` : message,
       })
     } catch (error) {
       console.error(error)
-      setNotice({
-        kind: 'error',
-        text: error instanceof Error ? error.message : 'Die Übergangs-XML konnte nicht erzeugt werden.',
-      })
+      setNotice({ kind: 'error', text: failureText(error, texts.errors.carveOutXml) })
     }
   }
 
@@ -983,13 +978,10 @@ export default function App() {
       // Die Word-Bibliothek ist groß und wird erst beim ersten Export nachgeladen.
       const { downloadWordDocument } = await import('./utils/wordExport.ts')
       const fileName = await downloadWordDocument(data.ist, data.soll, data.diff, data.meta, data.tom, data.decisions)
-      setNotice({ kind: 'success', text: `Word-Datei „${fileName}“ erzeugt (Download-Ordner des Browsers).` })
+      setNotice({ kind: 'success', text: texts.notices.wordSaved(fileName) })
     } catch (error) {
       console.error(error)
-      setNotice({
-        kind: 'error',
-        text: 'Die Word-Datei konnte nicht erzeugt werden. Bitte den Stand als Markdown (.md) sichern und die Seite neu laden.',
-      })
+      setNotice({ kind: 'error', text: texts.errors.word })
     } finally {
       setWordBusy(false)
     }
@@ -1041,11 +1033,10 @@ export default function App() {
     else clearStoredDesign()
     setPptxDesign({ profile, remembered: stored })
     setDesignOpen(false)
+    const { designApplied, designRemembered, designNotRemembered } = texts.notices
     setNotice({
       kind: remember && !stored ? 'warning' : 'success',
-      text:
-        'PowerPoint-Design übernommen: Die nächsten PowerPoint-Exporte verwenden Schrift, Farben und den sicheren Bereich der Vorlage.' +
-        (remember ? (stored ? ' Das bereinigte Profil ist in diesem Browser gemerkt.' : ' Der Browser erlaubt kein Merken; das Design gilt bis zum Neuladen der Seite.') : ''),
+      text: remember ? `${designApplied} ${stored ? designRemembered : designNotRemembered}` : designApplied,
     })
   }
 
@@ -1053,17 +1044,14 @@ export default function App() {
     clearStoredDesign()
     setPptxDesign({ profile: null, remembered: false })
     setDesignOpen(false)
-    setNotice({ kind: 'success', text: 'PowerPoint-Design zurückgesetzt: Die Exporte verwenden wieder den Standardentwurf.' })
+    setNotice({ kind: 'success', text: texts.notices.designReset })
   }
 
   const exportOutlookDraft = () => {
     const doc = currentDocument()
     if (doc === null) return
     const fileName = downloadOutlookDraft(doc.meta, doc.markdown)
-    setNotice({
-      kind: 'success',
-      text: `Outlook-Entwurf „${fileName}“ erzeugt (Download-Ordner des Browsers). Per Doppelklick in Outlook öffnen, Empfänger ergänzen und senden.`,
-    })
+    setNotice({ kind: 'success', text: texts.notices.outlookDraftSaved(fileName) })
   }
 
   const copyMail = async () => {
@@ -1071,9 +1059,9 @@ export default function App() {
     if (doc === null) return
     try {
       await copyFormattedEmailToClipboard(doc.meta, doc.markdown)
-      setNotice({ kind: 'success', text: 'In Zwischenablage kopiert! In Outlook mit Strg+V in die Nachricht einfügen.' })
+      setNotice({ kind: 'success', text: texts.notices.mailCopied })
     } catch (error) {
-      setNotice({ kind: 'error', text: error instanceof Error ? error.message : 'Kopieren war nicht möglich.' })
+      setNotice({ kind: 'error', text: clipboardMessage(error, locale) })
     }
   }
 
@@ -1111,7 +1099,7 @@ export default function App() {
         try {
           return { name: file.name, state: importFromXml(await file.text()) }
         } catch (error) {
-          return { name: file.name, error: error instanceof Error ? error.message : 'Die Datei konnte nicht gelesen werden.' }
+          return { name: file.name, error: failureText(error, texts.errors.readFile) }
         }
       }),
     )
@@ -1125,7 +1113,7 @@ export default function App() {
     try {
       const next = applyMerge(board, applyXmlMerge(masterState, plan))
       if (next === board) {
-        setNotice({ kind: 'success', text: 'Das Zusammenführen hat nichts geändert: Der Stand entspricht schon den Teilständen.' })
+        setNotice({ kind: 'success', text: texts.notices.mergeNothing })
         return
       }
       setBoard(next)
@@ -1133,14 +1121,15 @@ export default function App() {
       const warnings = plan.conflicts.filter((conflict) => conflict.severity === 'warning').length
       setNotice({
         kind: warnings > 0 ? 'warning' : 'success',
-        text:
-          `${count} ${count === 1 ? 'Teilstand' : 'Teilstände'} zusammengeführt.` +
-          `${warnings > 0 ? ` ${warnings} ${warnings === 1 ? 'Warnung' : 'Warnungen'} bitte prüfen.` : ''} ` +
-          '„Rückgängig“ nimmt das Zusammenführen in einem Schritt zurück.',
+        text: [
+          texts.notices.merged(count),
+          ...(warnings > 0 ? [texts.notices.mergedWarnings(warnings)] : []),
+          texts.notices.mergedUndo,
+        ].join(' '),
       })
     } catch (error) {
       console.error(error)
-      setNotice({ kind: 'error', text: error instanceof Error ? error.message : 'Das Zusammenführen war nicht möglich.' })
+      setNotice({ kind: 'error', text: failureText(error, texts.errors.merge) })
     }
   }
 
@@ -1149,25 +1138,20 @@ export default function App() {
     setSplitOpen(false)
     if (!masterState) return
     try {
-      const files = extractPartialXmls(masterState, rootIds)
+      const files = extractPartialXmls(masterState, rootIds, { locale })
       for (const [index, file] of files.entries()) {
         if (index > 0) await pause(DOWNLOAD_GAP)
         downloadBlob(file.fileName, new Blob([file.xml], { type: 'application/xml;charset=utf-8' }))
       }
       const notes = [...new Set(files.flatMap((file) => file.notes))]
+      const message = texts.notices.splitSaved(files.length)
       setNotice({
         kind: notes.length > 0 ? 'warning' : 'success',
-        text:
-          `${files.length} ${files.length === 1 ? 'Teil-XML-Datei' : 'Teil-XML-Dateien'} gesichert (Download-Ordner des Browsers). ` +
-          'Der Gesamtstand bleibt unverändert; „Teil-XML zusammenführen“ führt die bearbeiteten Teile wieder ein.' +
-          `${notes.length > 0 ? ` ${notes.join(' ')}` : ''}`,
+        text: notes.length > 0 ? `${message} ${notes.join(' ')}` : message,
       })
     } catch (error) {
       console.error(error)
-      setNotice({
-        kind: 'error',
-        text: error instanceof Error ? error.message : 'Die Teil-XML-Dateien konnten nicht erzeugt werden.',
-      })
+      setNotice({ kind: 'error', text: failureText(error, texts.errors.partialXmls) })
     }
   }
 
@@ -1216,14 +1200,15 @@ export default function App() {
       .filter((candidate) => !node || !isInSubtree(node, candidate.id))
       .map((candidate) => ({
         id: candidate.id,
-        label: nodeLabelWithNumber(candidate),
+        label: nodeLabelWithNumber(candidate, locale),
         department: departments.get(candidate.id) ?? '',
       }))
 
+    const heading = t.edit.heading
     return (
       <EditDialog
         key={`${side}-${node ? node.id : `neu-${newId}`}`}
-        heading={`${node ? `Stelle ${node.id} bearbeiten` : `Neue Stelle ${newId}`} · ${side === 'ist' ? 'IST' : 'SOLL'}`}
+        heading={node ? heading.edit(node.id, heading.side[side]) : heading.create(newId, heading.side[side])}
         initial={initial}
         initialManagerId={initialManagerId}
         managerOptions={managerOptions}
@@ -1272,10 +1257,7 @@ export default function App() {
     })
     const target = flattenTree(next).find((node) => node.id === targetId)
     if (next === board.soll || !target) {
-      setNotice({
-        kind: 'error',
-        text: 'Die Stelle konnte nicht besetzt werden: Sie hat keine freie Kapazität mehr, oder die Person ist nicht mehr verfügbar.',
-      })
+      setNotice({ kind: 'error', text: texts.errors.fill })
       return
     }
     // Bleiben andere auf der bisherigen Stelle, bleibt sie bestehen; der frei gewordene Anteil ist eine Teilvakanz.
@@ -1290,6 +1272,7 @@ export default function App() {
         findings: analyzeDiff(board.ist, next, board.sollPool).findings,
         ...(mover ? { person: poolPersonLabel(mover) } : {}),
         ...(staying ? { stays: personLabel(staying) } : {}),
+        locale,
       }),
     )
   }
@@ -1314,7 +1297,7 @@ export default function App() {
                   occupantIndex: index,
                   label:
                     `${candidate.id} ${occupantName(person)}${person.personnelNumber && person.name.trim() ? ` [${person.personnelNumber}]` : ''} · ` +
-                    `${formatPercent(person.fte)} (${candidate.title.trim() || 'ohne Bezeichnung'})`,
+                    `${percentText(person.fte, locale)} (${candidate.title.trim() || t.findings.labels.untitled})`,
                   reports: candidate.children.length,
                   stays: occupants
                     .filter((_, position) => position !== index)
@@ -1326,7 +1309,14 @@ export default function App() {
         )
       }
       return canFillVacancy(candidate, target)
-        ? [{ key: candidate.id, id: candidate.id, label: nodeLabelWithNumber(candidate), reports: candidate.children.length }]
+        ? [
+            {
+              key: candidate.id,
+              id: candidate.id,
+              label: nodeLabelWithNumber(candidate, locale),
+              reports: candidate.children.length,
+            },
+          ]
         : []
     })
     const presetKey =
@@ -1339,7 +1329,7 @@ export default function App() {
     return (
       <FillVacancyDialog
         key={`${target.id}-${presetKey ?? 'auswahl'}`}
-        targetLabel={`${nodeLabel(target)}${isVacant(target) ? '' : ` – ${formatPercent(occupancyOf(target).remainingFte)} frei`}`}
+        targetLabel={`${nodeLabel(target, locale)}${isVacant(target) ? '' : texts.labels.free(percentText(occupancyOf(target).remainingFte, locale))}`}
         partial={!isVacant(target)}
         candidates={candidates}
         presetKey={presetKey}
@@ -1366,7 +1356,7 @@ export default function App() {
     const node = view.sollById.get(nodeId)
     const next = releaseSollPerson(board, nodeId, mode, occupantIndex, transfer)
     if (!node || next === board) {
-      setNotice({ kind: 'error', text: 'Die Stelle konnte nicht entfernt werden: Sie ist nicht mehr besetzt.' })
+      setNotice({ kind: 'error', text: texts.errors.release })
       return
     }
     setBoard(next)
@@ -1382,6 +1372,7 @@ export default function App() {
         leaving ? poolPersonLabel(leaving) : personLabel(node),
         staying.length > 0 ? staying.map(occupantName).join(' / ') : undefined,
         transfer,
+        locale,
       ),
     )
   }
@@ -1395,10 +1386,7 @@ export default function App() {
     const next = assignFromPool(board, index, targetId)
     const target = flattenTree(next.soll).find((node) => node.id === targetId)
     if (!person || next === board || !target) {
-      setNotice({
-        kind: 'error',
-        text: 'Die Stelle konnte nicht besetzt werden: Sie hat keine freie Kapazität mehr, oder die Personalnummer ist im SOLL schon vergeben.',
-      })
+      setNotice({ kind: 'error', text: texts.errors.assign })
       return
     }
     setBoard(next)
@@ -1409,6 +1397,7 @@ export default function App() {
         findings: analyzeDiff(board.ist, next.soll, next.sollPool).findings,
         remaining: next.sollPool.length,
         person: poolPersonLabel(person),
+        locale,
       }),
     })
   }
@@ -1420,10 +1409,7 @@ export default function App() {
     const next = dismissFromPool(board, index)
     if (!person || next === board) return
     setBoard(next)
-    setNotice({
-      kind: 'success',
-      text: `${poolPersonLabel(person)} ist aus dem Pool entfernt und gilt als ausgeschieden (gewöhnlicher Wegfall). „Rückgängig“ stellt den Eintrag wieder her.`,
-    })
+    setNotice({ kind: 'success', text: texts.notices.poolDismissed(poolPersonLabel(person)) })
   }
 
   /** Verschiebt die Person `index` zwischen Pool 1 und Pool 2 (ohne Widerspruch). */
@@ -1434,7 +1420,7 @@ export default function App() {
     const next = movePoolPerson(board, index, toTransferPool)
     if (!person || next === board) return
     setBoard(next)
-    setNotice({ kind: 'success', text: describePoolMove(poolPersonLabel(person), toTransferPool) })
+    setNotice({ kind: 'success', text: describePoolMove(poolPersonLabel(person), toTransferPool, locale) })
   }
 
   /**
@@ -1449,10 +1435,10 @@ export default function App() {
     setBoard(next)
     const { findings } = analyzeDiff(next.ist, next.soll, next.sollPool)
     const inquiries = countStaffReduction(findings, next.ist)
-    const continued = checkContinuedEmployment(findings, next.soll)
+    const continued = checkContinuedEmployment(findings, next.soll, locale)
     setNotice({
       kind: continued !== null || inquiries >= STAFF_REDUCTION_THRESHOLD ? 'warning' : 'success',
-      text: describeObjection(poolPersonLabel(person), inquiries, STAFF_REDUCTION_THRESHOLD, continued?.text),
+      text: describeObjection(poolPersonLabel(person), inquiries, STAFF_REDUCTION_THRESHOLD, continued?.text, locale),
     })
   }
 
@@ -1475,12 +1461,7 @@ export default function App() {
     const next = acceptSuggestion(board, nodeId, suggestionIndex)
     const target = flattenTree(next.soll).find((node) => node.id === nodeId)
     if (!suggestion || next === board || !target) {
-      setNotice({
-        kind: 'error',
-        text:
-          'Der Vorschlag konnte nicht übernommen werden: Die Stelle hat keine freie Kapazität mehr, oder die Person ' +
-          'ist im SOLL schon an anderer Stelle geführt.',
-      })
+      setNotice({ kind: 'error', text: texts.errors.suggestion })
       return
     }
     const pooled = board.sollPool.find((person) => isSamePerson(person, suggestion))
@@ -1493,6 +1474,7 @@ export default function App() {
         findings: analyzeDiff(board.ist, next.soll, next.sollPool).findings,
         person: poolPersonLabel(suggestion),
         fromPool: pooled ? (pooled.transfer === true ? 2 : 1) : null,
+        locale,
       }),
     )
   }
@@ -1507,7 +1489,7 @@ export default function App() {
     return (
       <ReleasePersonDialog
         key={`${node.id}-${releaseRequest.occupantIndex ?? 'alle'}`}
-        positionLabel={nodeLabelWithNumber(node)}
+        positionLabel={nodeLabelWithNumber(node, locale)}
         reports={node.children.length}
         external={person ? !person.isInternal : !node.isInternal}
         persons={occupants.length}
@@ -1539,15 +1521,15 @@ export default function App() {
         return {
           id: node.id,
           label:
-            `${nodeLabel(node)}${headcount > 0 ? ` – ${formatPercent(remainingFte)} frei` : ''}` +
-            `${node.grade === null ? '' : ` · G${node.grade}`} · ${node.location}`,
+            `${nodeLabel(node, locale)}${headcount > 0 ? texts.labels.free(percentText(remainingFte, locale)) : ''}` +
+            `${node.grade === null ? '' : ` · ${shortGrade(node.grade, locale)}`} · ${node.location}`,
         }
       })
     return (
       <PoolAssignDialog
         key={`${assignRequest}-${person.oldNodeId}`}
         personLabel={poolPersonLabel(person)}
-        formerPosition={formerPositionLabel(person)}
+        formerPosition={formerPositionLabel(person, locale)}
         candidates={candidates}
         presetId={candidates.find((candidate) => candidate.id === person.oldNodeId)?.id}
         onConfirm={(targetId) => assignFromPoolTo(assignRequest, targetId)}
@@ -1699,7 +1681,7 @@ export default function App() {
               type="file"
               accept=".md,.markdown,text/markdown"
               className="hidden"
-              aria-label="Beschlussvorlage (.md) zum Öffnen wählen"
+              aria-label={texts.files.openTemplate}
               onChange={openSession(importFromMeetingMarkdown)}
             />
             <input
@@ -1707,7 +1689,7 @@ export default function App() {
               type="file"
               accept=".xml,application/xml,text/xml"
               className="hidden"
-              aria-label="XML-Datenstand (.xml) zum Öffnen wählen"
+              aria-label={texts.files.openXml}
               onChange={openSession(importFromXml)}
             />
             <input
@@ -1716,7 +1698,7 @@ export default function App() {
               multiple
               accept=".xml,application/xml,text/xml"
               className="hidden"
-              aria-label="Teil-XML-Dateien zum Zusammenführen wählen"
+              aria-label={texts.files.openPartial}
               onChange={openMergeFiles}
             />
           </div>
@@ -1734,7 +1716,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setNotice(null)}
-                aria-label="Meldung schließen"
+                aria-label={texts.notice.close}
                 className="cursor-pointer rounded p-0.5 hover:bg-black/10 focus-visible:outline-2 focus-visible:outline-blue-600"
               >
                 <X size={16} aria-hidden />
@@ -1747,29 +1729,19 @@ export default function App() {
       <main className="mx-auto max-w-[1600px] space-y-4 px-4 py-4">
         {!board && (
           <section className={`${CARD} px-4 py-4`}>
-            <h2 className="text-base font-bold">So entsteht die Sitzungsvorlage</h2>
+            <h2 className="text-base font-bold">{texts.start.heading}</h2>
             <ol className="mt-2 grid gap-x-6 gap-y-2 text-sm text-slate-700 md:grid-cols-3">
               <li>
-                <strong>1. IST erfassen:</strong> Stellen per Schnelleingabe, CSV oder aus Excel einfügen – oder die
-                Organisation leer beginnen und im IST-Baum Kacheln anlegen.
+                <strong>{texts.start.capture.title}</strong> {texts.start.capture.text}
               </li>
               <li>
-                <strong>2. SOLL nachbauen:</strong> Kacheln im SOLL-Baum umhängen, Grades ändern, Stellen ergänzen.
-                Versetzungen (§ 99), Höhergruppierungen und neue Stellen (§ 93) werden sofort markiert. Größere
-                Vorhaben wie ein Teilbetriebsübergang lassen sich im Reiter „TOM-Designer“ nach Funktionsblöcken in FTE
-                planen; daraus entsteht das SOLL samt Mitarbeiter-Pool.
+                <strong>{texts.start.plan.title}</strong> {texts.start.plan.text}
               </li>
               <li>
-                <strong>3. Exportieren:</strong> Die Beschlussvorlage drucken oder als PDF speichern, als Word-Datei
-                herunterladen oder per Outlook weitergeben; das Organigramm gibt es zusätzlich als PowerPoint-Datei.
-                Die Markdown-Datei enthält zusätzlich den vollständigen Datenstand; in der Folgesitzung wird sie
-                geöffnet und der SOLL-Stand zum neuen IST übernommen. Alternativ sichert „XML speichern“ denselben
-                Datenstand samt TOM.
+                <strong>{texts.start.share.title}</strong> {texts.start.share.text}
               </li>
             </ol>
-            <p className="mt-3 text-xs text-slate-500">
-              Alle Daten bleiben im Browser auf diesem Rechner. Es werden keine Daten an einen Server übertragen.
-            </p>
+            <p className="mt-3 text-xs text-slate-500">{texts.start.privacy}</p>
           </section>
         )}
 
@@ -1786,38 +1758,38 @@ export default function App() {
           onLoadSample={loadSample}
         />
 
-        {board && view && shown && (
+        {board && view && shown && checks && (
           <>
-            <section aria-label="Sitzungsdaten" className={`${CARD} grid gap-3 px-4 py-3 sm:grid-cols-2 xl:grid-cols-4`}>
+            <section aria-label={texts.meeting.region} className={`${CARD} grid gap-3 px-4 py-3 sm:grid-cols-2 xl:grid-cols-4`}>
               <label>
-                <span className={LABEL}>Titel der Reorganisation</span>
+                <span className={LABEL}>{texts.meeting.title.label}</span>
                 <input
                   className={INPUT}
                   value={meta.title}
                   onChange={setMetaField('title')}
-                  placeholder="z. B. Reorganisation PWM"
+                  placeholder={texts.meeting.title.placeholder}
                 />
               </label>
               <label>
-                <span className={LABEL}>Fachbereich</span>
+                <span className={LABEL}>{texts.meeting.division.label}</span>
                 <input
                   className={INPUT}
                   value={meta.division}
                   onChange={setMetaField('division')}
-                  placeholder="z. B. COO Private Wealth Management"
+                  placeholder={texts.meeting.division.placeholder}
                 />
               </label>
               <label>
-                <span className={LABEL}>Sitzungsdatum</span>
+                <span className={LABEL}>{texts.meeting.date.label}</span>
                 <input type="date" className={INPUT} value={meta.meetingDate} onChange={setMetaField('meetingDate')} />
               </label>
               <label>
-                <span className={LABEL}>TOP</span>
+                <span className={LABEL}>{texts.meeting.agenda.label}</span>
                 <input
                   className={INPUT}
                   value={meta.agendaItem}
                   onChange={setMetaField('agendaItem')}
-                  placeholder="z. B. 4.1 Reorganisation Business Services"
+                  placeholder={texts.meeting.agenda.placeholder}
                 />
               </label>
               <HearingDeadlineFields
@@ -1833,11 +1805,8 @@ export default function App() {
                   onChange={setTransitionMandate}
                 />
                 <span>
-                  <span className="font-semibold">{TRANSITION_MANDATE_LABEL}</span>
-                  <span className="block text-xs text-slate-500">
-                    Der bisherige Betriebsrat führt die Geschäfte für übergegangene Betriebsteile weiter (höchstens sechs
-                    Monate, § 21a BetrVG). Vermerk in der Beschlussvorlage; typisch beim neuen Arbeitgeber ohne bestehendes IST.
-                  </span>
+                  <span className="font-semibold">{texts.meeting.transitionMandate.label}</span>
+                  <span className="block text-xs text-slate-500">{texts.meeting.transitionMandate.hint}</span>
                 </span>
               </label>
             </section>
@@ -1849,7 +1818,7 @@ export default function App() {
                 <>
                   {shown.focus && (
                     <FocusNote
-                      label={shown.focusLabel}
+                      label={focusTexts.label}
                       subject="org"
                       exportScope={exportScope}
                       onExportScopeChange={setExportScope}
@@ -1859,19 +1828,19 @@ export default function App() {
                   <SummaryBar
                     diff={view.diff}
                     staffReduction={view.staffReduction}
-                    continuedEmployment={view.continuedEmployment}
-                    obsConflicts={view.obsConflicts.length}
-                    governance={view.governance}
+                    continuedEmployment={checks.continuedEmployment}
+                    obsConflicts={checks.obsConflicts.length}
+                    governance={checks.governance}
                   />
-                  <GovernancePanel findings={view.governance} conflicts={view.obsConflicts} />
+                  <GovernancePanel findings={checks.governance} conflicts={checks.obsConflicts} />
                   <ConsentDecisions
-                    cases={view.consentCases}
+                    cases={consentCases}
                     decisions={board.decisions ?? NO_DECISIONS}
                     onDecide={decide}
                   />
 
                   <section
-                    aria-label="Ausgangslage und Planung"
+                    aria-label={texts.actions.region}
                     className={`${CARD} flex flex-wrap items-center gap-2 px-4 py-2.5`}
                   >
                     <button
@@ -1879,44 +1848,42 @@ export default function App() {
                       className={BUTTON_SECONDARY}
                       onClick={transferIstToSoll}
                       disabled={view.planEqual}
-                      title="Verwirft die geplanten Änderungen: Das SOLL wird eine Kopie des IST"
+                      title={texts.actions.istToSoll.title}
                     >
                       <ArrowRight size={16} aria-hidden />
-                      IST nach SOLL übertragen
+                      {texts.actions.istToSoll.label}
                     </button>
                     <button
                       type="button"
                       className={BUTTON_SECONDARY}
                       onClick={adoptSollAsBaseline}
                       disabled={view.baselineEqual}
-                      title="Macht den geplanten Stand zur neuen Ausgangslage, z. B. für die Folgesitzung"
+                      title={texts.actions.sollAsIst.title}
                     >
                       <ArrowLeft size={16} aria-hidden />
-                      SOLL als neues IST übernehmen
+                      {texts.actions.sollAsIst.label}
                     </button>
                     <button
                       type="button"
                       className={BUTTON_SECONDARY}
                       onClick={undo}
                       disabled={board.past.length === 0}
-                      title="Letzte Änderung an IST oder SOLL rückgängig machen (Strg+Z)"
+                      title={texts.actions.undoTitle}
                     >
                       <Undo2 size={16} aria-hidden />
-                      Rückgängig
+                      {t.common.undo}
                     </button>
                     <button
                       type="button"
                       className={BUTTON_SECONDARY}
                       onClick={redo}
                       disabled={board.future.length === 0}
-                      title="Zuletzt rückgängig gemachte Änderung wiederholen (Strg+Y oder Strg+Umschalt+Z)"
+                      title={texts.actions.redoTitle}
                     >
                       <Redo2 size={16} aria-hidden />
-                      Wiederholen
+                      {t.common.redo}
                     </button>
-                    <p className="basis-full text-xs text-slate-500 lg:ml-auto lg:basis-auto">
-                      IST-Korrekturen werden im SOLL nachgeführt, soweit dort nicht anders geplant.
-                    </p>
+                    <p className="basis-full text-xs text-slate-500 lg:ml-auto lg:basis-auto">{texts.actions.followNote}</p>
                   </section>
 
                   <TreeToolbar
@@ -1935,7 +1902,7 @@ export default function App() {
                     onCollapseAll={collapseAll}
                     onExpandChanges={expandChanged}
                     hasChanges={(filterFacts?.changedIds.size ?? 0) > 0}
-                    focusPath={shown.focusPath}
+                    focusPath={focusTexts.path}
                     onFocusCrumb={changeFocus}
                   />
 
@@ -1943,12 +1910,12 @@ export default function App() {
                     <section className={CARD} aria-labelledby="ist-heading">
                       <header className="flex min-h-12 items-center gap-2 border-b border-slate-200 px-4 py-2">
                         <h2 id="ist-heading" className="shrink-0 text-sm font-bold">
-                          IST-Organisation
+                          {texts.panel.istHeading}
                         </h2>
                         <span className="truncate text-xs text-slate-500">
                           {shown.focus
-                            ? `${shown.istTotal} von ${view.diff.summary.positionsOld} Stellen (Fokus)`
-                            : `${view.diff.summary.positionsOld} Stellen`}
+                            ? texts.panel.positionsFocus(shown.istTotal, view.diff.summary.positionsOld)
+                            : texts.panel.positions(view.diff.summary.positionsOld)}
                         </span>
                         <div className="ml-auto flex shrink-0 gap-1.5">
                           <button
@@ -1956,14 +1923,10 @@ export default function App() {
                             className={BUTTON_SMALL}
                             onClick={() => setEditor({ side: 'ist', mode: 'create', managerId: null })}
                             disabled={shown.focus !== null}
-                            title={
-                              shown.focus !== null
-                                ? 'Unter einem Fokus nicht verfügbar: Fokus aufheben oder das Plus an einer Kachel nutzen'
-                                : 'Neue Stelle im IST'
-                            }
+                            title={shown.focus !== null ? texts.panel.newBlockedByFocus : texts.panel.newInIst}
                           >
                             <Plus size={14} aria-hidden />
-                            <span className="max-xl:sr-only">Neue Stelle</span>
+                            <span className="max-xl:sr-only">{texts.panel.newPosition}</span>
                           </button>
                         </div>
                       </header>
@@ -1974,11 +1937,7 @@ export default function App() {
                           findingsByNode={view.istFindings}
                           describe={view.describe}
                           editing={treeEditing('ist')}
-                          hint={
-                            shown.focus
-                              ? 'Teilbaum im Fokus: Kacheln per Drag & Drop innerhalb des Teilbaums umhängen.'
-                              : 'Ausgangslage aufbauen oder korrigieren: Kacheln per Drag & Drop umhängen.'
-                          }
+                          hint={shown.focus ? texts.panel.hints.istFocus : texts.panel.hints.ist}
                           collapsed={istCollapsed}
                           onCollapsedChange={setIstCollapsed}
                           filter={shown.istFilter}
@@ -1987,9 +1946,9 @@ export default function App() {
                           showRootDrop={shown.focus === null}
                           emptyText={
                             shown.focus !== null && shown.ist.length === 0
-                              ? 'Die fokussierte Stelle gibt es im IST nicht (neue Stelle im SOLL).'
+                              ? texts.panel.empty.focusNotInIst
                               : board.ist.length === 0 && board.soll.length > 0
-                                ? 'Es gibt noch kein IST (z. B. beim neuen Arbeitgeber nach einem Übergangs-Export): Alle Stellen im SOLL gelten als neu (Ausschreibung § 93, Einstellung § 99 BetrVG).'
+                                ? texts.panel.empty.noIst
                                 : undefined
                           }
                         />
@@ -1999,12 +1958,12 @@ export default function App() {
                     <section className={CARD} aria-labelledby="soll-heading">
                       <header className="flex min-h-12 items-center gap-2 border-b border-slate-200 px-4 py-2">
                         <h2 id="soll-heading" className="shrink-0 text-sm font-bold">
-                          SOLL-Organisation
+                          {texts.panel.sollHeading}
                         </h2>
                         <span className="truncate text-xs text-slate-500">
                           {shown.focus
-                            ? `${shown.sollTotal} von ${view.diff.summary.positionsNew} Stellen (Fokus)`
-                            : `${view.diff.summary.positionsNew} Stellen`}
+                            ? texts.panel.positionsFocus(shown.sollTotal, view.diff.summary.positionsNew)
+                            : texts.panel.positions(view.diff.summary.positionsNew)}
                         </span>
                         <div className="ml-auto flex shrink-0 gap-1.5">
                           <button
@@ -2012,14 +1971,10 @@ export default function App() {
                             className={BUTTON_SMALL}
                             onClick={() => setEditor({ side: 'soll', mode: 'create', managerId: null })}
                             disabled={shown.focus !== null}
-                            title={
-                              shown.focus !== null
-                                ? 'Unter einem Fokus nicht verfügbar: Fokus aufheben oder das Plus an einer Kachel nutzen'
-                                : 'Neue Stelle im SOLL'
-                            }
+                            title={shown.focus !== null ? texts.panel.newBlockedByFocus : texts.panel.newInSoll}
                           >
                             <Plus size={14} aria-hidden />
-                            <span className="max-xl:sr-only">Neue Stelle</span>
+                            <span className="max-xl:sr-only">{texts.panel.newPosition}</span>
                           </button>
                         </div>
                       </header>
@@ -2029,13 +1984,9 @@ export default function App() {
                           departments={view.sollDepartments}
                           findingsByNode={view.sollFindings}
                           describe={view.describe}
-                          governanceByNode={view.governanceByNode}
+                          governanceByNode={checks.governanceByNode}
                           editing={treeEditing('soll')}
-                          hint={
-                            shown.focus
-                              ? 'Teilbaum im Fokus: Kacheln per Drag & Drop innerhalb des Teilbaums umhängen; Personen ohne Stelle kommen in Pool 1 (Verbleib ungeklärt) oder Pool 2 (Übergang § 613a).'
-                              : 'Kacheln per Drag & Drop umhängen; Personen ohne Stelle kommen in Pool 1 (Verbleib ungeklärt) oder Pool 2 (Übergang § 613a).'
-                          }
+                          hint={shown.focus ? texts.panel.hints.sollFocus : texts.panel.hints.soll}
                           collapsed={sollCollapsed}
                           onCollapsedChange={setSollCollapsed}
                           filter={shown.sollFilter}
@@ -2043,19 +1994,17 @@ export default function App() {
                           focusRootId={shown.focus}
                           showRootDrop={shown.focus === null}
                           emptyText={
-                            shown.focus !== null && shown.soll.length === 0
-                              ? 'Die fokussierte Stelle gibt es im SOLL nicht (Stelle entfällt).'
-                              : undefined
+                            shown.focus !== null && shown.soll.length === 0 ? texts.panel.empty.focusNotInSoll : undefined
                           }
                         />
                         <PoolPanel
                           pool={board.sollPool}
                           vacancies={view.vacancies.length}
-                          continuedEmployment={view.continuedEmployment}
+                          continuedEmployment={checks.continuedEmployment}
                           releasableNodeId={releasableNodeId}
                           releasableOccupant={releasableOccupant}
                           draggedPerson={draggedPoolPerson}
-                          targets={view.poolTargets}
+                          targets={poolTargets}
                           onDragPerson={setDraggedPoolPerson}
                           onDropNode={(nodeId, occupantIndex, transfer) =>
                             confirmRelease(nodeId, 'VACATE', occupantIndex, transfer)
@@ -2076,7 +2025,7 @@ export default function App() {
                   <>
                     {shown.focus && (
                       <FocusNote
-                        label={shown.focusLabel}
+                        label={focusTexts.label}
                         subject="tom"
                         exportScope={exportScope}
                         onExportScopeChange={setExportScope}
@@ -2087,7 +2036,7 @@ export default function App() {
                       tom={board.tom}
                       summary={tomView.summary}
                       heads={tomView.heads}
-                      alert={tomView.alert}
+                      alert={tomAlertNote}
                       unbalancedNames={tomView.unbalancedNames}
                       staleIds={tomView.staleIds}
                       gradeOptions={view.gradeOptions}
@@ -2132,7 +2081,7 @@ export default function App() {
         <PptxExportDialog
           initialScope={pptxDialog.scope}
           designActive={pptxDesign.profile !== null}
-          fileNameFor={(scope, locale) => orgChartFileName(pptxDialog.meta, scope, undefined, locale)}
+          fileNameFor={(scope, slideLocale) => orgChartFileName(pptxDialog.meta, scope, undefined, slideLocale)}
           onConfirm={confirmPowerPoint}
           onClose={() => setPptxDialog(null)}
         />

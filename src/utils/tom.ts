@@ -1,4 +1,7 @@
 import type { EmployeeNode, OrgTree, PoolPerson, PositionOccupant, StructureRole, TomCapability, TomSummary } from '../types.ts'
+import { TEXTS } from '../i18n/areas/tomText.ts'
+import { formatFteFor } from '../i18n/format.ts'
+import type { Locale } from '../i18n/locale.ts'
 import { isVacant } from './betrvg.ts'
 import { formatFte, normalizeFte, roundFte, sumFte } from './fte.ts'
 import { getNodeOccupants, positionCapacityOf } from './occupancy.ts'
@@ -76,18 +79,23 @@ function roleBase(token: string): string | null {
   return word.endsWith('in') && ROLE_WORDS.has(word.slice(0, -2)) ? word.slice(0, -2) : null
 }
 
+/** Gruppierungsschlüssel der Stellen ohne verwertbare Bezeichnung: fest, damit die Gruppierung nicht von der Sprache abhängt. */
+const UNTITLED_KEY = 'ohne bezeichnung'
+
 /**
  * Funktionskern einer Stellenbezeichnung: ohne Geschlechtskennzeichen, führende Stufenwörter („Senior“) und die
  * Funktionsbezeichnung („Sachbearbeiterin SEPA / Inland“ → „SEPA / Inland“). Stellen mit gleichem Kern gehören in
  * denselben Funktionsblock. `key` vergleicht ohne Groß-/Kleinschreibung und Satzzeichen; `name` ist die Schreibweise der
- * ersten Stelle. Bleibt nichts übrig („Sachbearbeiter“), gilt die Funktionsbezeichnung selbst.
+ * ersten Stelle. Bleibt nichts übrig („Sachbearbeiter“), gilt die Funktionsbezeichnung selbst, ohne jede Bezeichnung der
+ * vorgeschlagene Name „Ohne Bezeichnung“ in der Sprache `locale`. Der Schlüssel hängt nie von der Sprache ab.
  */
-export function functionCore(title: string): { key: string; name: string } {
+export function functionCore(title: string, locale: Locale = 'de'): { key: string; name: string } {
   const tokens = stripGenderMarks(title).split(' ').filter(Boolean)
   while (tokens.length > 1 && SENIORITY_WORDS.has(tokens[0].toLowerCase())) tokens.shift()
   const role = tokens.length > 0 ? roleBase(tokens[0]) : null
   const core = (role === null ? tokens : tokens.slice(1)).join(' ')
-  const name = core !== '' ? core : role !== null ? role.charAt(0).toUpperCase() + role.slice(1) : 'Ohne Bezeichnung'
+  const name = core !== '' ? core : role !== null ? role.charAt(0).toUpperCase() + role.slice(1) : null
+  if (name === null) return { key: UNTITLED_KEY, name: TEXTS[locale].defaults.untitledBlock }
   return { key: name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim(), name }
 }
 
@@ -120,12 +128,16 @@ export function nextCapabilityId(capabilities: readonly TomCapability[]): string
   return id
 }
 
-/** Ein von Hand angelegter Funktionsblock ohne IST-Stellen; Abteilung und Standort wie der letzte Block, sonst Frankfurt. */
-export function newCapability(capabilities: readonly TomCapability[]): TomCapability {
+/**
+ * Ein von Hand angelegter Funktionsblock ohne IST-Stellen; Abteilung und Standort wie der letzte Block, sonst Frankfurt.
+ * Die vorgeschlagene Bezeichnung („Neuer Funktionsblock“) steht in der Sprache `locale` der Oberfläche beim Anlegen und
+ * ist danach ein Datum des Nutzers; die Kennung hängt nicht von der Sprache ab.
+ */
+export function newCapability(capabilities: readonly TomCapability[], locale: Locale = 'de'): TomCapability {
   const last = capabilities[capabilities.length - 1]
   return {
     id: nextCapabilityId(capabilities),
-    name: 'Neuer Funktionsblock',
+    name: TEXTS[locale].defaults.newBlock,
     department: last?.department ?? '',
     location: last?.location ?? 'FRA',
     targetGrade: null,
@@ -176,19 +188,23 @@ export function updateCapability(
  * vakante, werden nach wirksamer Abteilung, Standort und Funktion gruppiert: Führungsstellen einer Abteilung bilden den
  * Block „Steuerung & Führung“, die übrigen Stellen mit gleichem Funktionskern je einen Block (siehe `functionCore`). Das
  * Stellenvolumen ist die Summe der FTE (ohne Angabe 1,0). Als SOLL-Planung gilt zunächst „alles bleibt“.
+ *
+ * `locale` ist die Sprache der Oberfläche beim Ableiten: Nur die vorgeschlagenen Bezeichnungen („Steuerung & Führung …“,
+ * „Ohne Bezeichnung“) folgen ihr und sind danach Daten des Nutzers. Blöcke, Kennungen, Stellen und FTE sind in jeder Sprache
+ * dieselben; die Bezeichnungen nach Stellentiteln bleiben, wie sie in den Daten stehen.
  */
-export function reverseEngineerTom(ist: OrgTree): TomCapability[] {
+export function reverseEngineerTom(ist: OrgTree, locale: Locale = 'de'): TomCapability[] {
   const departments = effectiveDepartments(ist)
   const groups = new Map<string, { name: string; department: string; location: string; nodes: EmployeeNode[] }>()
   for (const node of flattenTree(ist)) {
     if (!node.isInternal) continue
     const department = departments.get(node.id) ?? ''
     const lead = isLeadPosition(node)
-    const core = lead ? null : functionCore(node.title)
+    const core = lead ? null : functionCore(node.title, locale)
     const key = [department, node.location, core === null ? '\u0001Führung' : core.key].join('\u0000')
     let group = groups.get(key)
     if (!group) {
-      const name = core === null ? `Steuerung & Führung${department === '' ? '' : ` ${department}`}` : core.name
+      const name = core === null ? TEXTS[locale].defaults.leadBlock(department) : core.name
       group = { name, department, location: node.location, nodes: [] }
       groups.set(key, group)
     }
@@ -324,22 +340,29 @@ export type CapabilityStatus = 'balanced' | 'transfer' | 'cut' | 'mismatch'
 
 /**
  * Stand der Planung eines Funktionsblocks für die Anzeige: unstimmige Summe, Abbau, Übergang oder ausgeglichen; ein
- * geplanter Aufbau steht dahinter.
+ * geplanter Aufbau steht dahinter. Der Text steht in der Sprache `locale` der Oberfläche.
  */
-export function capabilityBalance(capability: TomCapability): { status: CapabilityStatus; label: string } {
+export function capabilityBalance(
+  capability: TomCapability,
+  locale: Locale = 'de',
+): { status: CapabilityStatus; label: string } {
+  const texts = TEXTS[locale].balance
+  const fteText = (value: number) => formatFteFor(value, locale)
   const difference = capabilityDifference(capability)
-  const growth = capability.sollNewFte > 0 ? ` · +${formatFte(capability.sollNewFte)} FTE Aufbau` : ''
+  const withGrowth = (label: string) =>
+    capability.sollNewFte > 0 ? `${label} ${texts.growth(fteText(capability.sollNewFte))}` : label
   if (difference !== 0) {
-    const sign = difference > 0 ? 'offen' : 'zu viel'
-    return { status: 'mismatch', label: `⚡ Unstimmige Summe (${formatFte(Math.abs(difference))} FTE ${sign})${growth}` }
+    const amount = fteText(Math.abs(difference))
+    const label = difference > 0 ? texts.mismatchOpen(amount) : texts.mismatchExcess(amount)
+    return { status: 'mismatch', label: withGrowth(label) }
   }
   if (capability.sollCutFte > 0) {
-    return { status: 'cut', label: `⚠ −${formatFte(capability.sollCutFte)} FTE Abbau${growth}` }
+    return { status: 'cut', label: withGrowth(texts.cut(fteText(capability.sollCutFte))) }
   }
   if (capability.sollTransferFte > 0) {
-    return { status: 'transfer', label: `⇄ ${formatFte(capability.sollTransferFte)} FTE Übergang § 613a${growth}` }
+    return { status: 'transfer', label: withGrowth(texts.transfer(fteText(capability.sollTransferFte))) }
   }
-  return { status: 'balanced', label: `✓ Ausgeglichen${growth}` }
+  return { status: 'balanced', label: withGrowth(texts.balanced) }
 }
 
 /**
@@ -380,53 +403,57 @@ export function summarizeTom(
   }
 }
 
-/** Überschrift des Hinweises zu Betriebsänderung und Sozialplan im TOM (Oberfläche und Beschlussvorlage). */
-export const TOM_ALERT_TITLE = 'Betriebsänderung / Sozialplan prüfen (§§ 111, 112 BetrVG, § 95 Auswahlrichtlinien)'
-
-/** „3 Personen“ bzw. „1 Person“. */
-function persons(amount: number): string {
-  return `${amount} ${amount === 1 ? 'Person' : 'Personen'}`
-}
+/** Überschrift des Hinweises zu Betriebsänderung und Sozialplan im TOM (Oberfläche und Beschlussvorlage), deutsch. */
+export const TOM_ALERT_TITLE = TEXTS.de.alert.title
 
 /**
  * Köpfe statt FTE: Sind von Abbau oder Übergang mehr Köpfe als FTE betroffen (Teilzeit), nennt der Hinweis beides.
  * Leer, solange die Köpfe der FTE entsprechen oder nicht berechnet wurden.
  */
-function headsNote(summary: TomSummary): string {
+function headsNote(summary: TomSummary, locale: Locale): string {
   const { cutHeads = 0, transferHeads = 0 } = summary
   if (summary.headsExceedFte !== true) return ''
+  const texts = TEXTS[locale]
   const parts = [
-    cutHeads > 0 ? `${persons(cutHeads)} im Abbau (${formatFte(summary.cutFte)} FTE)` : '',
-    transferHeads > 0 ? `${persons(transferHeads)} im Übergang (${formatFte(summary.transferFte)} FTE)` : '',
+    cutHeads > 0 ? texts.alert.headsCut(texts.persons(cutHeads), formatFteFor(summary.cutFte, locale)) : '',
+    transferHeads > 0
+      ? texts.alert.headsTransfer(texts.persons(transferHeads), formatFteFor(summary.transferFte, locale))
+      : '',
   ].filter(Boolean)
-  return (
-    ` Wegen Teilzeit sind mehr Köpfe als FTE betroffen: ${parts.join(' und ')}. ` +
-    'Das Arbeitsrecht zählt Köpfe, nicht FTE (§ 111 BetrVG, § 17 KSchG).'
-  )
+  return texts.alert.heads(parts.length === 2 ? texts.alert.and(parts[0], parts[1]) : (parts[0] ?? ''))
 }
 
 /**
  * Hinweis zu Betriebsänderung und Sozialplan, wenn das TOM Abbau, Übergang oder weniger Stellenvolumen in der Bank SE
- * vorsieht (§§ 111, 112 BetrVG); `null` ohne Anlass. Ein Bewerbungsverfahren ersetzt keine Sozialauswahl.
+ * vorsieht (§§ 111, 112 BetrVG); `null` ohne Anlass. Ein Bewerbungsverfahren ersetzt keine Sozialauswahl. `locale` ist
+ * die Sprache der Oberfläche; die Beschlussvorlage ruft den Hinweis ohne Angabe auf und erhält stets Deutsch.
  */
-export function tomAlert(summary: TomSummary): { title: string; detail: string; text: string } | null {
+export function tomAlert(
+  summary: TomSummary,
+  locale: Locale = 'de',
+): { title: string; detail: string; text: string } | null {
   if (!summary.socialPlanAlert) return null
+  const texts = TEXTS[locale].alert
+  const fteText = (value: number) => formatFteFor(value, locale)
   const open =
     summary.differenceFte === 0
       ? ''
       : summary.differenceFte > 0
-        ? ` Noch keinem Ziel zugeordnet: ${formatFte(summary.differenceFte)} FTE.`
-        : ` Mehr zugeordnet als im IST vorhanden: ${formatFte(-summary.differenceFte)} FTE.`
-  const detail =
-    `Den ${formatFte(summary.istFte)} IST-FTE stehen nur ${formatFte(summary.keepFte)} Verbleib-FTE in Bank SE gegenüber ` +
-    `(${formatFte(summary.cutFte)} Abbau, ${formatFte(summary.transferFte)} Übergang § 613a). ` +
-    `Ein erzwungenes Bewerbungsverfahren ersetzt keine Sozialauswahl (§ 1 Abs. 3 KSchG).${open}${headsNote(summary)}`
-  return { title: TOM_ALERT_TITLE, detail, text: `${TOM_ALERT_TITLE}: ${detail}` }
+        ? texts.unassigned(fteText(summary.differenceFte))
+        : texts.overAssigned(fteText(-summary.differenceFte))
+  const detail = [
+    texts.detail(fteText(summary.istFte), fteText(summary.keepFte), fteText(summary.cutFte), fteText(summary.transferFte)),
+    open,
+    headsNote(summary, locale),
+  ]
+    .filter(Boolean)
+    .join(' ')
+  return { title: texts.title, detail, text: texts.text(texts.title, detail) }
 }
 
 /** Der vollständige Hinweis (Überschrift und Aussage); `null` ohne Anlass. */
-export function tomAlertText(summary: TomSummary): string | null {
-  return tomAlert(summary)?.text ?? null
+export function tomAlertText(summary: TomSummary, locale: Locale = 'de'): string | null {
+  return tomAlert(summary, locale)?.text ?? null
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -450,16 +477,21 @@ export type TomApplyMode = 'affectedToPool' | 'preserve' | 'tabulaRasa'
 /** Voreinstellung bei „In SOLL-Organisation & Pool überführen“: Es wird niemand nach der Listenreihenfolge ausgewählt. */
 export const DEFAULT_TOM_APPLY_MODE: TomApplyMode = 'affectedToPool'
 
-/** Bezeichnungen der Modi in der Oberfläche, in der Reihenfolge der Auswahl. */
-export const TOM_APPLY_MODE_LABELS: Readonly<Record<TomApplyMode, string>> = {
-  affectedToPool: 'Betroffene Blöcke neutral in den Pool (Empfohlen)',
-  preserve: 'Bestand vorläufig fortschreiben (Listenreihenfolge)',
-  tabulaRasa: 'Komplett Tabula Rasa (alle Nicht-Führungskräfte in Pool)',
+/** Bezeichnungen der Modi in der Oberfläche (deutsch), in der Reihenfolge der Auswahl; siehe `tomApplyModeLabel`. */
+export const TOM_APPLY_MODE_LABELS: Readonly<Record<TomApplyMode, string>> = TEXTS.de.modes
+
+/** Bezeichnung eines Modus in der Sprache der Oberfläche. */
+export function tomApplyModeLabel(mode: TomApplyMode, locale: Locale = 'de'): string {
+  return TEXTS[locale].modes[mode]
 }
 
-/** Warnhinweis zu `preserve`: Die Zuordnung der Personen folgt nur der Reihenfolge im Organigramm. */
-export const TOM_PRESERVE_WARNING =
-  'Technischer Vorschlag nach Listenreihenfolge – ersetzt keine Sozialauswahl / § 613a-Zuordnung!'
+/** Warnhinweis zu `preserve`: Die Zuordnung der Personen folgt nur der Reihenfolge im Organigramm (deutsch). */
+export const TOM_PRESERVE_WARNING = TEXTS.de.preserveWarning
+
+/** Der Warnhinweis `TOM_PRESERVE_WARNING` in der Sprache der Oberfläche. */
+export function tomPreserveWarning(locale: Locale = 'de'): string {
+  return TEXTS[locale].preserveWarning
+}
 
 /**
  * Verändert die Planung den Funktionsblock? Ja, sobald Abbau oder Übergang vorgesehen sind oder weniger Volumen in der
@@ -478,6 +510,11 @@ export interface TomApplyOptions {
   mode: TomApplyMode
   /** Nur bei `tabulaRasa`: Führungsstellen bleiben besetzt (Standard) statt ebenfalls zur Vakanz zu werden */
   keepLeaders?: boolean
+  /**
+   * Sprache der Hinweise in `TomApplyResult.notes` (Meldungen der Oberfläche), Standard Deutsch. Texte, die in den Daten
+   * gespeichert werden (die Hinweise der Personen im Pool), bleiben in jeder Sprache deutsch.
+   */
+  locale?: Locale
 }
 
 export interface TomApplyResult {
@@ -487,7 +524,7 @@ export interface TomApplyResult {
   newVacancyIds: string[]
   /** Bestehende Stellen, die bei `affectedToPool` und `tabulaRasa` zur Vakanz werden; ihre Person liegt im Pool */
   vacatedIds: string[]
-  /** Hinweise zur Umsetzung, z. B. betroffene Funktionsblöcke, gerundete Stellenzahl oder nicht zugeordnete FTE */
+  /** Hinweise zur Umsetzung in der Sprache von `TomApplyOptions.locale`, z. B. betroffene Funktionsblöcke, gerundete Stellenzahl oder nicht zugeordnete FTE */
   notes: string[]
 }
 
@@ -591,6 +628,9 @@ export function applyTomToSoll(
   options: TomApplyOptions,
 ): TomApplyResult {
   const keepLeaders = options.keepLeaders ?? true
+  const locale = options.locale ?? 'de'
+  const texts = TEXTS[locale]
+  const fteText = (value: number) => formatFteFor(value, locale)
   const records = toRecords(ist)
   const nodes = indexTree(ist)
   const departments = effectiveDepartments(ist)
@@ -606,17 +646,19 @@ export function applyTomToSoll(
   const affectedNames: string[] = []
 
   for (const capability of capabilities) {
+    // Die Hinweise der Personen im Pool werden in den Daten gespeichert und bleiben in jeder Sprache deutsch; nur die
+    // Meldungen in `notes` folgen `options.locale`.
     const label = `Funktionsblock „${capability.name}“`
     const positions = positionsOf(capability, nodes, claimed)
     if (positions.length < capability.sourceNodeIds.length) {
-      notes.push(`${label}: Stellen des IST fehlen oder sind schon zugeordnet. Das TOM ggf. neu ableiten.`)
+      notes.push(texts.notes.staleSources(capability.name))
     }
     const difference = capabilityDifference(capability)
     if (difference !== 0 && positions.length > 0) {
       notes.push(
         difference > 0
-          ? `${label}: ${formatFte(difference)} FTE sind keinem Ziel zugeordnet und gelten als Abbau.`
-          : `${label}: ${formatFte(-difference)} FTE mehr zugeordnet als im IST vorhanden.`,
+          ? texts.notes.unassigned(capability.name, fteText(difference))
+          : texts.notes.overAssigned(capability.name, fteText(-difference)),
       )
     }
 
@@ -676,19 +718,14 @@ export function applyTomToSoll(
     const pooledInternal = pooledInBlock.filter((person) => person.isInternal)
     const pooledFte = sumFte(pooledInternal.map((person) => person.fte ?? 1))
     if (pooledInternal.length > pooledFte) {
-      notes.push(
-        `${label}: Wegen Teilzeit sind mehr Köpfe als FTE betroffen – ${persons(pooledInternal.length)} ` +
-          `(${formatFte(pooledFte)} FTE) kommen in den Pool.`,
-      )
+      notes.push(texts.notes.partTime(capability.name, texts.persons(pooledInternal.length), fteText(pooledFte)))
     }
 
     const seats = sumFte(keep.map(positionCapacityOf))
     const wanted = sumFte([capability.sollKeepFte, capability.sollNewFte])
     // Ein unveränderter Block rundet nichts: Seine Stellen bleiben alle bestehen.
     if (!untouched && roundFte(seats - capability.sollKeepFte) > 0) {
-      notes.push(
-        `${label}: Auf ganze Stellen gerundet – ${formatFte(seats)} statt ${formatFte(capability.sollKeepFte)} FTE Verbleib.`,
-      )
+      notes.push(texts.notes.rounded(capability.name, fteText(seats), fteText(capability.sollKeepFte)))
     }
     if (roundFte(wanted - seats) > 0) additions.push({ capability, fte: roundFte(wanted - seats) })
   }
@@ -696,10 +733,8 @@ export function applyTomToSoll(
   if (options.mode === 'affectedToPool' && capabilities.length > 0) {
     notes.unshift(
       affectedNames.length === 0
-        ? 'Kein Funktionsblock mit Personen wird verkleinert, geteilt oder übergeben: Alle Personen bleiben auf ihren Stellen.'
-        : `Betroffene Funktionsblöcke (alle Personen neutral im Pool, keine Vorauswahl): ${affectedNames.map((name) => `„${name}“`).join(', ')}. ` +
-            'Die Vakanzen liegen auf Stellen dieser Blöcke in der Reihenfolge des Organigramms; wer sie besetzt, steht noch aus. ' +
-            'In den übrigen Funktionsblöcken bleiben alle Personen auf ihren Stellen.',
+        ? texts.notes.noneAffected
+        : texts.notes.affected(affectedNames.map((name) => texts.notes.quoted(name)).join(', ')),
     )
   }
 

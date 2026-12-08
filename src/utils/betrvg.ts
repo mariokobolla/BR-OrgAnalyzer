@@ -19,6 +19,8 @@ import {
   occupancyOf,
   occupantName,
 } from './occupancy.ts'
+import { TEXTS as HEARING_TEXTS } from '../i18n/areas/hearing.ts'
+import { LOCALE_TAGS, type Locale } from '../i18n/locale.ts'
 
 /**
  * Standorte, für die der Betriebsrat Frankfurt zuständig ist (Wahlausschreiben 2026).
@@ -110,9 +112,12 @@ export const SECTION_99_REASONS: readonly Section99Reason[] = [
 export const HEARING_PERIOD_DAYS = 7
 
 /** Hinweis zur Berechnung: Gesetzliche Feiertage am Ort der Erklärung (§ 193 BGB) kennt sie nicht. */
-export const HEARING_DEADLINE_NOTE =
-  'Berechnet als Wochenfrist ab dem Eingang der Unterrichtung (§§ 187, 188 BGB); fällt das Ende auf einen Samstag oder ' +
-  'Sonntag, gilt der nächste Montag (§ 193 BGB). Gesetzliche Feiertage sind nicht berücksichtigt; im Zweifel rechtlich prüfen lassen.'
+export const HEARING_DEADLINE_NOTE = HEARING_TEXTS.de.status.note
+
+/** Der Hinweis zur Berechnung in der Sprache der Oberfläche; die Beschlussvorlage nutzt `HEARING_DEADLINE_NOTE` (deutsch). */
+export function hearingDeadlineNote(locale: Locale = 'de'): string {
+  return HEARING_TEXTS[locale].status.note
+}
 
 /** Fristüberwachung: Die Wochenfrist läuft (`running`) oder läuft wegen unvollständiger Unterrichtung noch nicht (`suspended`). */
 export type HearingDeadline =
@@ -203,15 +208,40 @@ export function hearingCountdown(deadline: string, today: string): HearingCountd
 /** Wochentage ab Sonntag; fest hinterlegt, weil die Schreibweise von `Intl` je Browser und Version abweicht („Mo“ / „Mo.“). */
 const WEEKDAYS = ['So.', 'Mo.', 'Di.', 'Mi.', 'Do.', 'Fr.', 'Sa.'] as const
 
-/** ISO-Datum mit Wochentag in deutscher Schreibweise, z. B. „Mo., 14.12.2026“; ungültige Angaben bleiben unverändert. */
-export function formatDateWithWeekday(iso: string): string {
+const weekdayFormats = new Map<Locale, Intl.DateTimeFormat>()
+
+/** Wochentag und Datum englisch („Wed, 09/12/2026“) oder französisch („mer. 09/12/2026“) über `Intl`. */
+function weekdayFormat(locale: Locale): Intl.DateTimeFormat {
+  let format = weekdayFormats.get(locale)
+  if (!format) {
+    format = new Intl.DateTimeFormat(LOCALE_TAGS[locale], {
+      weekday: 'short',
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+      timeZone: 'UTC',
+    })
+    weekdayFormats.set(locale, format)
+  }
+  return format
+}
+
+/**
+ * ISO-Datum mit Wochentag, z. B. „Mo., 14.12.2026“ (deutsch, in fester Schreibweise); englisch und französisch schreibt `Intl`
+ * Wochentag und Datum nach dem Brauch der Sprache. Ungültige Angaben bleiben unverändert.
+ */
+export function formatDateWithWeekday(iso: string, locale: Locale = 'de'): string {
   const day = isoDay(iso)
   if (day === undefined) return iso
+  if (locale !== 'de') return weekdayFormat(locale).format(new Date(day * MS_PER_DAY))
   const [year, month, date] = iso.split('-')
   return `${WEEKDAYS[weekdayOf(day)]}, ${date}.${month}.${year}`
 }
 
-/** Vergleichsform eines Standortnamens: klein, Umlaute umschrieben, Satzzeichen als Leerzeichen („Frankfurt a. M.“ → „frankfurt a m“). */
+/**
+ * Vergleichsform eines Standortnamens: klein, Umlaute umschrieben, Akzente entfernt, Satzzeichen als Leerzeichen
+ * („Frankfurt a. M.“ → „frankfurt a m“, „Brême“ → „breme“).
+ */
 function locationKey(text: string): string {
   return text
     .toLowerCase()
@@ -219,18 +249,23 @@ function locationKey(text: string): string {
     .replace(/ö/g, 'oe')
     .replace(/ü/g, 'ue')
     .replace(/ß/g, 'ss')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
     .replace(/[^a-z0-9]+/g, ' ')
     .trim()
 }
 
-/** Weitere gebräuchliche Schreibweisen je Kürzel; die Klarnamen aus LOCATION_LABELS gelten ohnehin. */
+/** Weitere gebräuchliche (englische, französische) Schreibweisen je Kürzel; die Klarnamen aus LOCATION_LABELS gelten ohnehin. */
 const LOCATION_SPELLINGS: Readonly<Record<string, readonly string[]>> = {
-  FRA: ['Frankfurt a. M.', 'Frankfurt Main', 'FFM'],
+  FRA: ['Frankfurt a. M.', 'Frankfurt Main', 'FFM', 'Francfort', 'Francfort-sur-le-Main'],
   DUS: ['Dusseldorf'],
-  HAN: ['Hanover'],
+  HAM: ['Hambourg'],
+  HAN: ['Hanover', 'Hanovre'],
   MUE: ['Munster'],
-  SBR: ['Saarbrucken'],
-  EXT: ['External'],
+  BRE: ['Brême'],
+  SBR: ['Saarbrucken', 'Sarrebruck'],
+  TUN: ['Tunisie', 'Tunisia'],
+  EXT: ['External', 'Externe'],
 }
 
 /** Klarname bzw. Schreibweise (in Vergleichsform) → Kürzel; der erste Wortteil eines Klarnamens genügt („Frankfurt“). */
@@ -781,7 +816,12 @@ export function countStaffReduction(findings: readonly DiffFinding[], oldTree: O
 }
 
 /** Überschrift des Prüfhinweises zur Weiterbeschäftigung (Mitarbeiter-Pool und Vakanzen zugleich). */
-export const CONTINUED_EMPLOYMENT_TITLE = 'Weiterbeschäftigung prüfen (§ 102 Abs. 3 Nr. 3 BetrVG / § 1 KSchG)'
+export const CONTINUED_EMPLOYMENT_TITLE = HEARING_TEXTS.de.continued.title
+
+/** Die Überschrift in der Sprache der Oberfläche; die Beschlussvorlage nutzt `CONTINUED_EMPLOYMENT_TITLE` (deutsch). */
+export function continuedEmploymentTitle(locale: Locale = 'de'): string {
+  return HEARING_TEXTS[locale].continued.title
+}
 
 export interface ContinuedEmployment {
   /** Eigenpersonal im Zuständigkeitsbereich, das ohne Planstelle im Mitarbeiter-Pool liegt */
@@ -807,8 +847,13 @@ export interface ContinuedEmployment {
  * der beiden Seiten leer ist.
  * @param findings Befunde des Vergleichs, der mit dem Pool durchgeführt wurde
  * @param newTree SOLL-Zustand
+ * @param locale Sprache von Überschrift und Aussage (die Beschlussvorlage nimmt Deutsch)
  */
-export function checkContinuedEmployment(findings: readonly DiffFinding[], newTree: OrgTree): ContinuedEmployment | null {
+export function checkContinuedEmployment(
+  findings: readonly DiffFinding[],
+  newTree: OrgTree,
+  locale: Locale = 'de',
+): ContinuedEmployment | null {
   const poolPersons = findings.filter(
     (finding) =>
       finding.kind === 'VERBLEIB_POOL' && finding.brRelevant && finding.isInternal && finding.transfer !== true,
@@ -818,21 +863,20 @@ export function checkContinuedEmployment(findings: readonly DiffFinding[], newTr
   const partialVacancies = nodes.filter((node) => node.isInternal && occupancyOf(node).partiallyVacant).length
   if (poolPersons === 0 || vacancies + partialVacancies === 0) return null
 
+  const texts = HEARING_TEXTS[locale].continued
   const open = [
-    vacancies > 0 ? `${vacancies} ${vacancies === 1 ? 'unbesetzten Vakanz' : 'unbesetzten Vakanzen'}` : '',
-    partialVacancies > 0
-      ? `${partialVacancies} ${partialVacancies === 1 ? 'Teilvakanz' : 'Teilvakanzen'} (freier Stellenanteil)`
-      : '',
+    vacancies > 0 ? texts.vacancies(vacancies) : '',
+    partialVacancies > 0 ? texts.partVacancies(partialVacancies) : '',
   ]
     .filter(Boolean)
-    .join(' und ')
-  const detail = `${poolPersons} Mitarbeitende ohne Planstelle im Pool gegenüber ${open} im SOLL.`
+    .join(texts.join)
+  const detail = texts.detail(poolPersons, open)
   return {
     poolPersons,
     vacancies,
     ...(partialVacancies > 0 ? { partialVacancies } : {}),
-    title: CONTINUED_EMPLOYMENT_TITLE,
+    title: texts.title,
     detail,
-    text: `${CONTINUED_EMPLOYMENT_TITLE}: ${detail}`,
+    text: texts.text(texts.title, detail),
   }
 }

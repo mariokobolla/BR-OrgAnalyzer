@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vitest'
 import type { DiffFinding, OrgTree, PoolPerson, PositionOccupant } from '../types.ts'
 import {
   BR_LOCATIONS,
+  CONTINUED_EMPLOYMENT_TITLE,
   analyzeDiff,
   checkContinuedEmployment,
+  continuedEmploymentTitle,
   countStaffReduction,
   displayName,
   findPersonPosition,
@@ -114,6 +116,51 @@ describe('normalizeLocation', () => {
     for (const known of ['Düsseldorf', 'Hamburg', 'Rottweil', 'Saarbrücken', 'TUN']) {
       expect(isKnownLocation(known), known).toBe(true)
     }
+  })
+
+  it('ordnet englische, französische und weitere Schreibweisen dem Kürzel zu', () => {
+    const cases: [string, string][] = [
+      ['Francfort', 'FRA'],
+      ['Francfort-sur-le-Main', 'FRA'],
+      ['francfort sur le main', 'FRA'],
+      ['Frankfurt/Main', 'FRA'],
+      ['Dusseldorf', 'DUS'],
+      ['Hambourg', 'HAM'],
+      ['Hanovre', 'HAN'],
+      ['Brême', 'BRE'],
+      ['BRÊME', 'BRE'],
+      ['Breme', 'BRE'],
+      ['Sarrebruck', 'SBR'],
+      ['Saarbrucken', 'SBR'],
+      ['Tunis', 'TUN'],
+      ['Tunisie', 'TUN'],
+      ['Tunisia', 'TUN'],
+      ['External', 'EXT'],
+      ['Externe', 'EXT'],
+      ['Extern', 'EXT'],
+      ['Rottweil', 'ROT'],
+      ['Essen', 'ESS'],
+      ['Paris', 'PAR'],
+      // Umlaut als Buchstabe mit Trema (zerlegt eingegeben, z. B. aus einer macOS-Datei)
+      ['Du\u0308sseldorf', 'DUS'],
+      ['Mu\u0308nster', 'MUE'],
+    ]
+    for (const [input, code] of cases) expect(normalizeLocation(input), input).toBe(code)
+  })
+
+  it('wertet die neuen Schreibweisen wie die Klarnamen: Zuständigkeit des Betriebsrats, OBS, bekannt', () => {
+    for (const place of ['Francfort', 'Hambourg', 'Hanovre', 'Brême', 'Hanover', 'Munster']) {
+      expect(isKnownLocation(place), place).toBe(true)
+      expect(isBrLocation(place), place).toBe(true)
+    }
+    expect(isObsLocation('Sarrebruck')).toBe(true)
+    expect(isBrLocation('Sarrebruck')).toBe(false)
+    for (const place of ['Tunisie', 'Tunisia', 'Externe']) {
+      expect(isKnownLocation(place), place).toBe(true)
+      expect(isBrLocation(place), place).toBe(false)
+    }
+    // Ähnliche Namen bleiben unbekannt.
+    for (const place of ['Frankfurt (Oder)', 'Hambourgeois', 'Tunisienne', 'Bremerhaven']) expect(isKnownLocation(place), place).toBe(false)
   })
 })
 
@@ -717,6 +764,67 @@ describe('checkContinuedEmployment (§ 102 Abs. 3 Nr. 3 BetrVG, § 1 KSchG)', ()
   it('zählt externe Vakanzen nicht mit', () => {
     const external = addNode(IST, 'P002', 'P010', { ...VACANT, isInternal: false })
     expect(check(release('P003', 'DISSOLVE', external))).toBeNull()
+  })
+
+  describe('in der Sprache der Oberfläche', () => {
+    const checkIn = (locale: 'de' | 'en' | 'fr', { soll, sollPool }: PlanState) =>
+      checkContinuedEmployment(analyzeDiff(IST, soll, sollPool).findings, soll, locale)
+    // Eine Person im Pool (David) und zwei Vakanzen im SOLL: die freigemachte Stelle P004 und die neue P010
+    const oneVacancy = release('P004', 'VACATE')
+    const twoVacancies = release('P004', 'VACATE', addNode(IST, 'P002', 'P010', VACANT))
+    // Dazu eine Teilvakanz: Carla (P003) ist mit 60 % auf einer Stelle mit der Kapazität 1,0 besetzt.
+    const withPartial = { ...twoVacancies, soll: updateNode(twoVacancies.soll, 'P003', { fte: 0.6, positionCapacity: 1 }) }
+
+    it('bleibt ohne Angabe deutsch und gleicht den Konstanten', () => {
+      expect(checkIn('de', twoVacancies)).toEqual(check(twoVacancies))
+      expect(check(twoVacancies)?.title).toBe(CONTINUED_EMPLOYMENT_TITLE)
+      expect(continuedEmploymentTitle()).toBe(CONTINUED_EMPLOYMENT_TITLE)
+    })
+
+    it('schreibt Überschrift, Zahlen und Einzahl/Mehrzahl auf Englisch', () => {
+      const title = 'Check continued employment (§ 102 para. 3 no. 3 BetrVG / § 1 KSchG)'
+      expect(continuedEmploymentTitle('en')).toBe(title)
+      expect(checkIn('en', oneVacancy)).toEqual({
+        poolPersons: 1,
+        vacancies: 1,
+        title,
+        detail: '1 employee without a position in the pool versus 1 unfilled vacancy in the target state.',
+        text: `${title}: 1 employee without a position in the pool versus 1 unfilled vacancy in the target state.`,
+      })
+      expect(checkIn('en', twoVacancies)?.detail).toBe(
+        '1 employee without a position in the pool versus 2 unfilled vacancies in the target state.',
+      )
+      expect(checkIn('en', withPartial)).toMatchObject({
+        partialVacancies: 1,
+        detail:
+          '1 employee without a position in the pool versus 2 unfilled vacancies and 1 part-vacancy (free share of the position) in the target state.',
+      })
+    })
+
+    it('schreibt sie auf Französisch mit geschütztem Leerzeichen vor dem Doppelpunkt', () => {
+      const title = 'Vérifier le maintien dans l’emploi (§ 102 al. 3 n° 3 BetrVG / § 1 KSchG)'
+      expect(continuedEmploymentTitle('fr')).toBe(title)
+      expect(checkIn('fr', oneVacancy)).toEqual({
+        poolPersons: 1,
+        vacancies: 1,
+        title,
+        detail: '1 collaborateur sans poste dans le pool face à 1 vacance non pourvue dans la situation cible.',
+        text: `${title}\u00A0: 1 collaborateur sans poste dans le pool face à 1 vacance non pourvue dans la situation cible.`,
+      })
+      expect(checkIn('fr', twoVacancies)?.detail).toBe(
+        '1 collaborateur sans poste dans le pool face à 2 vacances non pourvues dans la situation cible.',
+      )
+      expect(checkIn('fr', withPartial)?.detail).toBe(
+        '1 collaborateur sans poste dans le pool face à 2 vacances non pourvues et 1 vacance partielle (quote-part libre) dans la situation cible.',
+      )
+    })
+
+    it('meldet in jeder Sprache nichts, wenn eine Seite leer ist', () => {
+      for (const locale of ['de', 'en', 'fr'] as const) {
+        expect(checkIn(locale, { soll: IST, sollPool: [] })).toBeNull()
+        expect(checkIn(locale, release('P003', 'DISSOLVE'))).toBeNull()
+      }
+    })
   })
 })
 

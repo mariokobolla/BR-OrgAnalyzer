@@ -1,4 +1,6 @@
 import type { EmployeeNode, OrgTree, PoolPerson, TomCapability } from '../types.ts'
+import { TEXTS } from '../i18n/areas/transfer.ts'
+import type { Locale } from '../i18n/locale.ts'
 import { findPersonPosition } from './betrvg.ts'
 import { sameRecord } from './board.ts'
 import { ISO_DATE, fileNameSlug, todayIso } from './meetingDocument.ts'
@@ -24,6 +26,10 @@ import { exportToXml, type XmlBoardState } from './xmlSerialization.ts'
  * - Das IST wird nur auf Wunsch ersetzt; ein neuer Teilbaum bringt sein IST immer mit.
  * - Zusammengeführt wird zuerst im Speicher und geprüft: Konflikte (doppelte Personalnummern, kollidierende Kennungen,
  *   fehlende Anker, überlappende Teilbäume) stehen im Plan, bevor der Master angefasst wird.
+ *
+ * Die Hinweise und Meldungen (`notes`, `MergeConflict.message`) und die Standardbezeichnungen („Teil-XML 1“) stehen in der Sprache
+ * `locale` (Standard Deutsch); die Wortlaute liegen im Wörterbuch `transfer` (`src/i18n/areas/transfer.ts`). Fehlermeldungen
+ * ausgelöster Ausnahmen (`throw`) sind immer deutsch.
  */
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -32,7 +38,7 @@ import { exportToXml, type XmlBoardState } from './xmlSerialization.ts'
 export interface PartialExtract {
   /** Der Teilstand mit `scope`: Teilbaum in IST und SOLL, zugehörige Funktionsblöcke und Pool-Personen */
   state: XmlBoardState
-  /** Hinweise zum Ausschnitt, z. B. Funktionsblöcke, die über ihn hinausreichen */
+  /** Hinweise zum Ausschnitt, z. B. Funktionsblöcke, die über ihn hinausreichen (in der gewählten Sprache) */
   notes: string[]
 }
 
@@ -87,10 +93,11 @@ function poolPersonInRegion(
  * Schneidet den Teilbaum unter `rootId` aus IST und SOLL heraus: samt den zugehörigen Funktionsblöcken (alle ihre Stellen
  * liegen im Ausschnitt, ersatzweise die Abteilung) und den Personen im Mitarbeiter-Pool, deren bisherige Stelle darin liegt.
  * Die Wurzel steht im Teilstand ganz oben, behält aber ihre wirksame Abteilung; der Anker (`scope.anchorParentId`) hält
- * fest, wo sie im Gesamtstand hängt. Gibt es die Stelle nur in einem der Bäume, ist der andere leer.
+ * fest, wo sie im Gesamtstand hängt. Gibt es die Stelle nur in einem der Bäume, ist der andere leer. Die Hinweise (`notes`)
+ * stehen in der Sprache `locale`.
  * @throws wenn die Stelle weder im IST noch im SOLL vorkommt
  */
-export function extractPartialState(state: XmlBoardState, rootId: string): PartialExtract {
+export function extractPartialState(state: XmlBoardState, rootId: string, locale: Locale = 'de'): PartialExtract {
   const istById = indexTree(state.ist)
   const sollById = indexTree(state.soll)
   const istRoot = istById.get(rootId)
@@ -114,14 +121,13 @@ export function extractPartialState(state: XmlBoardState, rootId: string): Parti
   const sollPool = state.sollPool.filter((person) => poolPersonInRegion(person, region, knownIds, department))
 
   const notes: string[] = []
-  if (!sollRoot) notes.push(`Die Stelle „${rootId}“ gibt es im SOLL nicht (nur im IST): Der SOLL-Teil des Teilstands ist leer.`)
-  if (!istRoot) notes.push(`Die Stelle „${rootId}“ gibt es im IST nicht (neue Stelle im SOLL): Der IST-Teil des Teilstands ist leer.`)
+  const text = TEXTS[locale].mergeMessages.partialNotes
+  if (!sollRoot) notes.push(text.notInSoll(rootId))
+  if (!istRoot) notes.push(text.notInIst(rootId))
   for (const capability of state.tom) {
     if (tom.includes(capability)) continue
     if (capability.sourceNodeIds.some((id) => istIds.has(id))) {
-      notes.push(
-        `Der Funktionsblock „${capability.name || capability.id}“ (${capability.id}) reicht über den Ausschnitt hinaus und bleibt im Gesamtstand.`,
-      )
+      notes.push(text.capabilityBeyond(capability.name || capability.id, capability.id))
     }
   }
 
@@ -151,10 +157,17 @@ export function partialFileName(partial: XmlBoardState, createdAt: string = toda
   return `BR-OrgBoard_Teil_${fileNameSlug(label) || 'Ausschnitt'}_${date}.xml`
 }
 
-/** Schneidet den Teilbaum heraus (siehe `extractPartialState`) und erzeugt die fokussierte Teil-XML samt Dateiname. */
-export function extractPartialXml(state: XmlBoardState, rootId: string, options: { createdAt?: string } = {}): PartialXml {
+/**
+ * Schneidet den Teilbaum heraus (siehe `extractPartialState`) und erzeugt die fokussierte Teil-XML samt Dateiname. Die Hinweise
+ * stehen in der Sprache `options.locale` (Standard Deutsch); die Datei und ihr Name sind immer deutsch.
+ */
+export function extractPartialXml(
+  state: XmlBoardState,
+  rootId: string,
+  options: { createdAt?: string; locale?: Locale } = {},
+): PartialXml {
   const createdAt = options.createdAt ?? todayIso()
-  const extract = extractPartialState(state, rootId)
+  const extract = extractPartialState(state, rootId, options.locale)
   return {
     ...extract,
     xml: exportToXml(extract.state, { createdAt }),
@@ -164,12 +177,13 @@ export function extractPartialXml(state: XmlBoardState, rootId: string, options:
 
 /**
  * Teil-XML für mehrere Wurzeln, z. B. alle Abteilungen einer Ebene. Gleiche Dateinamen (zwei Abteilungen gleichen Namens)
- * erhalten die Kennung der Wurzel, damit keine Datei die andere überschreibt.
+ * erhalten die Kennung der Wurzel, damit keine Datei die andere überschreibt. Die Hinweise stehen in der Sprache
+ * `options.locale` (Standard Deutsch).
  */
 export function extractPartialXmls(
   state: XmlBoardState,
   rootIds: readonly string[],
-  options: { createdAt?: string } = {},
+  options: { createdAt?: string; locale?: Locale } = {},
 ): PartialXml[] {
   const files = rootIds.map((rootId) => extractPartialXml(state, rootId, options))
   const counts = new Map<string, number>()
@@ -236,8 +250,11 @@ export function splitLevelSizes(state: XmlBoardState): number[] {
   })
 }
 
-/** Die Stellen mit Unterstellten auf einer Ebene als mögliche Wurzeln; IST-Stellen, die es im SOLL nicht mehr gibt, kommen dazu. */
-export function listSplitCandidates(state: XmlBoardState, level: number): SplitCandidate[] {
+/**
+ * Die Stellen mit Unterstellten auf einer Ebene als mögliche Wurzeln; IST-Stellen, die es im SOLL nicht mehr gibt, kommen dazu.
+ * Hat eine Stelle weder Bezeichnung noch Namen, steht in der Bezeichnung („Kennung Stelle“) das Wort der Sprache `locale`.
+ */
+export function listSplitCandidates(state: XmlBoardState, level: number, locale: Locale = 'de'): SplitCandidate[] {
   const seen = new Set<string>()
   const candidates: SplitCandidate[] = []
   for (const node of [...branchesAtLevel(state.soll, level), ...branchesAtLevel(state.ist, level)]) {
@@ -246,7 +263,7 @@ export function listSplitCandidates(state: XmlBoardState, level: number): SplitC
     const { state: part } = extractPartialState(state, node.id)
     candidates.push({
       rootId: node.id,
-      label: `${node.id} ${node.title.trim() || node.name.trim() || 'Stelle'}`,
+      label: `${node.id} ${node.title.trim() || node.name.trim() || TEXTS[locale].mergeMessages.position}`,
       department: part.scope?.department ?? '',
       level,
       istPositions: flattenTree(part.ist).length,
@@ -294,7 +311,7 @@ export type MergeConflictSeverity = 'error' | 'warning' | 'info'
 export interface MergeConflict {
   kind: MergeConflictKind
   severity: MergeConflictSeverity
-  /** Deutsche Meldung für den Dialog */
+  /** Meldung für den Dialog in der Sprache `MergeOptions.locale` (Standard Deutsch) */
   message: string
   /** Betroffene Teil-XMLs (Position in der übergebenen Liste) */
   partials: number[]
@@ -307,8 +324,10 @@ export interface MergeOptions {
   missingAnchor?: 'root' | 'skip'
   /** Kollidierende neue Stellen- und Funktionsblock-Kennungen automatisch neu vergeben (Standard: ja) */
   renumber?: boolean
-  /** Bezeichnungen der Teil-XMLs in den Meldungen, z. B. Dateinamen; sonst „Teil-XML 1“, „Teil-XML 2“ … */
+  /** Bezeichnungen der Teil-XMLs in den Meldungen, z. B. Dateinamen; sonst „Teil-XML 1“, „Teil-XML 2“ … (je nach Sprache) */
   labels?: readonly string[]
+  /** Sprache der Meldungen und Standardbezeichnungen (Standard: Deutsch) */
+  locale?: Locale
 }
 
 /** Stellen eines Teilbaums im Vergleich zum Master. */
@@ -356,7 +375,7 @@ export interface XmlMergePlan {
   /** Der Master, gegen den geplant wurde */
   master: XmlBoardState
   partials: readonly XmlBoardState[]
-  options: Required<Omit<MergeOptions, 'labels'>> & Pick<MergeOptions, 'labels'>
+  options: Required<Omit<MergeOptions, 'labels' | 'locale'>> & Pick<MergeOptions, 'labels' | 'locale'>
   /** Je Teilstand ein Eintrag, in der Reihenfolge der Liste */
   items: MergeItem[]
   /** Fehler vor Warnungen vor Hinweisen */
@@ -581,7 +600,9 @@ export function planXmlMerge(
     missingAnchor: options.missingAnchor ?? 'root',
     renumber: options.renumber ?? true,
   } as const
-  const label = (index: number) => options.labels?.[index] ?? `Teil-XML ${index + 1}`
+  const text = TEXTS[options.locale ?? 'de'].mergeMessages
+  const msg = text.conflicts
+  const label = (index: number) => options.labels?.[index] ?? text.partialLabel(index + 1)
   const conflicts: MergeConflict[] = []
   const conflict = (kind: MergeConflictKind, severity: MergeConflictSeverity, message: string, indexes: number[] = []) =>
     conflicts.push({ kind, severity, message, partials: indexes })
@@ -603,11 +624,7 @@ export function planXmlMerge(
     conflict(
       'KEIN_TEILSTAND',
       'error',
-      partial.scope?.type === 'carveout'
-        ? `${label(index)} ist ein Übergangs-Export für einen neuen Arbeitgeber (scope „carveout“), kein Teilstand dieses ` +
-            'Gesamtstands: Er hat kein IST und andere Stellen. „XML öffnen“ lädt ihn als eigenes Projekt.'
-        : `${label(index)} ist kein Teilstand (die Angabe „scope“ fehlt oder gilt für den Gesamtstand). Gesamtstände lädt ` +
-            '„XML öffnen“; zum Zusammenführen taugen nur Dateien aus „Teil-XML exportieren“ bzw. „Nach Bereichen zerlegen“.',
+      partial.scope?.type === 'carveout' ? msg.carveOutFile(label(index)) : msg.notPartial(label(index)),
       [index],
     )
   })
@@ -634,21 +651,13 @@ export function planXmlMerge(
       else clashes.push(id)
     }
     if (clashes.length > 0) {
-      conflict(
-        'STELLEN_ID_KOLLISION',
-        'error',
-        `${label(index)}: Die Stellen-Kennungen ${examples(clashes)} sind im Master schon für andere Stellen vergeben. ` +
-          'Mit „Kollidierende Kennungen neu vergeben“ werden sie automatisch ersetzt.',
-        [index],
-      )
+      conflict('STELLEN_ID_KOLLISION', 'error', msg.idsClash(label(index), examples(clashes)), [index])
     }
     if (mapping.size > 0) {
-      const single = mapping.size === 1
       conflict(
         'STELLEN_ID_NEU_VERGEBEN',
         'info',
-        `${label(index)}: ${mapping.size} neue ${single ? 'Stellen-Kennung war' : 'Stellen-Kennungen waren'} im Master schon ` +
-          `vergeben und ${single ? 'wurde' : 'wurden'} neu vergeben (${examples([...mapping].map(([from, to]) => `${from} → ${to}`))}).`,
+        msg.idsReassigned(label(index), mapping.size, examples([...mapping].map(([from, to]) => `${from} → ${to}`))),
         [index],
       )
     }
@@ -681,8 +690,7 @@ export function planXmlMerge(
         conflict(
           'UEBERLAPP',
           'error',
-          `${label(left.index)} (${left.rootId}) und ${label(right.index)} (${right.rootId}) überschneiden sich: Ein Teilbaum ` +
-            'liegt im anderen. Bitte nur einen von beiden übernehmen.',
+          msg.overlap(label(left.index), left.rootId, label(right.index), right.rootId),
           [left.index, right.index],
         )
       }
@@ -709,7 +717,7 @@ export function planXmlMerge(
     if (part.istApplies) plan('ist')
     if (!operations.soll.some((op) => op.index === index) && !operations.ist.some((op) => op.index === index)) {
       skipped.add(index)
-      conflict('LEER', 'warning', `${label(index)} enthält keine Stellen, und den Teilbaum „${part.rootId}“ gibt es im Master nicht: Es gibt nichts zu übernehmen.`, [index])
+      conflict('LEER', 'warning', msg.empty(label(index), part.rootId), [index])
     }
   }
 
@@ -722,7 +730,7 @@ export function planXmlMerge(
 
   const run = (tree: TreeName) => {
     const target = working[tree]
-    const treeLabel = tree === 'soll' ? 'SOLL' : 'IST'
+    const treeLabel = text.treeNames[tree]
     const ops = operations[tree].filter((op) => !skipped.has(op.index))
 
     // Ersetzen und Entfernen zuerst, dann die neuen Teilbäume: Ihr Anker kann in einem anderen Teilstand liegen.
@@ -735,19 +743,14 @@ export function planXmlMerge(
         parents.set(op.index, parentId)
         const anchor = prepared.get(op.index)!.anchor
         if (anchor !== parentId) {
-          conflict(
-            'ANKER_ABWEICHEND',
-            'info',
-            `${label(op.index)}: Im Master hängt „${op.root.id}“ ${parentId === null ? 'auf oberster Ebene' : `unter „${parentId}“`}, im ` +
-              `Teilstand ${anchor === null ? 'auf oberster Ebene' : `unter „${anchor}“`}. Der Master behält seine Führungskraft.`,
-            [op.index],
-          )
+          const place = (id: string | null) => (id === null ? msg.placeTop : msg.placeUnder(id))
+          conflict('ANKER_ABWEICHEND', 'info', msg.anchorDiffers(label(op.index), op.root.id, place(parentId), place(anchor)), [op.index])
         }
       } else if (op.kind === 'remove') {
         removeSubtree(target, op.rootId)
         actions[tree].set(op.index, 'remove')
         if (tree === 'soll') {
-          conflict('TEILBAUM_ENTFERNT', 'warning', `${label(op.index)} enthält die Wurzel „${op.rootId}“ im SOLL nicht mehr: Der Teilbaum entfällt im Master.`, [op.index])
+          conflict('TEILBAUM_ENTFERNT', 'warning', msg.subtreeRemoved(label(op.index), op.rootId), [op.index])
         }
       }
     }
@@ -770,16 +773,16 @@ export function planXmlMerge(
       }
       // Ohne Fortschritt: Der Anker fehlt im Master, auch nach den übrigen Teilständen.
       for (const op of deferred) {
-        const where = `${label(op.index)}: Die Führungskraft „${op.anchor}“ gibt es im ${treeLabel} des Masters nicht (mehr).`
+        const where = msg.anchorMissing(label(op.index), op.anchor ?? '', treeLabel)
         if (settings.missingAnchor === 'skip') {
           if (op.main && tree === 'soll') skipped.add(op.index)
-          conflict('ANKER_FEHLT', 'warning', `${where} Der Teilbaum „${op.root.id}“ wird im ${treeLabel} übersprungen.`, [op.index])
+          conflict('ANKER_FEHLT', 'warning', `${where} ${msg.anchorMissingSkipped(op.root.id, treeLabel)}`, [op.index])
           continue
         }
         appendSubtree(target, op.root, null, op.index)
         if (op.main) actions[tree].set(op.index, 'add')
         if (op.main && tree === 'soll') parents.set(op.index, null)
-        conflict('ANKER_FEHLT', 'warning', `${where} Der Teilbaum „${op.root.id}“ hängt stattdessen auf oberster Ebene.`, [op.index])
+        conflict('ANKER_FEHLT', 'warning', `${where} ${msg.anchorMissingAtTop(op.root.id)}`, [op.index])
       }
       break
     }
@@ -805,7 +808,7 @@ export function planXmlMerge(
     const item = items[index]
     const rootNode = flattenTree(part.state.soll)[0] ?? flattenTree(part.state.ist)[0]
     item.rootId = part.mainRoot
-    item.label = `${part.mainRoot} ${rootNode?.title.trim() || rootNode?.name.trim() || 'Teilbaum'}`
+    item.label = `${part.mainRoot} ${rootNode?.title.trim() || rootNode?.name.trim() || text.subtree}`
     item.renumbered = [...part.mapping]
     const compare = (tree: TreeName) =>
       comparePositions(masterById[tree].get(part.rootId), masterDepartments[tree].get(part.rootId) ?? '', part.state[tree])
@@ -818,11 +821,11 @@ export function planXmlMerge(
   // 6. Konflikte im Ergebnis: mehrfach vergebene Kennungen und Personalnummern.
   const originLabel = (tree: TreeName, id: string) => {
     const from = working[tree].origin.get(id)
-    return from === undefined ? 'Master' : label(from)
+    return from === undefined ? text.master : label(from)
   }
   const checkTree = (tree: TreeName) => {
     const target = working[tree]
-    const treeLabel = tree === 'soll' ? 'SOLL' : 'IST'
+    const treeLabel = text.treeNames[tree]
     const seen = new Set<string>()
     const repeated = new Set<string>()
     for (const record of target.records) {
@@ -835,12 +838,7 @@ export function planXmlMerge(
         const from = target.origin.get(id)
         if (from !== undefined) involved.add(from)
       }
-      conflict(
-        'STELLEN_ID_KOLLISION',
-        'error',
-        `Im ${treeLabel} kommen Stellen-Kennungen mehrfach vor: ${examples([...repeated])}. Die Teilbäume überschneiden sich oder enthalten dieselben Stellen.`,
-        [...involved],
-      )
+      conflict('STELLEN_ID_KOLLISION', 'error', msg.repeatedIds(treeLabel, examples([...repeated])), [...involved])
     }
     const byNumber = new Map<string, { raw: string; ids: string[]; origins: Set<number> }>()
     for (const record of target.records) {
@@ -860,7 +858,7 @@ export function planXmlMerge(
       conflict(
         'PERSONALNUMMER_DOPPELT',
         'error',
-        `Personalnummer „${entry.raw}“ ist im ${treeLabel} mehrfach besetzt: ${entry.ids.map((id) => `${id} (${originLabel(tree, id)})`).join(', ')}.`,
+        msg.personnelNumberTwice(entry.raw, treeLabel, entry.ids.map((id) => `${id} (${originLabel(tree, id)})`).join(', ')),
         [...entry.origins],
       )
     }
@@ -887,7 +885,7 @@ export function planXmlMerge(
     const incoming = part.state.tom.map((capability) => {
       if (owned.has(capability.id) || !tom.some((existing) => existing.id === capability.id)) return capability
       if (!settings.renumber) {
-        conflict('FUNKTIONSBLOCK_ID_KOLLISION', 'error', `${label(index)}: Die Funktionsblock-Kennung „${capability.id}“ ist im Master schon vergeben.`, [index])
+        conflict('FUNKTIONSBLOCK_ID_KOLLISION', 'error', msg.capabilityIdClash(label(index), capability.id), [index])
         return capability
       }
       const id = allocateCapability(capability.id)
@@ -898,7 +896,7 @@ export function planXmlMerge(
       conflict(
         'FUNKTIONSBLOCK_ID_NEU_VERGEBEN',
         'info',
-        `${label(index)}: ${renamed.length} Funktionsblock-Kennungen waren im Master schon vergeben und wurden neu vergeben (${examples(renamed.map(([from, to]) => `${from} → ${to}`))}).`,
+        msg.capabilityIdsReassigned(label(index), renamed.length, examples(renamed.map(([from, to]) => `${from} → ${to}`))),
         [index],
       )
     }
@@ -954,12 +952,7 @@ export function planXmlMerge(
       added++
     }
     if (duplicates.length > 0) {
-      conflict(
-        'POOL_DOPPELT',
-        'warning',
-        `${label(index)}: ${examples(duplicates)} ${duplicates.length === 1 ? 'liegt' : 'liegen'} schon im Pool und wird nicht doppelt aufgenommen.`,
-        [index],
-      )
+      conflict('POOL_DOPPELT', 'warning', msg.poolDuplicate(label(index), examples(duplicates), duplicates.length), [index])
     }
     items[index].pool = { added, removed: owned.length }
   }
@@ -975,22 +968,22 @@ export function planXmlMerge(
     for (const tree of ['soll', 'ist'] as const) {
       const { issues } = built[tree]
       if (issues.length === 0) continue
+      // Die Meldung der Strukturprüfung (`buildTree`) bleibt deutsch.
       conflict(
         'STRUKTUR',
         'error',
-        `Das zusammengeführte ${tree === 'soll' ? 'SOLL' : 'IST'} ist nicht stimmig: ${issues[0].message}${issues.length > 1 ? ` (+${issues.length - 1} weitere)` : ''}`,
+        msg.structure(text.treeNames[tree], issues[0].message) +
+          (issues.length > 1 ? ` ${msg.structureMore(issues.length - 1)}` : ''),
       )
     }
     if (!hasError()) {
       // Wer im Ergebnis eine Stelle hat, liegt nicht mehr im Pool.
       const seated = pool.filter((person) => findPersonPosition(built.soll.tree, person) !== undefined)
       if (seated.length > 0) {
-        const one = seated.length === 1
         conflict(
           'POOL_UND_STELLE',
           'warning',
-          `${examples(seated.map(poolName))} ${one ? 'liegt' : 'liegen'} im Pool und ${one ? 'ist' : 'sind'} im Ergebnis zugleich auf einer Stelle besetzt: ` +
-            `${one ? 'Der Pool-Eintrag entfällt' : 'Die Pool-Einträge entfallen'}.`,
+          msg.poolAndPosition(examples(seated.map(poolName)), seated.length),
           valid.filter((index) => !skipped.has(index)),
         )
       }
@@ -1007,7 +1000,11 @@ export function planXmlMerge(
   return {
     master,
     partials,
-    options: { ...settings, ...(options.labels ? { labels: options.labels } : {}) },
+    options: {
+      ...settings,
+      ...(options.labels ? { labels: options.labels } : {}),
+      ...(options.locale ? { locale: options.locale } : {}),
+    },
     items,
     conflicts: [...conflicts].sort((a, b) => rank[a.severity] - rank[b.severity]),
     ...(result ? { result } : {}),

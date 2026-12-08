@@ -7,6 +7,9 @@ import type {
   PositionOccupant,
   TomCapability,
 } from '../types.ts'
+import { TEXTS } from '../i18n/areas/transfer.ts'
+import { formatFteFor } from '../i18n/format.ts'
+import type { Locale } from '../i18n/locale.ts'
 import { findPersonPosition, isSamePerson } from './betrvg.ts'
 import { FTE_MIN, formatFte, roundFte, sumFte } from './fte.ts'
 import { ISO_DATE, fileNameSlug, todayIso } from './meetingDocument.ts'
@@ -57,7 +60,11 @@ export const DEFAULT_CARVE_OUT_OPTIONS: CarveOutOptions = {
   transitionMandate: true,
 }
 
-/** Bezeichnung und Erläuterung der Besetzungsvarianten für die Oberfläche, in der Reihenfolge der Auswahl. */
+/**
+ * Bezeichnung und Erläuterung der Besetzungsvarianten für die Oberfläche, in der Reihenfolge der Auswahl. Die Texte sind
+ * deutsch; der Dialog liest sie je nach Sprache nach `value` aus dem Wörterbuch (`transfer.carveOut.occupancy`), dessen
+ * deutsche Fassung dieselben Wortlaute hat (ein Test prüft das).
+ */
 export const CARVE_OUT_OCCUPANCY_MODES: readonly {
   value: CarveOutOccupancyMode
   label: string
@@ -84,7 +91,10 @@ export const CARVE_OUT_OCCUPANCY_MODES: readonly {
   },
 ]
 
-/** Bezeichnung und Erläuterung der einbezogenen Pool-Personen für die Oberfläche. */
+/**
+ * Bezeichnung und Erläuterung der einbezogenen Pool-Personen für die Oberfläche (deutsch; die Übersetzungen stehen im
+ * Wörterbuch `transfer.carveOut.scope`, siehe oben).
+ */
 export const CARVE_OUT_POOL_SCOPES: readonly { value: CarveOutPoolScope; label: string; hint: string }[] = [
   {
     value: 'transferPool',
@@ -124,7 +134,7 @@ export interface CarveOutSummary {
 export interface CarveOutResult {
   /** Datenstand für den neuen Arbeitgeber: leeres IST, übertragene Stellen im SOLL, `scope.type` = `carveout` */
   state: XmlBoardState
-  /** Hinweise zur Erzeugung, z. B. nicht übernommene Personen oder abweichendes Stellenvolumen */
+  /** Hinweise zur Erzeugung, z. B. nicht übernommene Personen oder abweichendes Stellenvolumen (in der gewählten Sprache) */
   notes: string[]
   summary: CarveOutSummary
 }
@@ -150,14 +160,6 @@ interface Candidate {
 
 function departmentKey(department: string): string {
   return department.trim().toLowerCase()
-}
-
-function persons(count: number): string {
-  return `${count} ${count === 1 ? 'Person' : 'Personen'}`
-}
-
-function positions(count: number): string {
-  return `${count} ${count === 1 ? 'Stelle' : 'Stellen'}`
 }
 
 /** Die Person im Pool als Kandidat; Name, Personalnummer, Anteil und Status wie im Pool. */
@@ -227,9 +229,11 @@ export function carveOutFileName(meta: MeetingMeta, createdAt: string = todayIso
 
 /**
  * Erzeugt den Datenstand für den neuen Arbeitgeber aus dem Datenstand der Alt-Organisation, siehe Kopf der Datei. Der
- * übergebene Stand bleibt unverändert.
+ * übergebene Stand bleibt unverändert. Die Hinweise (`notes`) stehen in der Sprache `locale` (Standard Deutsch); was im
+ * Datenstand gespeichert wird (z. B. die Begründung der Funktionsblöcke), bleibt immer Deutsch.
  */
-export function extractCarveOutState(state: XmlBoardState, options: CarveOutOptions): CarveOutResult {
+export function extractCarveOutState(state: XmlBoardState, options: CarveOutOptions, locale: Locale = 'de'): CarveOutResult {
+  const text = TEXTS[locale].carveOutNotes
   const notes: string[] = []
   const istNodes = flattenTree(state.ist)
   const departments = effectiveDepartments(state.ist)
@@ -389,10 +393,7 @@ export function extractCarveOutState(state: XmlBoardState, options: CarveOutOpti
       )
       const plannedFte = sumFte(tom.map((capability) => capability.sollNewFte))
       if (exported.length > 0 && plannedFte !== positionFte) {
-        notes.push(
-          `Das Übergangsvolumen im TOM (${formatFte(plannedFte)} FTE) weicht vom Volumen der übertragenen Stellen ` +
-            `(${formatFte(positionFte)} FTE) ab: Das TOM und die Stellen bitte abgleichen.`,
-        )
+        notes.push(text.volumeDiffers(formatFteFor(plannedFte, locale), formatFteFor(positionFte, locale)))
       }
     } else if (tree.length > 0) {
       tom = reverseEngineerTom(tree).map((capability, index) =>
@@ -408,50 +409,21 @@ export function extractCarveOutState(state: XmlBoardState, options: CarveOutOpti
 
   // Hinweise
   if (exported.length === 0) {
-    notes.push(
-      removed.length === 0
-        ? 'Im SOLL ist keine Stelle des IST entfallen: Es gibt nichts zu übertragen. Im TOM-Designer „In SOLL-Organisation & ' +
-            'Pool überführen“ ausführen oder Stellen im SOLL streichen.'
-        : `Keine der ${positions(removed.length)}, die im SOLL entfallen, ist dem Übergang zugeordnet (Person in Pool 2, ` +
-            'Zielstelle oder Übergangsvolumen im TOM). Personen in Pool 2 verschieben oder „Auch gestrichene Stellen ' +
-            'übernehmen“ wählen.',
-    )
+    notes.push(removed.length === 0 ? text.nothingRemoved : text.notAssigned(removed.length))
   }
-  if (objectors.length > 0) {
-    notes.push(
-      objectors.length === 1
-        ? '1 Person mit Widerspruch (§ 613a Abs. 6 BGB) wird nicht übernommen: Die Person bleibt beim Alt-Arbeitgeber (Pool 1).'
-        : `${objectors.length} Personen mit Widerspruch (§ 613a Abs. 6 BGB) werden nicht übernommen: ` +
-            'Sie bleiben beim Alt-Arbeitgeber (Pool 1).',
-    )
-  }
+  if (objectors.length > 0) notes.push(text.objectors(objectors.length))
   if (options.occupancyMode === 'vacantClean' && candidates.length > 0) {
-    notes.push(`Ohne Namen exportiert: ${persons(candidates.length)} aus der Alt-Organisation bleiben unberücksichtigt.`)
+    notes.push(text.withoutNames(candidates.length))
   }
   if (capped.length > 0) {
-    notes.push(
-      `Der Anteil von ${capped.map((candidate) => candidate.occupant.name || candidate.occupant.personnelNumber).join(', ')} ` +
-        'ist auf die Kapazität der Stelle begrenzt.',
-    )
+    notes.push(text.capped(capped.map((candidate) => candidate.occupant.name || candidate.occupant.personnelNumber).join(', ')))
   }
   const lostTargets = transferPersons.filter(
     (person) => person.suggestedTargetId && !exportedIds.has(person.suggestedTargetId),
   )
-  if (lostTargets.length > 0) {
-    notes.push(
-      `Die Zielstelle von ${persons(lostTargets.length)} in Pool 2 ist keine übertragene Stelle (sie besteht im SOLL ` +
-        'fort oder wurde nicht übernommen): Die Zuordnung steht aus.',
-    )
-  }
-  if (sollPool.length > 0) {
-    notes.push(
-      `${persons(sollPool.length)} konnte${sollPool.length === 1 ? '' : 'n'} keiner Stelle eindeutig zugeordnet werden ` +
-        'und liegt im Pool 2 des neuen Arbeitgebers; die Zuordnung steht aus.',
-    )
-  }
-  if (options.includeTom && tom.length === 0) {
-    notes.push('Es ist kein Ziel-TOM entstanden: Weder Übergangsvolumen im TOM noch übertragene Stellen.')
-  }
+  if (lostTargets.length > 0) notes.push(text.lostTargets(lostTargets.length))
+  if (sollPool.length > 0) notes.push(text.unassigned(sollPool.length))
+  if (options.includeTom && tom.length === 0) notes.push(text.noTom)
 
   const { transitionMandate: _mandate, hearingReceivedDate: _received, hearingComplete: _complete, ...baseMeta } = state.meta
   const scope: XmlScope = {
@@ -483,14 +455,17 @@ export function extractCarveOutState(state: XmlBoardState, options: CarveOutOpti
   }
 }
 
-/** Erzeugt den Datenstand (siehe `extractCarveOutState`) als XML-Datei samt Dateiname. */
+/**
+ * Erzeugt den Datenstand (siehe `extractCarveOutState`) als XML-Datei samt Dateiname. Die Hinweise stehen in der Sprache
+ * `extra.locale` (Standard Deutsch); die Datei und ihr Name sind immer deutsch.
+ */
 export function extractCarveOutXml(
   state: XmlBoardState,
   options: CarveOutOptions,
-  extra: { createdAt?: string } = {},
+  extra: { createdAt?: string; locale?: Locale } = {},
 ): CarveOutXml {
   const createdAt = extra.createdAt ?? todayIso()
-  const result = extractCarveOutState(state, options)
+  const result = extractCarveOutState(state, options, extra.locale)
   return {
     ...result,
     xml: exportToXml(result.state, { createdAt }),

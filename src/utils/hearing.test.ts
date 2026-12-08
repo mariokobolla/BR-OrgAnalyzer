@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import {
+  HEARING_DEADLINE_NOTE,
   SECTION_99_REASONS,
   calculateHearingDeadline,
   formatDateWithWeekday,
   hearingCountdown,
+  hearingDeadlineNote,
   isValidIsoDate,
 } from './betrvg.ts'
-import { hearingHeaderLines, hearingStatus } from './hearing.ts'
+import { HEARING_LABEL, hearingHeaderLines, hearingStatus } from './hearing.ts'
 
 describe('calculateHearingDeadline (Frist nach § 99 Abs. 3 BetrVG)', () => {
   it('rechnet eine Woche ab dem Eingang: Montag bis Montag', () => {
@@ -81,10 +83,42 @@ describe('formatDateWithWeekday', () => {
     expect(formatDateWithWeekday('2026-12-14')).toBe('Mo., 14.12.2026')
     expect(formatDateWithWeekday('2026-12-12')).toBe('Sa., 12.12.2026')
     expect(formatDateWithWeekday('2026-12-13')).toBe('So., 13.12.2026')
+    expect(formatDateWithWeekday('2026-12-09', 'de')).toBe('Mi., 09.12.2026')
   })
 
   it('lässt ungültige Angaben unverändert', () => {
     expect(formatDateWithWeekday('morgen')).toBe('morgen')
+    expect(formatDateWithWeekday('2026-02-30', 'en')).toBe('2026-02-30')
+    expect(formatDateWithWeekday('', 'fr')).toBe('')
+  })
+
+  it('schreibt Wochentag und Datum englisch und französisch nach dem Brauch der Sprache (Tag vor Monat)', () => {
+    // Die Zeichen zwischen Wochentag und Datum (Komma oder nicht) hängen von der Version der Sprachdaten ab.
+    expect(formatDateWithWeekday('2026-12-14', 'en')).toMatch(/^Mon,? 14\/12\/2026$/)
+    expect(formatDateWithWeekday('2026-12-09', 'en')).toMatch(/^Wed,? 09\/12\/2026$/)
+    expect(formatDateWithWeekday('2026-12-13', 'en')).toMatch(/^Sun,? 13\/12\/2026$/)
+    expect(formatDateWithWeekday('2026-12-14', 'fr')).toMatch(/^lun\.?,? 14\/12\/2026$/)
+    expect(formatDateWithWeekday('2026-12-09', 'fr')).toMatch(/^mer\.?,? 09\/12\/2026$/)
+    expect(formatDateWithWeekday('2026-12-13', 'fr')).toMatch(/^dim\.?,? 13\/12\/2026$/)
+  })
+
+  it('rechnet das Datum in jeder Sprache gleich, auch über Monats- und Jahresgrenzen und am Schalttag', () => {
+    for (const locale of ['en', 'fr'] as const) {
+      expect(formatDateWithWeekday('2027-01-04', locale)).toContain('04/01/2027')
+      expect(formatDateWithWeekday('2028-02-29', locale)).toContain('29/02/2028')
+    }
+    expect(formatDateWithWeekday('2028-02-29', 'de')).toBe('Di., 29.02.2028')
+  })
+})
+
+describe('hearingDeadlineNote', () => {
+  it('gibt ohne Sprache den deutschen Hinweis der Konstante und sonst den der Sprache', () => {
+    expect(hearingDeadlineNote()).toBe(HEARING_DEADLINE_NOTE)
+    expect(HEARING_DEADLINE_NOTE).toContain('(§ 193 BGB)')
+    expect(hearingDeadlineNote('en')).toContain('(§ 193 BGB)')
+    expect(hearingDeadlineNote('en')).toContain('next Monday')
+    expect(hearingDeadlineNote('fr')).toContain('(§ 193 BGB)')
+    expect(hearingDeadlineNote('fr')).toContain('lundi suivant')
   })
 })
 
@@ -135,6 +169,94 @@ describe('hearingStatus', () => {
     expect(status).toMatchObject({ tone: 'suspended', headline: 'Frist angehalten: Unterrichtung unvollständig' })
     expect(status?.detail).toContain('nachfordern')
     expect(status?.detail).toContain('Mo., 14.12.2026')
+  })
+})
+
+describe('hearingStatus: Sprache der Oberfläche', () => {
+  const received = { hearingReceivedDate: '2026-12-07' } // Fristende Mo., 14.12.2026
+  const monday = (locale: 'de' | 'en' | 'fr') => formatDateWithWeekday('2026-12-14', locale)
+
+  it('bleibt ohne Angabe deutsch, die Konstante der Bezeichnung auch', () => {
+    expect(HEARING_LABEL).toBe('Fristablauf § 99 Abs. 3')
+    expect(hearingStatus(received, '2026-12-07', 'de')).toEqual(hearingStatus(received, '2026-12-07'))
+  })
+
+  it('nennt Fristende und verbleibende Tage auf Englisch', () => {
+    expect(hearingStatus(received, '2026-12-07', 'en')).toEqual({
+      tone: 'ok',
+      headline: `Deadline expiry § 99 para. 3: ${monday('en')} · 7 days left`,
+      detail: hearingDeadlineNote('en'),
+    })
+    expect(hearingStatus(received, '2026-12-13', 'en')?.headline).toMatch(/ · 1 day left$/)
+    expect(hearingStatus(received, '2026-12-12', 'en')).toMatchObject({ tone: 'soon', headline: expect.stringMatching(/ · 2 days left$/) })
+  })
+
+  it('nennt Fristende und verbleibende Tage auf Französisch (Null und Eins im Singular)', () => {
+    expect(hearingStatus(received, '2026-12-07', 'fr')).toEqual({
+      tone: 'ok',
+      headline: `Expiration du délai § 99 al. 3\u00A0: ${monday('fr')} · encore 7 jours`,
+      detail: hearingDeadlineNote('fr'),
+    })
+    expect(hearingStatus(received, '2026-12-13', 'fr')?.headline).toMatch(/ · encore 1 jour$/)
+  })
+
+  it('meldet den letzten Tag und den Ablauf samt Folge der Fristversäumnis in jeder Sprache', () => {
+    expect(hearingStatus(received, '2026-12-14', 'en')).toMatchObject({ tone: 'today', headline: expect.stringMatching(/ · last day today$/) })
+    expect(hearingStatus(received, '2026-12-14', 'fr')).toMatchObject({ tone: 'today', headline: expect.stringMatching(/ · dernier jour aujourd’hui$/) })
+
+    const overdue = hearingStatus(received, '2026-12-16', 'en')
+    expect(overdue).toMatchObject({ tone: 'overdue', headline: expect.stringMatching(/ · expired 2 days ago$/) })
+    expect(overdue?.detail).toBe(
+      `Without a timely written refusal, consent is deemed to have been given (§ 99 para. 3 BetrVG). ${hearingDeadlineNote('en')}`,
+    )
+    expect(hearingStatus(received, '2026-12-15', 'en')?.headline).toMatch(/ · expired 1 day ago$/)
+
+    const retard = hearingStatus(received, '2026-12-16', 'fr')
+    expect(retard?.headline).toMatch(/ · expiré il y a 2 jours$/)
+    expect(retard?.detail).toBe(`Sans refus écrit dans le délai, l’accord est réputé donné (§ 99 al. 3 BetrVG). ${hearingDeadlineNote('fr')}`)
+    expect(hearingStatus(received, '2026-12-15', 'fr')?.headline).toMatch(/ · expiré il y a 1 jour$/)
+  })
+
+  it('weist auf die Verschiebung über ein Wochenende und auf nicht berücksichtigte Feiertage hin', () => {
+    const weekend = { hearingReceivedDate: '2026-12-05' }
+    const en = hearingStatus(weekend, '2026-12-05', 'en')
+    expect(en?.headline).toContain(monday('en'))
+    expect(en?.detail).toBe(`The receipt date plus seven days fell on a weekend and was moved to Monday. ${hearingDeadlineNote('en')}`)
+    expect(en?.detail).toContain('public holidays')
+    const fr = hearingStatus(weekend, '2026-12-05', 'fr')
+    expect(fr?.detail).toBe(`La date de réception plus sept jours est tombée un week-end et a été reportée au lundi. ${hearingDeadlineNote('fr')}`)
+    expect(fr?.detail).toContain('jours fériés')
+  })
+
+  it('zeigt bei unvollständiger Unterrichtung „Frist angehalten“ samt vorsorglichem Fristende', () => {
+    const incomplete = { ...received, hearingComplete: false }
+    expect(hearingStatus(incomplete, '2026-12-20', 'en')).toEqual({
+      tone: 'suspended',
+      headline: 'Period suspended: information incomplete',
+      detail:
+        'The one-week period only begins once the information is complete. Request missing details and documents in writing.' +
+        ` As a precaution: counted from receipt, the period would end on ${monday('en')}.`,
+    })
+    expect(hearingStatus(incomplete, '2026-12-20', 'fr')).toEqual({
+      tone: 'suspended',
+      headline: 'Délai suspendu\u00A0: information incomplète',
+      detail:
+        'Le délai d’une semaine ne commence à courir qu’avec l’information complète. Réclamez par écrit les informations et documents manquants.' +
+        ` Par précaution\u00A0: calculé à partir de la réception, le délai prendrait fin le ${monday('fr')}.`,
+    })
+  })
+
+  it('zeigt ohne gültigen Eingang in keiner Sprache eine Frist', () => {
+    for (const locale of ['de', 'en', 'fr'] as const) {
+      expect(hearingStatus({}, '2026-12-07', locale)).toBeNull()
+      expect(hearingStatus({ hearingReceivedDate: 'kaputt' }, '2026-12-07', locale)).toBeNull()
+    }
+  })
+
+  it('lässt die Kopfzeile der Beschlussvorlage deutsch: Sie hängt nicht an der Sprache der Oberfläche', () => {
+    const [line] = hearingHeaderLines(received)
+    expect(line.label).toBe('Unterrichtung / Frist (§ 99 Abs. 3 BetrVG)')
+    expect(line.value).toBe('Unterrichtung eingegangen Mo., 07.12.2026 · Frist bis Mo., 14.12.2026 (Feiertage nicht berücksichtigt)')
   })
 })
 

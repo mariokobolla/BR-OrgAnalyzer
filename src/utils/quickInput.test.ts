@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { parseQuickInput, parseSollReturnInput, summarizeWarnings } from './quickInput.ts'
+import { TEXTS } from '../i18n/areas/quickInput.ts'
+import type { Locale } from '../i18n/locale.ts'
+import { SAMPLE_CHOICES } from '../sampleData.ts'
+import { QUICK_INPUT_FORMAT, parseQuickInput, parseSollReturnInput, summarizeWarnings } from './quickInput.ts'
+import { structureRoleOf } from './structureRole.ts'
 import { flattenTree } from './tree.ts'
 
 describe('parseQuickInput', () => {
@@ -879,5 +883,649 @@ describe('parseSollReturnInput: Rücklauf von Human Resources', () => {
     expect(result.issues).toEqual([])
     expect(result.warnings).toEqual([])
     expect(node(result.soll, 'P001')).toMatchObject({ title: 'Bereichsleitung', grade: 14 })
+  })
+})
+
+describe('parseQuickInput: englische und französische Spaltenüberschriften', () => {
+  /** Eine Zeile unter den Spalten ID, Name und Standort sowie einer weiteren Spalte mit der Überschrift `header`. */
+  const first = (header: string, cell: string) => {
+    const { tree, issues, warnings } = parseQuickInput([`ID;Name;Standort;${header}`, `P001;Anna;FRA;${cell}`].join('\n'))
+    expect(issues, header).toEqual([])
+    expect(warnings, header).toEqual([])
+    return tree[0]
+  }
+
+  it.each([
+    'Employee ID',
+    'EmployeeID',
+    'employee-id',
+    'Personnel Number',
+    'Personnel No.',
+    'Staff Number',
+    'Staff ID',
+    'Matricule',
+    'MATRICULE',
+    'Numéro de personnel',
+    'Numero de personnel',
+    'N° de personnel',
+    'Matricule collaborateur',
+  ])('ordnet „%s“ der Personalnummer zu', (header) => {
+    expect(first(header, 'b10003')).toMatchObject({ id: 'P001', name: 'Anna', personnelNumber: 'b10003' })
+  })
+
+  it.each(['Job Title', 'Position Title', 'Designation', 'Poste', 'Intitulé du poste', 'Intitulé de poste', 'Titre', 'Fonction'])(
+    'ordnet „%s“ dem Titel zu',
+    (header) => {
+      expect(first(header, 'Role A').title).toBe('Role A')
+    },
+  )
+
+  it.each(['Department', 'Département', 'Departement', 'Service', 'Division', 'Dept', 'Business Unit', 'Unité organisationnelle', 'Direction'])(
+    'ordnet „%s“ der Abteilung zu',
+    (header) => {
+      expect(first(header, 'PWM').department).toBe('PWM')
+    },
+  )
+
+  it.each(['Location', 'Site', 'Lieu', 'Lieu de travail', 'Localisation', 'Office', 'City', 'Ville'])(
+    'ordnet „%s“ dem Standort zu und löst Klarnamen auf',
+    (header) => {
+      const { tree, issues } = parseQuickInput([`ID;Name;${header}`, 'P001;Anna;Francfort'].join('\n'))
+      expect(issues, header).toEqual([])
+      expect(tree[0]).toMatchObject({ location: 'FRA', isBrRelevant: true })
+    },
+  )
+
+  it.each([
+    'Manager',
+    'Responsable',
+    'Supervisor',
+    'Reports To',
+    'Reporting To',
+    'Direct Manager',
+    'N+1',
+    'Responsable N+1',
+    'Supérieur hiérarchique',
+    'Responsable hiérarchique',
+    'Manager ID',
+    'ID du responsable',
+    'Rattaché à',
+  ])('ordnet „%s“ der Führungskraft zu', (header) => {
+    const { tree, issues } = parseQuickInput([`ID;Name;Standort;${header}`, 'P001;Anna;FRA;', 'P002;Bernd;FRA;P001'].join('\n'))
+    expect(issues, header).toEqual([])
+    expect(tree[0].children.map((child) => child.id), header).toEqual(['P002'])
+  })
+
+  it('verwechselt „N-1“ (Unterstellte) nicht mit „N+1“ (Führungskraft)', () => {
+    const { tree, issues } = parseQuickInput(['ID;Name;Standort;N-1', 'P001;Anna;FRA;', 'P002;Bernd;FRA;P001'].join('\n'))
+    expect(issues).toEqual([])
+    expect(tree.map((node) => node.id)).toEqual(['P001', 'P002'])
+  })
+
+  it('lässt die bisherigen Überschriften vorgehen: Weitere Spalten wie „Division“, „Level“ oder „City“ nehmen ihnen die Spalte nicht weg', () => {
+    const { tree, issues, warnings } = parseQuickInput(
+      ['ID;Name;Division;Abteilung;Level;Grade;City;Standort', 'P001;Anna;Retail;PWM;Senior;14;Berlin;FRA'].join('\n'),
+    )
+    expect(issues).toEqual([])
+    expect(warnings).toEqual([])
+    expect(tree[0]).toMatchObject({ department: 'PWM', grade: 14, location: 'FRA' })
+  })
+
+  it('nimmt bei zwei weiteren Namen derselben Spalte die erste, wie bei den bisherigen', () => {
+    const { tree, issues } = parseQuickInput(['ID;Name;Site;City', 'P001;Anna;Frankfurt;Berlin'].join('\n'))
+    expect(issues).toEqual([])
+    expect(tree[0].location).toBe('FRA')
+  })
+
+  it.each([
+    'Part-time',
+    'Part time',
+    'Capacity',
+    'Working Time',
+    'Workload',
+    'Percentage',
+    'Temps partiel',
+    'Capacité',
+    'Quotité',
+    'Taux d’activité',
+    "Taux d'activité",
+    'ETP',
+    'Pourcentage',
+  ])('ordnet „%s“ dem Arbeitszeitanteil zu', (header) => {
+    expect(first(header, '60 %').fte).toBe(0.6)
+  })
+
+  it.each(['60%', '60 %', '60\u00A0%', '60\u202F%', '60,0 %', '0,6', '0.6', ' 0,60 '])(
+    'liest den Arbeitszeitanteil „%s“ in allen Schreibweisen (Punkt oder Komma, Prozent mit oder ohne geschütztes Leerzeichen)',
+    (cell) => {
+      expect(first('ETP', cell).fte).toBe(0.6)
+      expect(first('Part-time', cell).fte).toBe(0.6)
+    },
+  )
+
+  it.each(['Grade', 'Level', 'Job Level', 'Echelon', 'Échelon', 'Niveau', 'Job Grade', 'Band'])(
+    'ordnet „%s“ dem Grade zu',
+    (header) => {
+      expect(first(header, '12').grade).toBe(12)
+    },
+  )
+
+  it.each(['12', 'G12', 'EG 12', 'Level 12', 'level12', 'LVL 12', 'Niveau 12', 'Échelon 12', 'Echelon 12'])(
+    'liest den Grade „%s“',
+    (cell) => {
+      expect(first('Grade', cell).grade).toBe(12)
+    },
+  )
+
+  it.each(['', 'AT', 'ohne', '-', 'none', 'N/A', 'sans', 'aucun', 'Aucune'])('liest „%s“ als Grade ohne Angabe', (cell) => {
+    expect(first('Grade', cell).grade).toBeNull()
+  })
+
+  it.each(['Name', 'Employee Name', 'Full Name', 'Employee', 'Incumbent', 'Nom', 'Nom complet', 'Collaborateur', 'Titulaire'])(
+    'ordnet „%s“ dem Namen zu',
+    (header) => {
+      const { tree, issues } = parseQuickInput([`ID;Standort;${header}`, 'P001;FRA;Anna Beispiel'].join('\n'))
+      expect(issues, header).toEqual([])
+      expect(tree[0].name, header).toBe('Anna Beispiel')
+    },
+  )
+
+  it.each(['ID', 'Position ID', 'Position Number', 'Identifiant', 'ID du poste', 'Numéro de poste'])(
+    'ordnet „%s“ der Stellen-ID zu',
+    (header) => {
+      const { tree, issues } = parseQuickInput([`${header};Name;Standort`, 'X77;Anna;FRA'].join('\n'))
+      expect(issues, header).toEqual([])
+      expect(tree[0].id, header).toBe('X77')
+    },
+  )
+
+  it.each(['Structure Role', 'Structural Role', 'Rôle structurel', 'Role structurel', 'Rôle de structure'])(
+    'ordnet „%s“ der Strukturrolle zu, auch mit englischem oder französischem Rollennamen',
+    (header) => {
+      const { tree, issues, warnings } = parseQuickInput(
+        [
+          `ID;Name;Titel;Standort;${header}`,
+          'P001;Anna;Referent;FRA;Department Head',
+          'P002;Bernd;Referent;FRA;Chef de département',
+          'P003;Carla;Referent;FRA;Direction de groupe',
+          'P004;David;Referent;FRA;Responsable d’équipe',
+          'P005;Emil;Referent;FRA;Specialist track',
+          'P006;Fiona;Referent;FRA;Management Board',
+        ].join('\n'),
+      )
+      expect(issues, header).toEqual([])
+      expect(warnings, header).toEqual([])
+      expect(flattenTree(tree).map((entry) => entry.structureRole), header).toEqual([
+        'abteilungsleitung',
+        'abteilungsleitung',
+        'gruppenleitung',
+        'teamleitung',
+        'fachstruktur',
+        'vorstand',
+      ])
+    },
+  )
+
+  it.each(['Position Capacity', 'Position FTE', 'Capacité du poste', 'Capacité de poste'])(
+    'ordnet „%s“ der Kapazität der Planstelle zu',
+    (header) => {
+      const { tree, issues } = parseQuickInput(
+        [`ID;Name;Standort;Part-time;${header}`, 'P001;Anna;FRA;60%;1,0'].join('\n'),
+      )
+      expect(issues, header).toEqual([])
+      expect(tree[0], header).toMatchObject({ fte: 0.6, positionCapacity: 1 })
+    },
+  )
+
+  it('vergleicht Überschriften ohne Akzente, Leerzeichen und Groß-/Kleinschreibung', () => {
+    const read = (header: string) => parseQuickInput([`ID;Name;Standort;${header}`, 'P001;Anna;FRA;PWM'].join('\n'))
+    for (const header of ['Département', 'Departement', 'DÉPARTEMENT', 'De\u0301partement', ' Département ', 'département']) {
+      expect(read(header), header).toEqual(read('Department'))
+    }
+    const grade = (header: string) => parseQuickInput([`ID;Name;Standort;${header}`, 'P001;Anna;FRA;12'].join('\n'))
+    expect(grade('Échelon')).toEqual(grade('Echelon'))
+    expect(grade('Échelon').tree[0].grade).toBe(12)
+  })
+
+  it('liest die deutschen Überschriften wie bisher, auch mit Umlauten und in anderer Schreibweise', () => {
+    for (const header of ['Kapazität', 'Kapazitaet', 'KAPAZITÄT', 'Beschäftigungsgrad', 'Beschaeftigungsgrad']) {
+      expect(first(header, '50 %').fte, header).toBe(0.5)
+    }
+    for (const header of ['Führungskraft', 'Fuehrungskraft', 'Disziplinarische Führungskraft', 'Vorgesetzter', 'Manager-ID']) {
+      const { tree, issues } = parseQuickInput([`ID;Name;Standort;${header}`, 'P001;Anna;FRA;', 'P002;Bernd;FRA;P001'].join('\n'))
+      expect(issues, header).toEqual([])
+      expect(tree[0].children, header).toHaveLength(1)
+    }
+  })
+
+  describe('Kopfzeile ganz auf Englisch oder Französisch', () => {
+    const GERMAN = 'ID;Name;Titel;Standort;Grade;Abteilung;INT/EXT;Manager-ID;Personalnummer;Strukturrolle;FTE'
+    const ENGLISH = 'ID;Name;Job Title;Location;Grade;Department;INT/EXT;Manager ID;Personnel Number;Structure Role;FTE'
+    const FRENCH = 'ID;Nom;Poste;Site;Niveau;Service;Interne/Externe;Responsable;Matricule;Rôle structurel;ETP'
+    const ROWS = [
+      'P001;Anna Beispiel;Bereichsleitung;FRA;14;PWM;INT;;b1;Bereichsleitung;',
+      'P002;Bernd Muster;Teamleitung;Frankfurt;12;;EXT;P001;b2;;60 %',
+      'P003;;Sachbearbeiter;DUS;9;;;P002;;;0,5',
+    ]
+    const german = parseQuickInput([GERMAN, ...ROWS].join('\n'))
+
+    it('lädt die deutsche Vorlage vollständig', () => {
+      expect(german.issues).toEqual([])
+      expect(german.warnings).toEqual([])
+      expect(flattenTree(german.tree).map((entry) => [entry.id, entry.managerId, entry.grade, entry.isInternal, entry.fte, entry.personnelNumber])).toEqual([
+        ['P001', null, 14, true, undefined, 'b1'],
+        ['P002', 'P001', 12, false, 0.6, 'b2'],
+        ['P003', 'P002', 9, true, 0.5, undefined],
+      ])
+      expect(german.tree[0]).toMatchObject({ department: 'PWM', structureRole: 'bereichsleitung' })
+    })
+
+    it('ergibt mit den englischen Überschriften denselben Baum wie mit den deutschen', () => {
+      expect(parseQuickInput([ENGLISH, ...ROWS].join('\n'))).toEqual(german)
+    })
+
+    it('ergibt mit den französischen Überschriften denselben Baum wie mit den deutschen', () => {
+      expect(parseQuickInput([FRENCH, ...ROWS].join('\n'))).toEqual(german)
+    })
+
+    it('erkennt die Kopfzeile auch ohne ID-Spalte an Name und weiteren bekannten Spalten', () => {
+      for (const header of ['Name;Job Title;Location', 'Nom;Poste;Site', 'Employee Name;Title;Site']) {
+        const { tree, issues } = parseQuickInput([header, 'Anna Beispiel;Role A;FRA'].join('\n'))
+        expect(issues, header).toEqual([])
+        expect(tree[0], header).toMatchObject({ id: 'P001', name: 'Anna Beispiel', title: 'Role A', location: 'FRA' })
+      }
+    })
+
+    it('liest eine Excel-Kopie mit Tabulatoren und französischer Kopfzeile', () => {
+      const { tree, issues } = parseQuickInput(
+        ['Matricule\tNom\tPoste\tSite\tTemps partiel\tN+1', 'b1\tAnna\tRole A\tFrancfort\t\t', 'b2\tBernd\tRole B\tHambourg\t60\u00A0%\tb1'].join('\n'),
+      )
+      expect(issues).toEqual([])
+      expect(flattenTree(tree).map((entry) => [entry.id, entry.personnelNumber, entry.location, entry.fte, entry.managerId])).toEqual([
+        ['P001', 'b1', 'FRA', undefined, null],
+        ['P002', 'b2', 'HAM', 0.6, 'P001'],
+      ])
+    })
+
+    it.each(['en', 'fr'] as const)('liest die Kopfzeile aus dem Format, das die Oberfläche in %s nennt', (locale) => {
+      const { tree, issues, warnings } = parseQuickInput([TEXTS[locale].format, ...ROWS].join('\n'))
+      expect(issues).toEqual([])
+      expect(warnings).toEqual([])
+      expect(tree).toEqual(german.tree)
+    })
+
+    it('hält eine erste Datenzeile mit Wörtern, die Überschriften sein können, weiter für Daten', () => {
+      const { tree, issues } = parseQuickInput('P001; Anna; Chef; FRA; 14; Service\n  P002; Bernd; Referent; FRA')
+      expect(issues).toEqual([])
+      expect(flattenTree(tree).map((entry) => [entry.id, entry.title, entry.department])).toEqual([
+        ['P001', 'Chef', 'Service'],
+        ['P002', 'Referent', ''],
+      ])
+    })
+
+    it('lässt die deutsche Spaltenfolge ohne Kopfzeile unverändert', () => {
+      expect(QUICK_INPUT_FORMAT).toBe(GERMAN.replaceAll(';', '; '))
+      expect(TEXTS.de.format).toBe(QUICK_INPUT_FORMAT)
+    })
+  })
+})
+
+describe('parseQuickInput: englische und französische Werte', () => {
+  it.each([
+    ['INT', true],
+    ['intern', true],
+    ['Internal', true],
+    ['interne', true],
+    ['Interne', true],
+    ['oui', true],
+    ['Yes', true],
+    ['EXT', false],
+    ['extern', false],
+    ['External', false],
+    ['externe', false],
+    ['EXTERNE', false],
+    ['non', false],
+    ['No', false],
+    ['', true],
+  ])('liest „%s“ in der Spalte INT/EXT (intern: %s)', (cell, internal) => {
+    const { tree, issues } = parseQuickInput(['ID;Name;Standort;Interne/Externe', `P001;Anna;FRA;${cell}`].join('\n'))
+    expect(issues).toEqual([])
+    expect(tree[0].isInternal).toBe(internal)
+  })
+
+  it('meldet eine andere Angabe weiter als Fehler', () => {
+    const { tree, issues } = parseQuickInput(['ID;Name;Standort;Internal/External', 'P001;Anna;FRA;Freelancer'].join('\n'))
+    expect(tree).toEqual([])
+    expect(issues).toEqual([{ line: 2, message: '„Freelancer“ ist weder INT noch EXT.' }])
+  })
+
+  it('erkennt englische und französische Vakanz-Kennzeichnungen im Namen: Die Stelle bleibt unbesetzt', () => {
+    const names = ['open', 'Open', 'TBD', 'to be hired', 'poste vacant', 'Non pourvu', 'à pourvoir', 'unfilled', 'vacance']
+    const { tree, issues } = parseQuickInput(
+      ['ID;Name;Personalnummer;Standort', ...names.map((name, index) => `P${index + 1};${name};b${index + 1};FRA`)].join('\n'),
+    )
+    expect(issues).toEqual([])
+    expect(flattenTree(tree).map((entry) => entry.name)).toEqual(names.map(() => ''))
+    expect(flattenTree(tree).some((entry) => 'personnelNumber' in entry)).toBe(false)
+  })
+
+  it('behandelt Personen, deren Name nur ähnlich klingt, als Personen', () => {
+    const { tree, issues } = parseQuickInput(
+      ['ID;Name;Standort', 'P001;Anna;FRA', 'P002;Open Source Team;FRA', 'P003;Vacancy Manager;FRA'].join('\n'),
+    )
+    expect(issues).toEqual([])
+    expect(flattenTree(tree).map((entry) => entry.name)).toEqual(['Anna', 'Open Source Team', 'Vacancy Manager'])
+  })
+
+  it('löst englische, französische und weitere Schreibweisen der Standorte auf', () => {
+    const places = ['Francfort', 'Hambourg', 'Hanovre', 'Hanover', 'Brême', 'Sarrebruck', 'Tunisie', 'External', 'Externe']
+    const { tree, issues, warnings } = parseQuickInput(
+      ['ID;Name;Standort', ...places.map((place, index) => `P${index + 1};X${index};${place}`)].join('\n'),
+    )
+    expect(issues).toEqual([])
+    expect(warnings).toEqual([])
+    expect(flattenTree(tree).map((entry) => entry.location)).toEqual(['FRA', 'HAM', 'HAN', 'HAN', 'BRE', 'SBR', 'TUN', 'EXT', 'EXT'])
+  })
+
+  it('erkennt Rollen aus englischen und französischen Titeln, wenn die Spalte Strukturrolle fehlt', () => {
+    const titles = ['Division Head', 'Chef de département', 'Group Head', 'Team Leader', 'Analyst', 'Spécialiste', 'Directoire']
+    const { tree } = parseQuickInput(['ID;Name;Titel;Standort', ...titles.map((title, index) => `P${index + 1};X;${title};FRA`)].join('\n'))
+    // Die Rolle wird nicht gespeichert, sondern beim Prüfen aus dem Titel abgeleitet.
+    expect(flattenTree(tree).some((entry) => 'structureRole' in entry)).toBe(false)
+    expect(flattenTree(tree).map((entry) => structureRoleOf(entry))).toEqual([
+      'bereichsleitung',
+      'abteilungsleitung',
+      'gruppenleitung',
+      'teamleitung',
+      'fachstruktur',
+      'fachstruktur',
+      'vorstand',
+    ])
+  })
+})
+
+describe('Meldungen der Schnelleingabe in der gewählten Sprache', () => {
+  const messages = (input: string, locale: Locale, kind: 'issues' | 'warnings' = 'issues') =>
+    parseQuickInput(input, locale)[kind].map(({ line, message }) => `${line}: ${message}`)
+  const NBSP = '\u00A0'
+
+  it('bleibt ohne Angabe der Sprache deutsch', () => {
+    const input = 'P001; Anna; Leitung; ; elf; PWM; vielleicht'
+    expect(parseQuickInput(input, 'de')).toEqual(parseQuickInput(input))
+    expect(messages(input, 'de')).toEqual(['1: Standort fehlt.', '1: Grade „elf“ ist keine Zahl.', '1: „vielleicht“ ist weder INT noch EXT.'])
+  })
+
+  it('meldet Fehler in einer Zelle mit Zeilennummer', () => {
+    const input = 'P001; Anna; Leitung; ; elf; PWM; vielleicht'
+    expect(messages(input, 'en')).toEqual(['1: Location missing.', '1: Grade “elf” is not a number.', '1: “vielleicht” is neither INT nor EXT.'])
+    expect(messages(input, 'fr')).toEqual([
+      '1: Site manquant.',
+      `1: Le grade «${NBSP}elf${NBSP}» n’est pas un nombre.`,
+      `1: «${NBSP}vielleicht${NBSP}» n’est ni INT ni EXT.`,
+    ])
+  })
+
+  it('meldet fehlende Daten und eine Eingabe nur aus Kopfzeile', () => {
+    expect(messages('', 'en')).toEqual(['0: No data entered.'])
+    expect(messages('', 'fr')).toEqual(['0: Aucune donnée saisie.'])
+    expect(messages('ID;Name;Titel;Standort', 'en')).toEqual(['0: The input contains only a header row.'])
+    expect(messages('ID;Name;Titel;Standort', 'fr')).toEqual([`0: La saisie ne contient qu’une ligne d’en-tête.`])
+  })
+
+  it('weist die Datei „Alle Daten für HR“ mit Hinweis auf den HR-Rücklauf ab', () => {
+    const input = ['Zustand;ID;Name;Titel;Standort', 'IST;P001;Anna;Leitung;FRA'].join('\n')
+    const [english] = messages(input, 'en')
+    expect(english).toContain('“Zustand” (state) column')
+    expect(english).toContain('“Load as new target state (HR return)”')
+    const [french] = messages(input, 'fr')
+    expect(french).toContain(`«${NBSP}Zustand${NBSP}» (état)`)
+    expect(french).toContain(`«${NBSP}Charger comme nouvelle situation cible (retour RH)${NBSP}»`)
+  })
+
+  it('meldet unbekannte Standorte einmal je Standort mit den Zeilen (höchstens fünf)', () => {
+    const lines = ['P001; Anna; Leitung; FRA', ...[2, 3, 4, 5, 6, 7].map((n) => `P00${n}; X${n}; Leitung; Berlin`), 'P008; Y; Leitung; Leipzig']
+    const input = lines.join('\n')
+    expect(messages(input, 'en', 'warnings')).toEqual([
+      '2: Location “Berlin” in lines 2, 3, 4, 5, 6 etc. is unknown and does not establish works council (BR) jurisdiction.',
+      '8: Location “Leipzig” in line 8 is unknown and does not establish works council (BR) jurisdiction.',
+    ])
+    expect(messages(input, 'fr', 'warnings')).toEqual([
+      `2: Le site «${NBSP}Berlin${NBSP}» aux lignes 2, 3, 4, 5, 6 etc. est inconnu et ne relève pas de la compétence du comité d’entreprise (BR).`,
+      `8: Le site «${NBSP}Leipzig${NBSP}» à la ligne 8 est inconnu et ne relève pas de la compétence du comité d’entreprise (BR).`,
+    ])
+    expect(messages(input, 'de', 'warnings')[0]).toBe(
+      '2: Standort „Berlin“ in den Zeilen 2, 3, 4, 5, 6 u. a. ist unbekannt und begründet keine BR-Zuständigkeit.',
+    )
+  })
+
+  it('meldet eine unbekannte Strukturrolle', () => {
+    const input = ['ID;Name;Titel;Standort;Strukturrolle', 'P001;Anna;Leitung;FRA;Chef', 'P002;Bernd;Referent;FRA;Chef'].join('\n')
+    expect(messages(input, 'en', 'warnings')).toEqual([
+      '2: Structure role “Chef” in lines 2, 3 is unknown and is derived from the position title.',
+    ])
+    expect(messages(input, 'fr', 'warnings')).toEqual([
+      `2: Le rôle structurel «${NBSP}Chef${NBSP}» aux lignes 2, 3 est inconnu et est déduit de l’intitulé du poste.`,
+    ])
+  })
+
+  it('meldet ungültige FTE und Stellenkapazität mit den Grenzen in der Schreibweise der Sprache', () => {
+    const fte = ['ID;Name;Titel;Standort;FTE', 'P001;Anna;Leitung;FRA;1,5'].join('\n')
+    expect(messages(fte, 'en', 'warnings')).toEqual([
+      '2: FTE “1,5” in line 2 is invalid (permitted: 0.1 to 1.0, e.g. “0.5” or “50%”) and is counted as 1.0.',
+    ])
+    expect(messages(fte, 'fr', 'warnings')).toEqual([
+      `2: La valeur ETP «${NBSP}1,5${NBSP}» à la ligne 2 n’est pas valide (valeurs admises${NBSP}: 0,1 à 1,0, p. ex. «${NBSP}0,5${NBSP}» ou «${NBSP}50${NBSP}%${NBSP}») et est comptée comme 1,0.`,
+    ])
+    const capacity = ['ID;Name;Titel;Standort;Stellenkapazität', 'P001;Anna;Leitung;FRA;2'].join('\n')
+    expect(messages(capacity, 'en', 'warnings')).toEqual(['2: Position capacity “2” in line 2 is invalid (permitted: 0.1 to 1.0) and is ignored.'])
+    expect(messages(capacity, 'fr', 'warnings')).toEqual([
+      `2: La capacité du poste «${NBSP}2${NBSP}» à la ligne 2 n’est pas valide (valeurs admises${NBSP}: 0,1 à 1,0) et est ignorée.`,
+    ])
+  })
+
+  it('meldet zusammengeführte Stellen (n:1) und die Überbelegung', () => {
+    const input = ['ID;Name;Titel;Standort', 'P003;Laura;Sachbearbeitung;FRA', 'P003;Jonas;Sachbearbeitung;FRA'].join('\n')
+    expect(messages(input, 'en', 'warnings')).toEqual([
+      '2: Lines with the same position ID and identical position details but different persons were merged into one position with several occupants (n:1): P003 (lines 2, 3).',
+      '2: Position “P003” (lines 2, 3): the occupants add up to 2.0 FTE and exceed the capacity of 1.0 FTE. Please check the FTE column or the working-time share.',
+    ])
+    expect(messages(input, 'fr', 'warnings')).toEqual([
+      `2: Les lignes ayant le même ID de poste et les mêmes caractéristiques de poste, mais des personnes différentes, ont été regroupées en un seul poste à plusieurs occupants (n:1)${NBSP}: P003 (lignes 2, 3).`,
+      `2: Poste «${NBSP}P003${NBSP}» (lignes 2, 3)${NBSP}: les occupants totalisent 2,0 ETP et dépassent la capacité de 1,0 ETP. Veuillez vérifier la colonne ETP ou la quotité de travail.`,
+    ])
+  })
+
+  it('kürzt die Liste zusammengeführter Stellen nach fünf Stellen mit „u. a.“ bzw. „etc.“', () => {
+    const rows = [1, 2, 3, 4, 5, 6].flatMap((n) => [`S${n};Alice${n};Sach;FRA;60%`, `S${n};Bob${n};Sach;FRA;40%`])
+    const input = ['ID;Name;Titel;Standort;FTE', ...rows].join('\n')
+    const list = 'S1 (lines 2, 3), S2 (lines 4, 5), S3 (lines 6, 7), S4 (lines 8, 9), S5 (lines 10, 11)'
+    expect(messages(input, 'en', 'warnings')).toEqual([
+      `2: Lines with the same position ID and identical position details but different persons were merged into one position with several occupants (n:1): ${list} etc.`,
+    ])
+    expect(messages(input, 'fr', 'warnings')[0]).toMatch(/\(n:1\)\u00A0: S1 \(lignes 2, 3\), S2 \(lignes 4, 5\), .*, S5 \(lignes 10, 11\) etc\.$/)
+    expect(messages(input, 'de', 'warnings')[0]).toMatch(/\(n:1\) zusammengefasst: S1 \(Zeilen 2, 3\), .*, S5 \(Zeilen 10, 11\) u\. a\.\.$/)
+  })
+
+  it('meldet eine nicht eindeutige Führungskraft', () => {
+    const input = ['ID;Name;Standort;Manager', 'P001;Anna Beispiel;FRA;', 'P002;Anna Beispiel;FRA;', 'P003;Bernd;FRA;Beispiel, Anna'].join('\n')
+    expect(messages(input, 'en')).toEqual([
+      '4: Manager “Beispiel, Anna” is ambiguous (P001, P002). Please enter the position ID or personnel number.',
+    ])
+    expect(messages(input, 'fr')).toEqual([
+      `4: Le supérieur hiérarchique «${NBSP}Beispiel, Anna${NBSP}» n’est pas univoque (P001, P002). Veuillez indiquer l’ID du poste ou le matricule.`,
+    ])
+  })
+
+  it('übersetzt auch die Fehler beim Aufbau des Baums: doppelte Angaben, fehlende Führungskraft, Zirkel', () => {
+    const duplicateId = ['ID;Name;Titel;Standort', 'P001;Anna;Leitung;FRA', 'P001;Bernd;Referent;FRA'].join('\n')
+    expect(messages(duplicateId, 'en')).toEqual(['3: ID “P001” is used more than once.'])
+    expect(messages(duplicateId, 'fr')).toEqual([`3: L’ID «${NBSP}P001${NBSP}» est attribué plusieurs fois.`])
+
+    const duplicateNumber = ['ID;Name;Personalnummer;Standort', 'P001;Anna;b1;FRA', 'P002;Bernd; B1 ;FRA'].join('\n')
+    expect(messages(duplicateNumber, 'en')).toEqual(['3: Personnel number “B1” is used more than once (also on “P001”).'])
+    expect(messages(duplicateNumber, 'fr')).toEqual([`3: Le matricule «${NBSP}B1${NBSP}» est attribué plusieurs fois (aussi pour «${NBSP}P001${NBSP}»).`])
+
+    const missing = ['ID;Name;Standort;Manager', 'P001;Anna;FRA;P999'].join('\n')
+    expect(messages(missing, 'en')).toEqual(['2: Manager “P999” does not exist.'])
+    expect(messages(missing, 'fr')).toEqual([`2: Le supérieur hiérarchique «${NBSP}P999${NBSP}» n’existe pas.`])
+
+    const own = ['ID;Name;Standort;Manager', 'P001;Anna;FRA;P001'].join('\n')
+    expect(messages(own, 'en')).toEqual(['2: “P001” cannot be its own manager.'])
+    expect(messages(own, 'fr')).toEqual([`2: «${NBSP}P001${NBSP}» ne peut pas être son propre supérieur hiérarchique.`])
+
+    const circle = ['ID;Name;Standort;Manager', 'P1;Anna;FRA;P3', 'P2;Bernd;FRA;P1', 'P3;Carla;FRA;P2'].join('\n')
+    expect(messages(circle, 'en')).toEqual(['2: Circular reporting line: P1 → P3 → P2 → P1.'])
+    expect(messages(circle, 'fr')).toEqual([`2: Rattachement hiérarchique circulaire${NBSP}: P1 → P3 → P2 → P1.`])
+  })
+
+  it('führt die deutschen Fehlertexte des Baumaufbaus Zeichen für Zeichen wie treeEdit.ts', () => {
+    const build = TEXTS.de.messages.build
+    const issue = (input: string) => parseQuickInput(input).issues.map(({ message }) => message)
+    expect(issue(['ID;Name;Titel;Standort', 'P001;Anna;Leitung;FRA', 'P001;Bernd;Referent;FRA'].join('\n'))).toEqual([build.duplicateId('P001')])
+    expect(issue(['ID;Name;Personalnummer;Standort', 'P001;Anna;b1;FRA', 'P002;Bernd;B1;FRA'].join('\n'))).toEqual([
+      build.personnelNumberDuplicate('B1', 'P001'),
+    ])
+    expect(issue(['ID;Name;Standort;Manager', 'P001;Anna;FRA;P999'].join('\n'))).toEqual([build.managerMissing('P999')])
+    expect(issue(['ID;Name;Standort;Manager', 'P001;Anna;FRA;P001'].join('\n'))).toEqual([build.ownManager('P001')])
+    expect(issue(['ID;Name;Standort;Manager', 'P1;A;FRA;P3', 'P2;B;FRA;P1', 'P3;C;FRA;P2'].join('\n'))).toEqual([build.circular('P1 → P3 → P2 → P1')])
+  })
+
+  it('lässt in Englisch und Französisch keine deutschen Meldungen übrig', () => {
+    const inputs = [
+      'P001; Anna; Leitung; ; elf; PWM; vielleicht',
+      ['ID;Name;Titel;Standort;Strukturrolle;FTE', 'P001;Anna;Leitung;Berlin;Chef;1,5', 'P002;Bernd;Leitung;Berlin;Chef;1,5'].join('\n'),
+      ['ID;Name;Titel;Standort', 'P003;Laura;Sach;FRA', 'P003;Jonas;Sach;FRA'].join('\n'),
+      ['ID;Name;Standort;Manager', 'P001;Anna;FRA;P001', 'P002;Bernd;FRA;P999'].join('\n'),
+    ]
+    const german = /Zeile|Standort|ungültig|Führungskraft|Stelle|doppelt|vergeben|unbekannt|Personalnummer|Strukturrolle|nicht vorhanden|Kapazität/
+    for (const locale of ['en', 'fr'] as const) {
+      for (const input of inputs) {
+        const result = parseQuickInput(input, locale)
+        for (const { message } of [...result.issues, ...result.warnings]) expect(message, `${locale}: ${message}`).not.toMatch(german)
+      }
+    }
+  })
+
+  it('fasst Warnungen zusammen: die ersten drei im Wortlaut, der Rest als Anzahl in der Sprache', () => {
+    const warning = (line: number) => ({ line, message: `Note ${line}.` })
+    const five = [2, 4, 6, 8, 10].map(warning)
+    expect(summarizeWarnings(five)).toBe('Note 2. Note 4. Note 6. … und 2 weitere Hinweise.')
+    expect(summarizeWarnings(five, 'de')).toBe(summarizeWarnings(five))
+    expect(summarizeWarnings(five, 'en')).toBe('Note 2. Note 4. Note 6. … and 2 more notes.')
+    expect(summarizeWarnings(five, 'fr')).toBe('Note 2. Note 4. Note 6. … et 2 autres remarques.')
+    const four = [2, 4, 6, 8].map(warning)
+    expect(summarizeWarnings(four, 'en')).toBe('Note 2. Note 4. Note 6. … and 1 more note.')
+    expect(summarizeWarnings(four, 'fr')).toBe('Note 2. Note 4. Note 6. … et 1 autre remarque.')
+    expect(summarizeWarnings([warning(2)], 'en')).toBe('Note 2.')
+    expect(summarizeWarnings([], 'fr')).toBe('')
+  })
+
+  it('führt die deutschen Bezeichnungen der Beispiele wörtlich wie SAMPLE_CHOICES', () => {
+    for (const choice of SAMPLE_CHOICES) {
+      expect(TEXTS.de.samples[choice.id], choice.id).toEqual({ label: choice.label, description: choice.description })
+    }
+  })
+})
+
+describe('parseSollReturnInput: englische und französische Spalten, Werte und Meldungen', () => {
+  const node = (tree: ReturnType<typeof parseQuickInput>['tree'], id: string) => flattenTree(tree).find((entry) => entry.id === id)!
+  const NBSP = '\u00A0'
+
+  it.each([
+    ['State;ID;Employee ID;Name;Job Title;Location;Level', ['IST', 'SOLL', 'Entfallen']],
+    ['État;ID;Matricule;Nom;Poste;Site;Niveau', ['IST', 'SOLL', 'Entfallen']],
+    ['State;ID;Employee ID;Name;Job Title;Location;Level', ['Current', 'Target', 'Removed']],
+    ['Situation;ID;Matricule;Nom;Poste;Site;Niveau', ['Actuel', 'Cible', 'Supprimé']],
+  ])('liest den Rücklauf mit der Kopfzeile „%s“ und den Zuständen %j', (header, [ist, soll, removed]) => {
+    const result = parseSollReturnInput(
+      [
+        header,
+        `${ist};P001;b1;Anna;Role A;FRA;14`,
+        `${soll};P001;b1;Anna;Role A;FRA;14`,
+        `${soll};P002;b2;Bernd;Role B;Frankfurt;10`,
+        `${removed};P003;b3;Carla;Role C;FRA;9`,
+        `Pool 1;P004;b4;David;Role D;FRA;9`,
+      ].join('\r\n'),
+    )
+    expect(result.issues).toEqual([])
+    expect(result.counts).toEqual({ soll: 2, pool1: 1, pool2: 0, ist: 1, removed: 1 })
+    expect(flattenTree(result.soll).map((entry) => [entry.id, entry.personnelNumber, entry.grade, entry.location])).toEqual([
+      ['P001', 'b1', 14, 'FRA'],
+      ['P002', 'b2', 10, 'FRA'],
+    ])
+    expect(result.pool?.map((person) => person.name)).toEqual(['David'])
+  })
+
+  it('erkennt „Teilvakanz“ auch als „Part-vacancy“ und „Vacance partielle“ und liest englische Vakanz-Kennzeichnungen', () => {
+    const result = parseSollReturnInput(
+      [
+        'State;ID;Name;Job Title;Location;Proposed Staffing (§ 613a)',
+        'SOLL;P001;Anna;Role A;FRA;',
+        'SOLL;P002;open;Role B;FRA;Max Neu [b9] · 60 %',
+        'SOLL;P003;Carla;Role C;FRA;',
+        'SOLL;P003;Part-vacancy;Role C;FRA;Dora Neu · 40 %',
+        'SOLL;P004;Eva;Role D;FRA;',
+        'SOLL;P004;Vacance partielle;Role D;FRA;Gil Neu · 50 %',
+      ].join('\n'),
+    )
+    expect(result.issues).toEqual([])
+    expect(node(result.soll, 'P002')).toMatchObject({ name: '' })
+    expect(node(result.soll, 'P002').suggestedOccupants).toEqual([{ name: 'Max Neu', personnelNumber: 'b9', fte: 0.6, isInternal: true }])
+    expect(node(result.soll, 'P003').suggestedOccupants).toEqual([{ name: 'Dora Neu', fte: 0.4, isInternal: true }])
+    expect(node(result.soll, 'P004').suggestedOccupants).toEqual([{ name: 'Gil Neu', fte: 0.5, isInternal: true }])
+    expect(flattenTree(result.soll).map((entry) => entry.id)).toEqual(['P001', 'P002', 'P003', 'P004'])
+  })
+
+  it('meldet Fehler und Hinweise des Rücklaufs in der Sprache der Meldungen', () => {
+    const csv = [
+      'Zustand;ID;Personalnummer;Name;Titel;Standort;Vorgeschlagene Besetzung',
+      'SOLL;P001;;Anna;Role A;FRA;',
+      'SOLL;P002;;vakant;Role B;FRA;Max Neu · 150 %',
+      ';P003;;Bernd;Role C;FRA;',
+      'Geplant;P004;;Carla;Role D;FRA;',
+      'Pool 1;P010;b10;Gerd;Role E;FRA;',
+      'Pool 2;P010;b10;Gerd;Role E;FRA;',
+      'Pool 1;P011;;;Role F;FRA;',
+    ].join('\n')
+    const text = (locale: Locale) => {
+      const { issues, warnings } = parseSollReturnInput(csv, { locale })
+      return [...issues, ...warnings].map(({ line, message }) => `${line}: ${message}`)
+    }
+    expect(text('en')).toEqual([
+      '5: State “Geplant” in line 5 is unknown (permitted: IST/current, SOLL/target, Entfallen/removed, Pool 1 or Pool 2).',
+      '8: Person in the pool: name or personnel number missing.',
+      '3: Staffing proposal “Max Neu · 150 %” is not readable and is ignored (format: name [personnel number] · 60%).',
+      '4: The state is missing in line 4; the lines are treated as target (SOLL).',
+      '7: Gerd appears more than once in the pool; the first line applies.',
+    ])
+    expect(text('fr')).toEqual([
+      `5: L’état «${NBSP}Geplant${NBSP}» à la ligne 5 est inconnu (valeurs admises${NBSP}: IST/actuel, SOLL/cible, Entfallen/supprimé, Pool 1 ou Pool 2).`,
+      `8: Personne dans le pool${NBSP}: nom ou matricule manquant.`,
+      `3: La proposition d’affectation «${NBSP}Max Neu · 150 %${NBSP}» est illisible et est ignorée (format${NBSP}: nom [matricule] · 60${NBSP}%).`,
+      `4: L’état manque à la ligne 4${NBSP}; les lignes sont traitées comme cible (SOLL).`,
+      `7: Gerd figure plusieurs fois dans le pool${NBSP}; la première ligne prévaut.`,
+    ])
+    expect(text('de')[0]).toBe('5: Zustand „Geplant“ in Zeile 5 ist unbekannt (erlaubt: IST, SOLL, Entfallen, Pool 1 oder Pool 2).')
+    expect(parseSollReturnInput(csv, { locale: 'de' })).toEqual(parseSollReturnInput(csv))
+  })
+
+  it('lehnt eine Datei ohne Zeile „SOLL“ in der Sprache der Meldungen ab', () => {
+    const csv = ['Zustand;ID;Name;Titel;Standort', 'IST;P001;Anna;Leitung;FRA'].join('\n')
+    expect(parseSollReturnInput(csv, { locale: 'en' }).issues).toEqual([
+      { line: 0, message: 'The input contains no line with the state “SOLL” (target): there is no new target state to load.' },
+    ])
+    expect(parseSollReturnInput(csv, { locale: 'fr' }).issues).toEqual([
+      {
+        line: 0,
+        message: `La saisie ne contient aucune ligne à l’état «${NBSP}SOLL${NBSP}» (cible)${NBSP}: il n’y a pas de nouvelle situation cible à charger.`,
+      },
+    ])
+    expect(parseSollReturnInput('', { locale: 'en' }).issues).toEqual([{ line: 0, message: 'No data entered.' }])
+  })
+
+  it('liest ohne Spalte „Zustand“ die Eingabe wie die Schnelleingabe, auch mit der Sprache der Meldungen', () => {
+    const result = parseSollReturnInput('ID;Name;Job Title;Location\nP001;Anna;Role A;', { locale: 'en' })
+    expect(result.soll).toEqual([])
+    expect(result.issues).toEqual([{ line: 2, message: 'Location missing.' }])
   })
 })

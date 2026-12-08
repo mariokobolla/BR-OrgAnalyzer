@@ -11,7 +11,7 @@ import { DEFAULT_LOCALE, LOCALES, LOCALE_CODES, LOCALE_NAMES, LOCALE_TAGS, isLoc
 import { MESSAGES, type Messages } from './messages.ts'
 import { slideTextsFor } from './pptx/index.ts'
 import { LOCALE_STORAGE_KEY, initialLocale, loadStoredLocale, storeLocale, type LocaleStorage } from './storage.ts'
-import { DICTIONARIES, leavesOf, renderAll, type Leaf } from './testDictionaries.ts'
+import { DICTIONARIES, areaSameAsGerman, leavesOf, renderAll, type Leaf } from './testDictionaries.ts'
 
 const kindOf = (leaf: Leaf | undefined) => (leaf instanceof RegExp ? 'regexp' : typeof leaf)
 
@@ -82,7 +82,9 @@ describe('Wörterbücher: Vollständigkeit', () => {
       const identical = [...renderAll(dictionary, locale)]
         .filter(([path, { text }]) => text === reference.get(path)?.text)
         .map(([path]) => path)
-      expect(identical.filter((path) => !SAME_AS_GERMAN[locale][group].includes(path))).toEqual([])
+      // Die Bereiche der Oberfläche (`areas/`) nennen ihre Ausnahmen selbst.
+      const allowed = [...SAME_AS_GERMAN[locale][group], ...(group === 'ui' ? areaSameAsGerman(locale) : [])]
+      expect(identical.filter((path) => !allowed.includes(path))).toEqual([])
     })
   })
 })

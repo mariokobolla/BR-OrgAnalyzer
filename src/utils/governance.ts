@@ -1,4 +1,6 @@
 import type { EmployeeNode, OrgTree } from '../types.ts'
+import { TEXTS } from '../i18n/areas/governance.ts'
+import type { Locale } from '../i18n/locale.ts'
 import { isObsLocation, normalizeLocation } from './betrvg.ts'
 import { positionName } from './findingText.ts'
 import { flattenTree, indexTree } from './tree.ts'
@@ -9,6 +11,9 @@ import { flattenTree, indexTree } from './tree.ts'
  * Konflikte sind Alarme und werden in Oberfläche und Beschlussvorlage gesondert hervorgehoben, blockieren aber nichts.
  * Auch dafür gilt: keine Klarnamen der Gesellschaften und kein voller Vertragstitel, nur die Bezeichnungen und Ziffern
  * unten. Die Prüfung gegen die bankinterne Kompetenzordnung steht in governanceCheck.ts.
+ *
+ * Die Texte stehen in `i18n/areas/governance.ts`. Die deutschen Konstanten unten gehören zur Beschlussvorlage und bleiben
+ * unverändert; die Oberfläche liest dieselben Texte über die Funktionen `obs…` in ihrer Sprache.
  */
 
 /** Konflikte mit der Konzern-Regelungsabrede (Bank SE / Service-Gesellschaft OBS), siehe `analyzeObsConflicts`. */
@@ -26,23 +31,37 @@ export interface ObsConflict {
   source: string
 }
 
-/** Kurzbezeichnung der Regelungsabrede in Fundstellen und Alarmtexten (bewusst ohne Klarnamen und vollen Titel). */
-const OBS_AGREEMENT = 'Konzern-Regelungsabrede (Matrix- und Weisungsverbot)'
+const GERMAN = TEXTS.de.obs
 
-/** Fundstellen der Regeln in der Konzern-Regelungsabrede. */
-export const OBS_SOURCES: Readonly<Record<ObsRule, string>> = {
-  OBS_EINGLIEDERUNG: `${OBS_AGREEMENT}, Ziff. 1 b)`,
-  OBS_WEISUNGSLINIE: `${OBS_AGREEMENT}, Ziff. 1 a)`,
-}
+/** Fundstellen der Regeln in der Konzern-Regelungsabrede (deutsch, mit Kurzbezeichnung der Abrede). */
+export const OBS_SOURCES: Readonly<Record<ObsRule, string>> = GERMAN.sources
 
 /** Bezeichnung des Konflikts in Zusammenfassung, Live-Erkennung und Beschlussvorlage. */
-export const OBS_CONFLICT_LABEL = 'Regelungsabrede-Konflikt (OBS Saarbrücken)'
+export const OBS_CONFLICT_LABEL = GERMAN.conflictLabel
 
 /** Titel und Text des Warnkastens, den Oberfläche und Beschlussvorlage bei einem OBS-Konflikt zeigen. */
-export const OBS_NOTICE_TITLE = 'Rechtlicher Sonderprüfhinweis'
-export const OBS_NOTICE_TEXT =
-  `Konflikt mit der ${OBS_AGREEMENT} zwischen Bank SE und Service-Gesellschaft (OBS, Saarbrücken). Das Gremium muss ` +
-  'die Trennung der Gesellschaften und das Matrixverbot gem. Ziff. 1 der Vereinbarung einfordern.'
+export const OBS_NOTICE_TITLE = GERMAN.noticeTitle
+export const OBS_NOTICE_TEXT = GERMAN.noticeText
+
+/** `OBS_SOURCES` in der Sprache der Oberfläche. */
+export function obsSources(locale: Locale = 'de'): Readonly<Record<ObsRule, string>> {
+  return TEXTS[locale].obs.sources
+}
+
+/** `OBS_CONFLICT_LABEL` in der Sprache der Oberfläche. */
+export function obsConflictLabel(locale: Locale = 'de'): string {
+  return TEXTS[locale].obs.conflictLabel
+}
+
+/** `OBS_NOTICE_TITLE` in der Sprache der Oberfläche. */
+export function obsNoticeTitle(locale: Locale = 'de'): string {
+  return TEXTS[locale].obs.noticeTitle
+}
+
+/** `OBS_NOTICE_TEXT` in der Sprache der Oberfläche. */
+export function obsNoticeText(locale: Locale = 'de'): string {
+  return TEXTS[locale].obs.noticeText
+}
 
 /** Standort für extern geführte Stellen ohne nähere Angabe; solche Stellen zählen nicht als Stelle der Bank. */
 const EXTERNAL_LOCATION = 'EXT'
@@ -63,24 +82,26 @@ function isBankPosition(node: EmployeeNode): boolean {
  * - Ziff. 1 b): Stelle der OBS im Organigramm der Bank SE (`OBS_EINGLIEDERUNG`, eine Meldung je Stelle)
  * - Ziff. 1 a): Berichtslinie zwischen einer Stelle der Bank und einer OBS-Stelle in beide Richtungen
  *   (`OBS_WEISUNGSLINIE`, eine Meldung je Linie, Führungskraft zuerst)
+ *
+ * `locale` bestimmt die Sprache von Titel, Alarmtext und Fundstelle (Oberfläche); die Beschlussvorlage ruft die Prüfung
+ * ohne Angabe auf und erhält stets Deutsch.
  */
-export function analyzeObsConflicts(newTree: OrgTree): ObsConflict[] {
+export function analyzeObsConflicts(newTree: OrgTree, locale: Locale = 'de'): ObsConflict[] {
   const nodes = flattenTree(newTree)
   const byId = indexTree(newTree)
   const conflicts: ObsConflict[] = []
+  const texts = TEXTS[locale].obs
 
   for (const node of nodes) {
     if (!isObsLocation(node.location)) continue
+    const name = positionName(node, locale)
     conflicts.push({
       rule: 'OBS_EINGLIEDERUNG',
       nodeIds: [node.id],
       brRelevant: true,
-      title: `${positionName(node)}: Eingliederung in das Organigramm der Bank SE`,
-      text:
-        '🚨 Unzulässige gesellschaftsübergreifende Eingliederung: Stelle ' +
-        `${positionName(node)} aus Saarbrücken (OBS) darf nicht im Organigramm der Bank SE abgebildet werden ` +
-        `[Ziff. 1 b) ${OBS_AGREEMENT}].`,
-      source: OBS_SOURCES.OBS_EINGLIEDERUNG,
+      title: texts.integrationTitle(name),
+      text: texts.integrationText(name),
+      source: texts.sources.OBS_EINGLIEDERUNG,
     })
   }
 
@@ -94,13 +115,9 @@ export function analyzeObsConflicts(newTree: OrgTree): ObsConflict[] {
       rule: 'OBS_WEISUNGSLINIE',
       nodeIds: [manager.id, node.id],
       brRelevant: true,
-      title: `Berichtslinie ${manager.id} → ${node.id}`,
-      text:
-        '🚨 Verstoß gegen Weisungsverbot / Matrixverbot: Berichtslinie zwischen ' +
-        `${manager.id} (${normalizeLocation(manager.location)}) und ${node.id} (${normalizeLocation(node.location)}) ` +
-        'unzulässig. Es existiert keine Matrixorganisation; fachliche und disziplinarische Weisungen sind ' +
-        `gesellschaftsfremd unzulässig [Ziff. 1 a) ${OBS_AGREEMENT}].`,
-      source: OBS_SOURCES.OBS_WEISUNGSLINIE,
+      title: texts.lineTitle(manager.id, node.id),
+      text: texts.lineText(manager.id, normalizeLocation(manager.location), node.id, normalizeLocation(node.location)),
+      source: texts.sources.OBS_WEISUNGSLINIE,
     })
   }
 

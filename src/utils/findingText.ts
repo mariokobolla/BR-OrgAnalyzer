@@ -1,12 +1,18 @@
-import type { DiffFinding, EmployeeNode, FindingKind, PoolFinding, PoolPerson } from '../types.ts'
-import { LOCATION_LABELS, MAX_DIRECT_REPORTS, displayName, isStaffReduction, isVacant } from './betrvg.ts'
-import { formatFte, formatPercent } from './fte.ts'
+import type { DiffFinding, EmployeeNode, ExternalStaffFinding, FindingKind, PoolFinding, PoolPerson } from '../types.ts'
+import { TEXTS } from '../i18n/areas/findings.ts'
+import { formatFteFor, formatPercentFor } from '../i18n/format.ts'
+import type { Locale } from '../i18n/locale.ts'
+import { MAX_DIRECT_REPORTS, displayName, isStaffReduction, isVacant } from './betrvg.ts'
 import { occupancyOf } from './occupancy.ts'
-import { TRANSFER_CONSENT_LABELS, type ReleaseMode } from './pool.ts'
+import type { ReleaseMode } from './pool.ts'
 
 export type NodeIndex = ReadonlyMap<string, EmployeeNode>
 
-/** Deutsche Texte zu einem Prüfpunkt, gemeinsam genutzt von Oberfläche und Beschlussvorlage. */
+/**
+ * Texte zu einem Prüfpunkt, gemeinsam genutzt von Oberfläche und Beschlussvorlage. Die Beschlussvorlage nutzt immer die
+ * deutsche Fassung (Standard); die Oberfläche zeigt den Text in der gewählten Sprache. Alle Wortlaute stehen im
+ * Wörterbuchbereich `findings` (`src/i18n/areas/findings.ts`).
+ */
 export interface FindingText {
   /** Bezeichnung der Maßnahme, z. B. 'Versetzung' */
   measure: string
@@ -22,26 +28,30 @@ export interface FindingText {
   assessment: string
 }
 
-export function nodeLabel(node: EmployeeNode): string {
+export function nodeLabel(node: EmployeeNode, locale: Locale = 'de'): string {
   const title = node.title.trim()
-  if (isVacant(node)) return `${node.id} ${title || 'Stelle'} (vakant)`
+  const labels = TEXTS[locale].labels
+  if (isVacant(node)) return `${node.id} ${title || labels.position} (${labels.vacant})`
   return title ? `${node.id} ${displayName(node)} (${title})` : `${node.id} ${displayName(node)}`
 }
 
 /** „P007 Gregor Exempel“ bzw. „P009 (vakant)“: Stelle mit Person, aber ohne Bezeichnung, für die Meldungen der Prüfungen. */
-export function positionName(node: EmployeeNode): string {
-  return isVacant(node) ? `${node.id} (vakant)` : `${node.id} ${displayName(node)}`
+export function positionName(node: EmployeeNode, locale: Locale = 'de'): string {
+  return isVacant(node) ? `${node.id} (${TEXTS[locale].labels.vacant})` : `${node.id} ${displayName(node)}`
 }
 
-/** Name der Person mit Personalnummer, z. B. „Emil Probe [b10003]“; ohne Namen nur die Personalnummer, bei Vakanz leer. */
-export function personLabel(node: EmployeeNode): string {
+/**
+ * Name der Person mit Personalnummer, z. B. „Emil Probe [b10003]“; ohne Namen nur die Personalnummer, bei Vakanz leer.
+ * Die Angabe ist Nutzerdaten und wird nicht übersetzt; `_locale` steht nur für die einheitliche Aufrufform der Hilfsfunktionen.
+ */
+export function personLabel(node: EmployeeNode, _locale?: Locale): string {
   const name = displayName(node)
   return node.personnelNumber && node.name.trim() !== '' ? `${name} [${node.personnelNumber}]` : name
 }
 
 /** Stelle mit Person und Personalnummer für Auswahllisten, z. B. „P005 Emil Probe [b10003] (Sachbearbeiter)“. */
-export function nodeLabelWithNumber(node: EmployeeNode): string {
-  if (isVacant(node)) return nodeLabel(node)
+export function nodeLabelWithNumber(node: EmployeeNode, locale: Locale = 'de'): string {
+  if (isVacant(node)) return nodeLabel(node, locale)
   const title = node.title.trim()
   return title ? `${node.id} ${personLabel(node)} (${title})` : `${node.id} ${personLabel(node)}`
 }
@@ -61,34 +71,42 @@ export function poolFindingLabel(finding: PoolFinding): string {
 }
 
 /** Bisherige Stelle einer Person im Pool, z. B. „P005 Sachbearbeiter, Grade 9, FRA“. */
-export function formerPositionLabel(person: {
-  oldNodeId: string
-  oldTitle: string
-  oldGrade: number | null
-  oldLocation: string
-}): string {
-  const position = [person.oldNodeId, person.oldTitle.trim() || 'ohne Bezeichnung'].filter(Boolean).join(' ')
-  return `${position}, ${formatGrade(person.oldGrade)}, ${person.oldLocation || 'ohne Standort'}`
+export function formerPositionLabel(
+  person: {
+    oldNodeId: string
+    oldTitle: string
+    oldGrade: number | null
+    oldLocation: string
+  },
+  locale: Locale = 'de',
+): string {
+  const labels = TEXTS[locale].labels
+  const position = [person.oldNodeId, person.oldTitle.trim() || labels.untitled].filter(Boolean).join(' ')
+  return `${position}, ${formatGrade(person.oldGrade, locale)}, ${person.oldLocation || labels.noLocation}`
 }
 
-export function managerLabel(managerId: string | null, index: NodeIndex): string {
-  if (managerId === null) return 'keine (oberste Ebene)'
+export function managerLabel(managerId: string | null, index: NodeIndex, locale: Locale = 'de'): string {
+  if (managerId === null) return TEXTS[locale].labels.noManager
   const manager = index.get(managerId)
-  return manager ? nodeLabel(manager) : managerId
+  return manager ? nodeLabel(manager, locale) : managerId
 }
 
-export function formatLocation(code: string): string {
-  if (!code) return 'ohne Angabe'
-  const label = LOCATION_LABELS[code]
+export function formatLocation(code: string, locale: Locale = 'de'): string {
+  const labels = TEXTS[locale].labels
+  if (!code) return labels.notSpecified
+  const names: Readonly<Record<string, string>> = labels.locations
+  const label = Object.hasOwn(names, code) ? names[code] : undefined
   return label ? `${label} (${code})` : code
 }
 
-export function formatGrade(grade: number | null): string {
-  return grade === null ? 'ohne Eingruppierung' : `Grade ${grade}`
+export function formatGrade(grade: number | null, locale: Locale = 'de'): string {
+  const labels = TEXTS[locale].labels
+  return grade === null ? labels.ungraded : labels.grade(grade)
 }
 
-export function shortGrade(grade: number | null): string {
-  return grade === null ? 'ohne' : `G${grade}`
+export function shortGrade(grade: number | null, locale: Locale = 'de'): string {
+  const labels = TEXTS[locale].labels
+  return grade === null ? labels.shortUngraded : labels.shortGrade(grade)
 }
 
 /** Bestimmt bei mehreren Prüfpunkten einer Stelle, welcher die Kachelfarbe vorgibt (Oberfläche und PowerPoint-Export). */
@@ -105,119 +123,75 @@ export const TILE_PRIORITY: readonly FindingKind[] = [
   'FUEHRUNGSSPANNE',
 ]
 
-function formatStatus(isInternal: boolean): string {
-  return isInternal ? 'intern' : 'extern'
+/** Prozent in der Schreibweise der Sprache; im Französischen mit geschütztem Leerzeichen vor dem Prozentzeichen. */
+function formatPercentText(value: number, locale: Locale): string {
+  const text = formatPercentFor(value, locale)
+  return locale === 'fr' ? text.replace(' ', '\u00A0') : text
 }
 
-const VACANCY_ASSESSMENT =
-  'Zu besetzender Arbeitsplatz: Der Betriebsrat kann die interne Ausschreibung verlangen (§ 93 BetrVG). ' +
-  'Unterbleibt eine erforderliche Ausschreibung, kann er die Zustimmung zur Besetzung verweigern (§ 99 Abs. 2 Nr. 5 BetrVG).'
-
-const PART_VACANCY_ASSESSMENT =
-  'Zu besetzender Stellenanteil: Der Betriebsrat kann die interne Ausschreibung verlangen (§ 93 BetrVG), auch als ' +
-  'Teilzeitarbeitsplatz (§ 7 Abs. 1 TzBfG). Teilzeitbeschäftigte, die ihre Arbeitszeit verlängern wollen, sind bei gleicher ' +
-  'Eignung bevorzugt zu berücksichtigen (§ 9 TzBfG) und über entsprechende freie Arbeitsplätze zu informieren (§ 7 Abs. 2 ' +
-  'TzBfG). Unterbleibt eine erforderliche Ausschreibung, kann der Betriebsrat die Zustimmung zur Besetzung verweigern ' +
-  '(§ 99 Abs. 2 Nr. 5 BetrVG).'
-
-const WORKING_TIME_ASSESSMENT =
-  'Geänderter Arbeitszeitanteil: Eine dauerhafte Änderung von Dauer oder Lage der Arbeitszeit setzt in der Regel das ' +
-  'Einverständnis der Person (Änderungsvertrag) oder eine Änderungskündigung voraus (Anhörung nach § 102 BetrVG). Je nach ' +
-  'Umfang kann sie als Einstellung oder Versetzung zustimmungspflichtig sein (§ 99 BetrVG); die Lage der Arbeitszeit ' +
-  'unterliegt der Mitbestimmung (§ 87 Abs. 1 Nr. 2 BetrVG). Im Einzelfall rechtlich würdigen.'
-
-/** Anteil als Prozent und FTE, z. B. „40 % (0,4 FTE)“. */
-function formatShare(fte: number): string {
-  return `${formatPercent(fte)} (${formatFte(fte)} FTE)`
+/** Anteil als Prozent und FTE, z. B. „40 % (0,4 FTE)“ bzw. „40% (0.4 FTE)“. */
+function formatShare(fte: number, locale: Locale): string {
+  return TEXTS[locale].share(formatPercentText(fte, locale), formatFteFor(fte, locale))
 }
 
 /** Besetzung einer Stelle in Worten, z. B. „Laura Hoffmann: 60 % von 100 % besetzt, 40 % offen“. */
-function occupationLabel(node: EmployeeNode): string {
+function occupationLabel(node: EmployeeNode, locale: Locale): string {
+  const t = TEXTS[locale]
   const { headcount, capacity, occupiedFte, remainingFte } = occupancyOf(node)
-  if (headcount === 0) return 'vakant'
-  const open = remainingFte > 0 ? `, ${formatPercent(remainingFte)} offen` : ''
-  return `${displayName(node)}: ${formatPercent(occupiedFte)} von ${formatPercent(capacity)} besetzt${open}`
+  if (headcount === 0) return t.states.vacant
+  const occupied = formatPercentText(occupiedFte, locale)
+  const total = formatPercentText(capacity, locale)
+  return remainingFte > 0
+    ? t.occupation.filledOpen(displayName(node), occupied, total, formatPercentText(remainingFte, locale))
+    : t.occupation.filled(displayName(node), occupied, total)
 }
-
-const ARRIVAL_NOTICE =
-  'Die Person ist im IST nicht auf dieser Stelle geführt: Einstellung – oder, wenn sie aus einem anderen, nicht erfassten ' +
-  'Bereich des Unternehmens kommt, Versetzung (§ 95 Abs. 3 BetrVG). Beides ist zustimmungspflichtig nach § 99 BetrVG. ' +
-  'Der Arbeitgeber muss den Betriebsrat vorab unterrichten, die Bewerbungsunterlagen vorlegen sowie den vorgesehenen ' +
-  'Arbeitsplatz und die Eingruppierung mitteilen (§ 99 Abs. 1 BetrVG).'
-
-const ARRIVAL_EXTERNAL_NOTICE =
-  'Eingliederung einer externen Person, die im IST nicht auf dieser Stelle geführt ist: Auch ohne Arbeitsvertrag mit dem ' +
-  'Unternehmen kann das eine Einstellung i. S. d. § 99 Abs. 1 BetrVG sein (bei Arbeitnehmerüberlassung § 14 Abs. 3 AÜG). ' +
-  'Vertragsgrundlage klären und den Prüfhinweis Fremdpersonal (§ 92, § 80 Abs. 2 BetrVG) beachten.'
-
-const ARRIVAL_POSTING =
-  ' Zusätzlich prüfen, ob die Stelle intern ausgeschrieben wurde (§ 93 BetrVG); unterbleibt eine erforderliche ' +
-  'Ausschreibung, kann die Zustimmung verweigert werden (§ 99 Abs. 2 Nr. 5 BetrVG).'
 
 /** Bei einer Einstellung gehört die Eingruppierung zur Maßnahme: Der Betriebsrat prüft sie mit (§ 99 Abs. 1 BetrVG). */
-function arrivalRegrading(grade: number | null): string {
-  return grade === null
-    ? ' Für die Stelle ist keine Eingruppierung erfasst (z. B. AT-Stelle): die vorgesehene Eingruppierung bzw. Einstufung ' +
-        'mitteilen lassen.'
-    : ` Die Eingruppierung (${formatGrade(grade)}) ist Teil der Maßnahme: Stellenbeschreibung und Vergleich mit ` +
-        'gleichwertigen Stellen heranziehen und die zutreffende Einreihung in die Vergütungsordnung prüfen.'
+function arrivalRegrading(grade: number | null, locale: Locale): string {
+  const t = TEXTS[locale].arrival
+  return grade === null ? t.regradingMissing : t.regrading(formatGrade(grade, locale))
 }
 
-const EXTERNAL_STAFF_ASSESSMENT =
-  'Beschäftigung einer Person ohne Arbeitsverhältnis zum Arbeitgeber: Der Betriebsrat ist darüber zu unterrichten ' +
-  'und kann sich die zugrunde liegenden Verträge vorlegen lassen (§ 80 Abs. 2 BetrVG). Auswirkungen auf Personalbedarf ' +
-  'und Personalplanung beraten (§ 92 BetrVG). Vertragsgrundlage klären: Bei Arbeitnehmerüberlassung ist der Betriebsrat ' +
-  'vor der Übernahme nach § 99 BetrVG zu beteiligen (§ 14 Abs. 3 AÜG); bei Werk- oder Dienstverträgen auf verdeckte ' +
-  'Arbeitnehmerüberlassung und Scheinselbstständigkeit achten.'
-
-const EXTERNAL_REPLACEMENT_NOTE =
-  ' Wird Eigenpersonal ersetzt, Alternativen zur Vergabe von Arbeit an Dritte vorschlagen (Beschäftigungssicherung, § 92a BetrVG).'
-
-const INQUIRY_ASSESSMENT =
-  'Verbleibsanfrage: Beim Arbeitgeber erfragen, wo die Person künftig beschäftigt wird – Versetzung auf eine freie Stelle ' +
-  '(Zustimmung nach § 99 BetrVG), Kündigung (Anhörung nach § 102 BetrVG) oder sonstige Beendigung. Die Person zählt beim ' +
-  'Personalabbau mit; wird der Schwellenwert erreicht, eine Betriebsänderung prüfen (§§ 111 ff. BetrVG).'
-
-const POOL_ASSESSMENT =
-  'Person ohne Planstelle, Verbleib ungeklärt: Beim Arbeitgeber erfragen, wo die Person künftig beschäftigt wird – ' +
-  'Versetzung auf eine freie Stelle (Zustimmung nach § 99 BetrVG), Kündigung (Anhörung nach § 102 BetrVG; der ' +
-  'Betriebsrat kann widersprechen, wenn eine Weiterbeschäftigung auf einem anderen Arbeitsplatz möglich ist, ' +
-  '§ 102 Abs. 3 Nr. 3 BetrVG, § 1 Abs. 2 KSchG) oder sonstige Beendigung. Die Person zählt beim Personalabbau mit; ' +
-  'wird der Schwellenwert erreicht, eine Betriebsänderung prüfen (§§ 111 ff. BetrVG).'
-
-const POOL_EXTERNAL_ASSESSMENT =
-  'Externe Person ohne Planstelle: Ihr Einsatz endet bzw. ist ungeklärt. Auswirkungen auf die Personalplanung prüfen ' +
-  '(§ 92 BetrVG) und sich über den Fremdpersonaleinsatz unterrichten lassen (§ 80 Abs. 2 BetrVG). Externe zählen ' +
-  'nicht beim Personalabbau.'
-
-const POOL_TRANSFER_ASSESSMENT =
-  'Person ohne Planstelle im SOLL, Übergang im Betriebsübergang vorgesehen (§ 613a BGB): Der Arbeitgeber muss die ' +
-  'Beschäftigten vor dem Übergang unterrichten (§ 613a Abs. 5 BGB); sie können dem Übergang widersprechen (§ 613a ' +
-  'Abs. 6 BGB). Ein Übergang ist kein Personalabbau und zählt nicht als Verbleibsanfrage; ob eine Betriebsänderung ' +
-  'vorliegt (Spaltung, § 111 BetrVG), prüfen.'
-
-const POOL_OBJECTION_ASSESSMENT =
-  'Die Person hat dem Übergang ihres Arbeitsverhältnisses widersprochen (§ 613a Abs. 6 BGB): Das Arbeitsverhältnis geht ' +
-  'nicht über und besteht beim Alt-Arbeitgeber fort.'
-
 /** Bewertung einer Person im Pool; ein Hinweis zum Grund (z. B. aus der TOM-Planung) steht vorn. */
-function poolAssessment(finding: PoolFinding): string {
-  const base = finding.transfer ? POOL_TRANSFER_ASSESSMENT : finding.isInternal ? POOL_ASSESSMENT : POOL_EXTERNAL_ASSESSMENT
-  const text = finding.objected613a && !finding.transfer ? `${POOL_OBJECTION_ASSESSMENT} ${base}` : base
+function poolAssessment(finding: PoolFinding, locale: Locale): string {
+  const t = TEXTS[locale].pool
+  const base = finding.transfer ? t.transferAssessment : finding.isInternal ? t.assessment : t.externalAssessment
+  const text = finding.objected613a && !finding.transfer ? `${t.objectionAssessment} ${base}` : base
   return finding.note ? `${finding.note} ${text}` : text
 }
 
 /** Stand der Person in Pool 2 für den Zustand „nach der Planung“: Zustimmung (sofern nicht offen) und Zielstelle. */
-function transferDetails(finding: PoolFinding): string {
-  const consent = finding.transferConsent && finding.transferConsent !== 'pending' ? TRANSFER_CONSENT_LABELS[finding.transferConsent] : ''
-  const target = finding.suggestedTargetId ? `Zielstelle ${finding.suggestedTargetId}` : ''
+function transferDetails(finding: PoolFinding, locale: Locale): string {
+  const t = TEXTS[locale].pool
+  const consent = finding.transferConsent && finding.transferConsent !== 'pending' ? t.consent[finding.transferConsent] : ''
+  const target = finding.suggestedTargetId ? t.targetPosition(finding.suggestedTargetId) : ''
   const parts = [consent, target].filter(Boolean)
   return parts.length === 0 ? '' : ` (${parts.join(', ')})`
 }
 
-const POOL_DEPARTURE_ASSESSMENT =
-  'Die bisherige Besetzung ist ohne Planstelle im Mitarbeiter-Pool geführt. Die Verbleibsanfrage und die Zählung beim ' +
-  'Personalabbau stehen beim Eintrag der Person im Pool.'
+/** Auslöser und bisheriger Zustand einer externen Besetzung, je nachdem, wie sie zustande kommt. */
+function externalOrigin(finding: ExternalStaffFinding, locale: Locale): { reason: string; before: string } {
+  const t = TEXTS[locale]
+  const { previousPersonName } = finding
+  switch (finding.origin) {
+    case 'NEU':
+      return { reason: t.external.reasonNew, before: t.states.absent }
+    case 'VAKANZ_BESETZT':
+      return { reason: t.external.reasonVacancyFilled, before: t.states.vacant }
+    case 'EIGENPERSONAL_ERSETZT':
+      return {
+        reason: t.external.reasonOwnStaffReplaced(previousPersonName),
+        before: t.states.filledInternally(previousPersonName),
+      }
+    case 'EXTERNE_ERSETZT':
+      return {
+        reason: t.external.reasonExternalReplaced(previousPersonName),
+        before: t.states.filledExternally(previousPersonName),
+      }
+    case 'STATUSWECHSEL':
+      return { reason: t.external.reasonStatusChange, before: t.external.beforeStatusChange }
+  }
+}
 
 /** Person, für die ein Befund bei einer Stelle mit mehreren Personen (n:1) gilt; sonst leer. */
 export function findingPerson(finding: DiffFinding): string {
@@ -239,313 +213,300 @@ export function findingPerson(finding: DiffFinding): string {
 /**
  * @param oldById Stellen des IST-Zustands
  * @param newById Stellen des SOLL-Zustands
+ * @param locale Sprache der Texte; die Beschlussvorlage nutzt immer Deutsch (Standard)
  */
-export function describeFinding(finding: DiffFinding, oldById: NodeIndex, newById: NodeIndex): FindingText {
-  const text = describeKind(finding, oldById, newById)
+export function describeFinding(
+  finding: DiffFinding,
+  oldById: NodeIndex,
+  newById: NodeIndex,
+  locale: Locale = 'de',
+): FindingText {
+  const text = describeKind(finding, oldById, newById, locale)
   const person = finding.kind === 'ZUGANG_99' ? '' : findingPerson(finding)
-  return person ? { ...text, badge: `${person}: ${text.badge}`, reason: `${person}: ${text.reason}` } : text
+  if (!person) return text
+  const { withPerson } = TEXTS[locale]
+  return { ...text, badge: withPerson(person, text.badge), reason: withPerson(person, text.reason) }
 }
 
-function describeKind(finding: DiffFinding, oldById: NodeIndex, newById: NodeIndex): FindingText {
+function describeKind(finding: DiffFinding, oldById: NodeIndex, newById: NodeIndex, locale: Locale): FindingText {
+  const t = TEXTS[locale]
   switch (finding.kind) {
     case 'VERSETZUNG_99': {
+      const transfer = t.transfer
       const badge: string[] = []
       const reason: string[] = []
       const before: string[] = []
       const after: string[] = []
-      const oldDepartment = finding.oldDepartment || 'ohne Angabe'
-      const newDepartment = finding.newDepartment || 'ohne Angabe'
+      const notSpecified = t.labels.notSpecified
+      const oldDepartment = finding.oldDepartment || notSpecified
+      const newDepartment = finding.newDepartment || notSpecified
       for (const transferReason of finding.reasons) {
         if (transferReason === 'STELLEN_WECHSEL') {
+          const change = transfer.positionChange
           const from = finding.fromNodeId ? oldById.get(finding.fromNodeId) : undefined
           const to = newById.get(finding.nodeId)
-          badge.push(`Stellenwechsel von ${finding.fromNodeId ?? 'anderer Stelle'}`)
-          reason.push(`Wechsel auf eine andere Stelle (bisher ${finding.fromNodeId ?? 'unbekannt'})`)
-          before.push(`Stelle: ${from ? nodeLabel(from) : (finding.fromNodeId ?? 'unbekannt')}`)
-          after.push(`Stelle: ${to ? nodeLabel(to) : finding.nodeId}`)
+          badge.push(change.badge(finding.fromNodeId ?? change.otherPosition))
+          reason.push(change.reason(finding.fromNodeId ?? t.states.unknown))
+          before.push(change.position(from ? nodeLabel(from, locale) : (finding.fromNodeId ?? t.states.unknown)))
+          after.push(change.position(to ? nodeLabel(to, locale) : finding.nodeId))
         } else if (transferReason === 'MANAGER_WECHSEL') {
-          badge.push(
-            finding.newManagerId ? `neue Führungskraft ${finding.newManagerId}` : 'künftig ohne Führungskraft',
-          )
-          reason.push('Disziplinarischer Führungswechsel')
-          before.push(`Führungskraft: ${managerLabel(finding.oldManagerId, oldById)}`)
-          after.push(`Führungskraft: ${managerLabel(finding.newManagerId, newById)}`)
+          const change = transfer.managerChange
+          badge.push(finding.newManagerId ? change.badge(finding.newManagerId) : change.badgeNone)
+          reason.push(change.reason)
+          before.push(change.manager(managerLabel(finding.oldManagerId, oldById, locale)))
+          after.push(change.manager(managerLabel(finding.newManagerId, newById, locale)))
         } else if (transferReason === 'ABTEILUNGS_WECHSEL') {
-          badge.push(`Abteilung ${newDepartment}`)
-          reason.push(`Wechsel der Abteilung/Einheit (${oldDepartment} → ${newDepartment})`)
-          before.push(`Abteilung: ${oldDepartment}`)
-          after.push(`Abteilung: ${newDepartment}`)
+          const change = transfer.departmentChange
+          badge.push(change.badge(newDepartment))
+          reason.push(change.reason(oldDepartment, newDepartment))
+          before.push(change.department(oldDepartment))
+          after.push(change.department(newDepartment))
         } else {
-          badge.push(`Standort ${finding.newLocation || 'ohne Angabe'}`)
-          reason.push(
-            `Standortwechsel (${finding.oldLocation || 'ohne Angabe'} → ${finding.newLocation || 'ohne Angabe'})`,
-          )
-          before.push(`Standort: ${formatLocation(finding.oldLocation)}`)
-          after.push(`Standort: ${formatLocation(finding.newLocation)}`)
+          const change = transfer.locationChange
+          badge.push(change.badge(finding.newLocation || notSpecified))
+          reason.push(change.reason(finding.oldLocation || notSpecified, finding.newLocation || notSpecified))
+          before.push(change.location(formatLocation(finding.oldLocation, locale)))
+          after.push(change.location(formatLocation(finding.newLocation, locale)))
         }
       }
       return {
-        measure: 'Versetzung',
-        badge: `§ 99 Versetzung: ${badge.join(' · ')}`,
+        measure: transfer.measure,
+        badge: transfer.badge(badge.join(' · ')),
         reason: reason.join(' + '),
-        before: before.join('; '),
-        after: after.join('; '),
-        assessment: finding.reasons.includes('STELLEN_WECHSEL')
-          ? 'Wechsel der Person auf eine andere Stelle: Indiz für eine Versetzung i. S. d. § 95 Abs. 3 BetrVG, ' +
-            'zustimmungspflichtig nach § 99 BetrVG. Bei einer neu geschaffenen oder bisher unbesetzten Stelle ' +
-            'zusätzlich prüfen, ob sie intern ausgeschrieben wurde (§ 93 BetrVG, § 99 Abs. 2 Nr. 5 BetrVG).'
-          : 'Indiz für eine Versetzung i. S. d. § 95 Abs. 3 BetrVG: Zuweisung eines anderen Arbeitsbereichs für ' +
-            'voraussichtlich mehr als einen Monat oder mit erheblich geänderten Arbeitsumständen. ' +
-            'In diesem Fall zustimmungspflichtig nach § 99 BetrVG.',
+        before: before.join(t.stateSeparator),
+        after: after.join(t.stateSeparator),
+        assessment: finding.reasons.includes('STELLEN_WECHSEL') ? transfer.positionAssessment : transfer.assessment,
       }
     }
 
     case 'HOEHERGRUPPIERUNG':
     case 'RUECKGRUPPIERUNG':
     case 'EINGRUPPIERUNG': {
-      const undirected = finding.kind === 'EINGRUPPIERUNG'
-      const measure = undirected
-        ? 'Ein-/Umgruppierung'
-        : finding.kind === 'HOEHERGRUPPIERUNG'
-          ? 'Höhergruppierung'
-          : 'Rückgruppierung'
+      const regrade = t.regrade
       return {
-        measure,
-        badge: `${undirected ? 'Eingruppierung geändert' : measure}: ${shortGrade(finding.oldGrade)} → ${shortGrade(finding.newGrade)}`,
-        reason: `${formatGrade(finding.oldGrade)} → ${formatGrade(finding.newGrade)}`,
-        before: formatGrade(finding.oldGrade),
-        after: formatGrade(finding.newGrade),
-        assessment:
-          `${undirected ? 'Ein- bzw. Umgruppierung' : 'Umgruppierung'} i. S. d. § 99 Abs. 1 BetrVG. ` +
-          'Zu prüfen ist die zutreffende Einreihung in die geltende Vergütungsordnung (Mitbeurteilungsrecht des Betriebsrats).',
+        measure: regrade.measures[finding.kind],
+        badge: regrade.badge(
+          regrade.badgeLabels[finding.kind],
+          shortGrade(finding.oldGrade, locale),
+          shortGrade(finding.newGrade, locale),
+        ),
+        reason: `${formatGrade(finding.oldGrade, locale)} → ${formatGrade(finding.newGrade, locale)}`,
+        before: formatGrade(finding.oldGrade, locale),
+        after: formatGrade(finding.newGrade, locale),
+        assessment: finding.kind === 'EINGRUPPIERUNG' ? regrade.assessmentUndirected : regrade.assessmentDirected,
       }
     }
 
-    case 'NEUE_STELLE_93':
+    case 'NEUE_STELLE_93': {
+      const vacancy = t.vacancy
       if (finding.origin === 'NEU') {
         return {
-          measure: 'Neue Stelle (unbesetzt)',
-          badge: 'Neue Stelle – Ausschreibung § 93 prüfen',
-          reason: 'Neu geschaffene Stelle ohne Besetzung',
-          before: 'nicht vorhanden',
-          after: 'vakant',
-          assessment: VACANCY_ASSESSMENT,
+          measure: vacancy.new.measure,
+          badge: vacancy.new.badge,
+          reason: vacancy.new.reason,
+          before: t.states.absent,
+          after: t.states.vacant,
+          assessment: vacancy.assessment,
         }
       }
       if (finding.origin === 'TEILVAKANZ') {
+        const partVacancy = vacancy.partVacancy
         const old = oldById.get(finding.nodeId)
         const node = newById.get(finding.nodeId)
-        const share = formatShare(finding.openFte ?? 0)
+        const share = formatShare(finding.openFte ?? 0, locale)
         return {
-          measure: 'Teilvakanz (freier Stellenanteil)',
-          badge: `Teilvakanz ${share} – Ausschreibung § 93 / Aufstockung § 9 TzBfG prüfen`,
+          measure: partVacancy.measure,
+          badge: partVacancy.badge(share),
           reason: finding.previousPersonName
-            ? `Freier Stellenanteil von ${share} auf der weiterhin besetzten Stelle (frei geworden durch den Weggang von ${finding.previousPersonName})`
-            : `Freier Stellenanteil von ${share} auf der weiterhin besetzten Stelle`,
-          before: old ? occupationLabel(old) : 'nicht vorhanden',
-          after: node ? occupationLabel(node) : 'teilweise besetzt',
-          assessment: PART_VACANCY_ASSESSMENT,
+            ? partVacancy.reasonDeparted(share, finding.previousPersonName)
+            : partVacancy.reason(share),
+          before: old ? occupationLabel(old, locale) : t.states.absent,
+          after: node ? occupationLabel(node, locale) : partVacancy.partlyFilled,
+          assessment: partVacancy.assessment,
         }
       }
       if (finding.origin === 'FREI_GEWORDEN') {
+        const freed = vacancy.freed
         return {
-          measure: 'Stelle wird frei',
-          badge: 'Wird vakant – Ausschreibung § 93 prüfen',
+          measure: freed.measure,
+          badge: freed.badge,
           reason: finding.movedToNodeId
-            ? `Bisherige Besetzung (${finding.previousPersonName}) wechselt auf ${finding.movedToNodeId}`
+            ? freed.reasonMoved(finding.previousPersonName, finding.movedToNodeId)
             : finding.personInPool
-              ? `Bisherige Besetzung (${finding.previousPersonName}) wechselt in den Mitarbeiter-Pool`
-              : `Bisherige Besetzung (${finding.previousPersonName}) entfällt`,
-          before: `besetzt mit ${finding.previousPersonName}`,
-          after: 'vakant',
-          assessment: VACANCY_ASSESSMENT,
+              ? freed.reasonPool(finding.previousPersonName)
+              : freed.reasonEnds(finding.previousPersonName),
+          before: t.states.filledBy(finding.previousPersonName),
+          after: t.states.vacant,
+          assessment: vacancy.assessment,
         }
       }
       return {
-        measure: 'Vakante Stelle geändert',
-        badge: 'Vakanz geändert – Ausschreibung § 93 prüfen',
-        reason: 'Unbesetzte Stelle mit geänderter Zuordnung oder Ausstattung',
-        before: 'vakant',
-        after: 'vakant (geändert)',
-        assessment: VACANCY_ASSESSMENT,
+        measure: vacancy.changed.measure,
+        badge: vacancy.changed.badge,
+        reason: vacancy.changed.reason,
+        before: t.states.vacant,
+        after: vacancy.changed.after,
+        assessment: vacancy.assessment,
       }
+    }
 
-    case 'FUEHRUNGSSPANNE':
+    case 'FUEHRUNGSSPANNE': {
+      const span = t.span
       return {
-        measure: 'Kritische Führungsspanne',
-        badge: `Führungsspanne: ${finding.directReports} direkte Mitarbeitende`,
-        reason: `Mehr als ${MAX_DIRECT_REPORTS} direkte Mitarbeitende`,
-        before:
-          finding.previousDirectReports === null
-            ? 'Stelle nicht vorhanden'
-            : `${finding.previousDirectReports} direkte Mitarbeitende`,
-        after: `${finding.directReports} direkte Mitarbeitende`,
-        assessment:
-          `Die Führungsspanne überschreitet ${MAX_DIRECT_REPORTS} direkte Mitarbeitende. Auswirkungen auf Führung und ` +
-          'Arbeitsbelastung mit dem Arbeitgeber erörtern (Unterrichtungs- und Beratungsrechte, §§ 90, 92 BetrVG).',
+        measure: span.measure,
+        badge: span.badge(finding.directReports),
+        reason: span.reason(MAX_DIRECT_REPORTS),
+        before: finding.previousDirectReports === null ? span.positionAbsent : span.reports(finding.previousDirectReports),
+        after: span.reports(finding.directReports),
+        assessment: span.assessment(MAX_DIRECT_REPORTS),
       }
+    }
 
     case 'ZUGANG_99': {
+      const arrival = t.arrival
       const node = newById.get(finding.nodeId)
       const external = (finding.personIsInternal ?? node?.isInternal) === false
       const person = finding.personName
       const shared = finding.sharedWith
       const previous = [shared, finding.previousPersonName].filter(Boolean).join(' / ')
+      const state = finding.isNewPosition
+        ? arrival.stateNewPosition
+        : shared
+          ? arrival.stateAdditional
+          : arrival.stateNewlyFilled
+      // Die vorgesehene Eingruppierung steht in der Tabelle der Vorlage, denn sie ist Teil der Zustimmung.
+      const grade = node && !external ? ` (${formatGrade(node.grade, locale)})` : ''
+      const notice = external
+        ? [arrival.externalNotice]
+        : node
+          ? [arrival.notice, arrivalRegrading(node.grade, locale)]
+          : [arrival.notice]
       return {
-        measure: 'Einstellung / Zugang',
-        badge: `§ 99 Einstellung${external ? '' : '/Eingruppierung'}: ${finding.isNewPosition ? 'neue Stelle besetzt' : shared ? 'zusätzlich besetzt' : 'neu besetzt'}`,
+        measure: arrival.measure,
+        badge: (external ? arrival.badgeExternal : arrival.badgeGrading)(state),
         reason: finding.isNewPosition
-          ? 'Neue Stelle mit Besetzung'
+          ? arrival.reasonNewPosition
           : shared
-            ? `Person kommt zur teilbesetzten Stelle hinzu (weiter dort: ${shared})`
+            ? arrival.reasonShared(shared)
             : finding.previousPersonName
-              ? `Stelle neu besetzt (bisher ${finding.previousPersonName})`
-              : 'Bisher vakante Stelle wird besetzt',
-        before: finding.isNewPosition ? 'nicht vorhanden' : previous ? `besetzt mit ${previous}` : 'vakant',
-        // Die vorgesehene Eingruppierung steht in der Tabelle der Vorlage, denn sie ist Teil der Zustimmung.
-        after: `besetzt mit ${person}${node && !external ? ` (${formatGrade(node.grade)})` : ''}${shared ? `, weiter ${shared}` : ''}`,
-        assessment:
-          (external ? ARRIVAL_EXTERNAL_NOTICE : ARRIVAL_NOTICE + (node ? arrivalRegrading(node.grade) : '')) +
-          ARRIVAL_POSTING,
+              ? arrival.reasonReplaced(finding.previousPersonName)
+              : arrival.reasonVacant,
+        before: finding.isNewPosition ? t.states.absent : previous ? t.states.filledBy(previous) : t.states.vacant,
+        after: `${t.states.filledBy(person)}${grade}${shared ? arrival.stays(shared) : ''}`,
+        assessment: [...notice, arrival.posting].join(' '),
       }
     }
 
     case 'FREMDPERSONAL_92': {
-      const { personName, previousPersonName } = finding
+      const external = t.external
       const statusChange = finding.origin === 'STATUSWECHSEL'
-      const [reason, before] = {
-        NEU: ['Neue Stelle mit externer Besetzung', 'nicht vorhanden'],
-        VAKANZ_BESETZT: ['Bisher vakante Stelle wird extern besetzt', 'vakant'],
-        EIGENPERSONAL_ERSETZT: [
-          `Eigenpersonal (${previousPersonName}) wird durch externe Besetzung ersetzt`,
-          `intern besetzt mit ${previousPersonName}`,
-        ],
-        EXTERNE_ERSETZT: [
-          `Wechsel der externen Besetzung (bisher ${previousPersonName})`,
-          `extern besetzt mit ${previousPersonName}`,
-        ],
-        STATUSWECHSEL: ['Bisher interne Person wird im SOLL extern geführt', 'intern geführt'],
-      }[finding.origin]
       const replacesEmployee = finding.origin === 'EIGENPERSONAL_ERSETZT' || statusChange
       return {
-        measure: 'Fremdpersonal',
-        badge: `${statusChange ? 'Wird extern geführt' : 'Fremdpersonal'} – § 92 / § 80 Abs. 2 prüfen`,
-        reason,
-        before,
-        after: statusChange ? 'extern geführt' : `extern besetzt mit ${personName}`,
-        assessment: replacesEmployee ? EXTERNAL_STAFF_ASSESSMENT + EXTERNAL_REPLACEMENT_NOTE : EXTERNAL_STAFF_ASSESSMENT,
+        measure: external.measure,
+        badge: statusChange ? external.badgeStatusChange : external.badge,
+        ...externalOrigin(finding, locale),
+        after: statusChange ? external.afterStatusChange : t.states.filledExternally(finding.personName),
+        assessment: replacesEmployee ? `${external.assessment} ${external.replacementNote}` : external.assessment,
       }
     }
 
     case 'WEGFALL': {
+      const departure = t.departure
       if (finding.movedToNodeId) {
         return {
-          measure: 'Stelle entfällt',
-          badge: `Entfällt im SOLL – Person wechselt auf ${finding.movedToNodeId}`,
-          reason: `Stelle im SOLL nicht mehr vorhanden; bisherige Besetzung wechselt auf ${finding.movedToNodeId}`,
-          before: finding.personName ? `besetzt mit ${finding.personName}` : 'vakant',
-          after: `nicht mehr vorhanden (Person auf ${finding.movedToNodeId})`,
-          assessment:
-            'Die Stelle entfällt; die bisherige Besetzung wird im SOLL auf einer anderen Stelle geführt ' +
-            '(Versetzung siehe dort). Auswirkungen auf die Personalplanung prüfen (§ 92 BetrVG).',
+          measure: departure.measurePosition,
+          badge: departure.movedBadge(finding.movedToNodeId),
+          reason: departure.movedReason(finding.movedToNodeId),
+          before: finding.personName ? t.states.filledBy(finding.personName) : t.states.vacant,
+          after: departure.movedAfter(finding.movedToNodeId),
+          assessment: departure.movedAssessment,
         }
       }
       if (finding.personInPool) {
         const removed = finding.positionRemoved
         return {
-          measure: removed ? 'Stelle entfällt' : 'Besetzung entfällt',
-          badge: removed ? 'Entfällt im SOLL – Person im Pool' : `Bisherige Besetzung im Pool: ${finding.personName}`,
-          reason: removed
-            ? 'Stelle im SOLL nicht mehr vorhanden; bisherige Besetzung liegt im Mitarbeiter-Pool'
-            : 'Bisherige Besetzung im SOLL nicht mehr auf der Stelle, sondern im Mitarbeiter-Pool',
-          before: `besetzt mit ${finding.personName}`,
-          after: removed ? 'nicht mehr vorhanden' : 'nicht mehr auf dieser Stelle',
-          assessment: POOL_DEPARTURE_ASSESSMENT,
+          measure: removed ? departure.measurePosition : departure.measureAssignment,
+          badge: removed ? departure.removedPoolBadge : departure.assignmentPoolBadge(finding.personName),
+          reason: removed ? departure.removedPoolReason : departure.assignmentPoolReason,
+          before: t.states.filledBy(finding.personName),
+          after: removed ? t.states.gone : t.states.leftPosition,
+          assessment: departure.poolAssessment,
         }
       }
       const inquiry = isStaffReduction(finding, oldById)
-      const badge = finding.positionRemoved ? 'Entfällt im SOLL' : `Bisherige Besetzung entfällt: ${finding.personName}`
+      const badge = finding.positionRemoved ? departure.removedBadge : departure.assignmentBadge(finding.personName)
       return {
-        measure: finding.positionRemoved ? 'Stelle entfällt' : 'Besetzung entfällt',
-        badge: inquiry ? `${badge} – Verbleibsanfrage` : badge,
-        reason: finding.positionRemoved
-          ? 'Stelle im SOLL nicht mehr vorhanden'
-          : 'Bisherige Besetzung im SOLL nicht mehr auf der Stelle',
-        before: finding.personName ? `besetzt mit ${finding.personName}` : 'vakant',
-        after: finding.positionRemoved ? 'nicht mehr vorhanden' : 'nicht mehr auf dieser Stelle',
+        measure: finding.positionRemoved ? departure.measurePosition : departure.measureAssignment,
+        badge: inquiry ? departure.withInquiry(badge) : badge,
+        reason: finding.positionRemoved ? departure.removedReason : departure.assignmentReason,
+        before: finding.personName ? t.states.filledBy(finding.personName) : t.states.vacant,
+        after: finding.positionRemoved ? t.states.gone : t.states.leftPosition,
         assessment: inquiry
-          ? INQUIRY_ASSESSMENT
+          ? departure.inquiryAssessment
           : finding.personName
-            ? 'Der Einsatz der externen Person endet. Auswirkungen auf die Personalplanung prüfen (§ 92 BetrVG) und sich über ' +
-              'den Fremdpersonaleinsatz unterrichten lassen (§ 80 Abs. 2 BetrVG).'
-            : 'Unbesetzte Stelle entfällt. Auswirkungen auf die Personalplanung prüfen (§ 92 BetrVG).',
+            ? departure.externalAssessment
+            : departure.vacantAssessment,
       }
     }
 
     case 'STELLENAENDERUNG': {
+      const change = t.change
       const titleChanged = finding.oldTitle !== finding.newTitle
       const statusChanged = finding.oldIsInternal !== finding.newIsInternal
       const { oldFte, newFte } = finding
       const fteChanged = oldFte !== undefined && newFte !== undefined
+      const statusLabel = (isInternal: boolean) => (isInternal ? change.status.internal : change.status.external)
       const join = (title: string, status: string, fte: string, separator: string) =>
         [titleChanged ? title : '', statusChanged ? status : '', fteChanged ? fte : ''].filter(Boolean).join(separator)
       return {
-        measure: fteChanged && !titleChanged && !statusChanged ? 'Geänderter Arbeitszeitanteil' : 'Geänderte Stelle',
+        measure: fteChanged && !titleChanged && !statusChanged ? change.measureShare : change.measure,
         badge: join(
-          'Funktion geändert',
-          `Status: ${formatStatus(finding.oldIsInternal)} → ${formatStatus(finding.newIsInternal)}`,
-          `Arbeitszeit: ${formatPercent(oldFte ?? 1)} → ${formatPercent(newFte ?? 1)}`,
+          change.badgeRole,
+          change.badgeStatus(statusLabel(finding.oldIsInternal), statusLabel(finding.newIsInternal)),
+          change.badgeWorkingTime(formatPercentText(oldFte ?? 1, locale), formatPercentText(newFte ?? 1, locale)),
           ' · ',
         ),
-        reason: join('Stellenbezeichnung geändert', 'Status intern/extern geändert', 'Arbeitszeitanteil geändert', ' + '),
+        reason: join(change.reasonRole, change.reasonStatus, change.reasonWorkingTime, ' + '),
         before: join(
-          `Funktion: ${finding.oldTitle || 'ohne Bezeichnung'}`,
-          `Status: ${formatStatus(finding.oldIsInternal)}`,
-          `Arbeitszeit: ${formatShare(oldFte ?? 1)}`,
-          '; ',
+          change.role(finding.oldTitle || t.labels.untitled),
+          change.statusState(statusLabel(finding.oldIsInternal)),
+          change.workingTime(formatShare(oldFte ?? 1, locale)),
+          t.stateSeparator,
         ),
         after: join(
-          `Funktion: ${finding.newTitle || 'ohne Bezeichnung'}`,
-          `Status: ${formatStatus(finding.newIsInternal)}`,
-          `Arbeitszeit: ${formatShare(newFte ?? 1)}`,
-          '; ',
+          change.role(finding.newTitle || t.labels.untitled),
+          change.statusState(statusLabel(finding.newIsInternal)),
+          change.workingTime(formatShare(newFte ?? 1, locale)),
+          t.stateSeparator,
         ),
-        assessment: join(
-          'Prüfen, ob mit der geänderten Funktion ein anderer Arbeitsbereich zugewiesen wird. Dann liegt eine ' +
-            'Versetzung i. S. d. § 95 Abs. 3 BetrVG vor (zustimmungspflichtig nach § 99 BetrVG).',
-          'Beim Wechsel zwischen externer und interner Beschäftigung eine Einstellung i. S. d. § 99 BetrVG prüfen.',
-          WORKING_TIME_ASSESSMENT,
-          ' ',
-        ),
+        assessment: join(change.assessmentRole, change.assessmentStatus, change.assessmentWorkingTime, ' '),
       }
     }
 
     case 'VERBLEIB_POOL': {
+      const pool = t.pool
       const objected = finding.objected613a === true && !finding.transfer
       return {
-        measure: 'Mitarbeiter-Pool',
-        badge: finding.transfer
-          ? 'Im Pool – Übergang vorgesehen (§ 613a BGB)'
-          : objected
-            ? 'Im Pool – Widerspruch § 613a Abs. 6'
-            : 'Im Pool – Verbleib ungeklärt',
-        reason: finding.transfer
-          ? 'Person ohne Planstelle, Übergang im Betriebsübergang vorgesehen'
-          : objected
-            ? 'Person ohne Planstelle / Verbleib ungeklärt (Widerspruch gegen den Übergang, § 613a Abs. 6 BGB)'
-            : 'Person ohne Planstelle / Verbleib ungeklärt',
-        before: `bisher ${formerPositionLabel({
-          oldNodeId: finding.nodeId,
-          oldTitle: finding.oldTitle,
-          oldGrade: finding.oldGrade,
-          oldLocation: finding.oldLocation,
-        })}`,
+        measure: pool.measure,
+        badge: finding.transfer ? pool.badgeTransfer : objected ? pool.badgeObjection : pool.badge,
+        reason: finding.transfer ? pool.reasonTransfer : objected ? pool.reasonObjection : pool.reason,
+        before: pool.before(
+          formerPositionLabel(
+            {
+              oldNodeId: finding.nodeId,
+              oldTitle: finding.oldTitle,
+              oldGrade: finding.oldGrade,
+              oldLocation: finding.oldLocation,
+            },
+            locale,
+          ),
+        ),
         after: finding.transfer
-          ? `ohne Planstelle, Übergang vorgesehen${transferDetails(finding)}`
+          ? `${pool.afterTransfer}${transferDetails(finding, locale)}`
           : objected
-            ? 'ohne Planstelle, Verbleib ungeklärt (Widerspruch § 613a Abs. 6 BGB)'
-            : 'ohne Planstelle, Verbleib ungeklärt',
-        assessment: poolAssessment(finding),
+            ? pool.afterObjection
+            : pool.after,
+        assessment: poolAssessment(finding, locale),
       }
     }
   }
@@ -567,57 +528,54 @@ export interface OccupationSummary {
    * der frei gewordene Anteil ist eine Teilvakanz. Leer bzw. fehlend, wenn die Person die Stelle allein innehatte.
    */
   stays?: string
+  /** Sprache der Rückmeldung; Standard Deutsch */
+  locale?: Locale
 }
 
-const REGRADE_MEASURES = {
-  HOEHERGRUPPIERUNG: 'Höhergruppierung',
-  RUECKGRUPPIERUNG: 'Rückgruppierung',
-  EINGRUPPIERUNG: 'Ein-/Umgruppierung',
-} as const
-
 /** Maßnahmen, die ein Besetzen an der Zielstelle auslöst, z. B. „§ 99 Versetzung, Höhergruppierung G9 → G11 erkannt“. */
-function describeMeasures(findings: readonly DiffFinding[], nodeId: string): string {
+function describeMeasures(findings: readonly DiffFinding[], nodeId: string, locale: Locale): string {
+  const t = TEXTS[locale].toast
   const measures: string[] = []
   for (const finding of findings) {
     if (finding.nodeId !== nodeId) continue
     switch (finding.kind) {
       case 'VERSETZUNG_99':
-        measures.push('Versetzung')
-        break
       case 'ZUGANG_99':
-        measures.push('Einstellung/Zugang')
+        measures.push(t.measures[finding.kind])
         break
       case 'HOEHERGRUPPIERUNG':
       case 'RUECKGRUPPIERUNG':
       case 'EINGRUPPIERUNG':
         measures.push(
-          `${REGRADE_MEASURES[finding.kind]} ${shortGrade(finding.oldGrade)} → ${shortGrade(finding.newGrade)}`,
+          `${t.measures[finding.kind]} ${shortGrade(finding.oldGrade, locale)} → ${shortGrade(finding.newGrade, locale)}`,
         )
         break
     }
   }
-  return measures.length > 0 ? `§ 99 ${measures.join(', ')} erkannt` : 'keine zustimmungspflichtige Maßnahme erkannt'
-}
-
-/** Hinweis, wenn nach dem Wechsel einer Teilzeitkraft die übrigen auf der Stelle bleiben und ein Anteil frei wird. */
-function partVacancyNote(positionId: string, stays: string): string {
-  return (
-    `${positionId} bleibt mit ${stays} besetzt; der frei gewordene Stellenanteil ist eine Teilvakanz ` +
-    '(Ausschreibung § 93 / Aufstockung § 9 TzBfG prüfen).'
-  )
+  return measures.length > 0 ? t.found(measures.join(', ')) : t.none
 }
 
 /**
  * Rückmeldung nach dem Besetzen einer Vakanz, z. B. „P012 mit Emil Probe [b10003] besetzt (§ 99 Versetzung,
  * Höhergruppierung G9 → G11 erkannt). P005 wird zur Nachbesetzung vakant (Ausschreibung § 93 prüfen).“
  */
-export function describeOccupation({ target, previousId, backfill, findings, person, stays }: OccupationSummary): string {
+export function describeOccupation({
+  target,
+  previousId,
+  backfill,
+  findings,
+  person,
+  stays,
+  locale = 'de',
+}: OccupationSummary): string {
+  const t = TEXTS[locale].toast
   const previous = stays
-    ? partVacancyNote(previousId, stays)
+    ? t.partVacancy(previousId, stays)
     : backfill
-      ? `${previousId} wird zur Nachbesetzung vakant (Ausschreibung § 93 prüfen).`
-      : `${previousId} entfällt.`
-  return `${target.id} mit ${person ?? personLabel(target)} besetzt (${describeMeasures(findings, target.id)}). ${previous}`
+      ? t.occupation.backfill(previousId)
+      : t.positionRemoved(previousId)
+  const filled = t.occupation.filled(target.id, person ?? personLabel(target), describeMeasures(findings, target.id, locale))
+  return `${filled} ${previous}`
 }
 
 export interface PoolAssignmentSummary {
@@ -629,18 +587,25 @@ export interface PoolAssignmentSummary {
   remaining: number
   /** Die Person aus dem Pool, wenn sich auf der Zielstelle mehrere Personen die Stelle teilen; sonst die Person der Stelle */
   person?: string
+  /** Sprache der Rückmeldung; Standard Deutsch */
+  locale?: Locale
 }
 
 /**
  * Rückmeldung nach dem Besetzen einer Vakanz mit einer Person aus dem Pool, z. B. „P012 mit Emil Probe [b10003] aus dem
  * Pool besetzt (§ 99 Versetzung, Höhergruppierung G9 → G11 erkannt). Im Mitarbeiter-Pool liegt noch 1 Person.“
  */
-export function describePoolAssignment({ target, findings, remaining, person }: PoolAssignmentSummary): string {
-  const rest =
-    remaining === 0
-      ? 'Der Mitarbeiter-Pool ist jetzt leer.'
-      : `Im Mitarbeiter-Pool ${remaining === 1 ? 'liegt noch 1 Person' : `liegen noch ${remaining} Personen`}.`
-  return `${target.id} mit ${person ?? personLabel(target)} aus dem Pool besetzt (${describeMeasures(findings, target.id)}). ${rest}`
+export function describePoolAssignment({
+  target,
+  findings,
+  remaining,
+  person,
+  locale = 'de',
+}: PoolAssignmentSummary): string {
+  const t = TEXTS[locale].toast.poolAssignment
+  const rest = remaining === 0 ? t.empty : t.remaining(remaining)
+  const filled = t.filled(target.id, person ?? personLabel(target), describeMeasures(findings, target.id, locale))
+  return `${filled} ${rest}`
 }
 
 /**
@@ -654,30 +619,29 @@ export function describeRelease(
   person: string,
   stays?: string,
   transfer = false,
+  locale: Locale = 'de',
 ): string {
-  const where = transfer
-    ? 'in Pool 2 (Übergang zum neuen Arbeitgeber, § 613a BGB; kein Personalabbau)'
-    : 'im Mitarbeiter-Pool (ohne Stelle, Verbleib ungeklärt)'
+  const toast = TEXTS[locale].toast
+  const t = toast.release
+  const lies = t.personLies(person, transfer ? t.inPool2 : t.inPool1)
   if (stays && mode !== 'DISSOLVE') {
-    return mode === 'VACATE'
-      ? `${person} liegt ${where}. ${partVacancyNote(positionId, stays)}`
-      : `${person} ist entfernt (kein Pool). ${partVacancyNote(positionId, stays)}`
+    const note = toast.partVacancy(positionId, stays)
+    return mode === 'VACATE' ? `${lies} ${note}` : `${t.personRemoved(person)} ${note}`
   }
   switch (mode) {
     case 'VACATE':
-      return `${positionId} ist jetzt vakant (Ausschreibung § 93 prüfen). ${person} liegt ${where}.`
+      return `${t.vacated(positionId)} ${lies}`
     case 'DISSOLVE':
-      return `${positionId} entfällt. ${person} liegt ${where}.`
+      return `${toast.positionRemoved(positionId)} ${lies}`
     case 'REMOVE':
-      return `${positionId} und ${person} sind entfernt (kein Pool). Im Vergleich gilt das als Wegfall.`
+      return t.removed(positionId, person)
   }
 }
 
 /** Rückmeldung nach dem Verschieben einer Person zwischen Pool 1 und Pool 2 (ohne Widerspruch). */
-export function describePoolMove(person: string, toTransferPool: boolean): string {
-  return toTransferPool
-    ? `${person} liegt jetzt in Pool 2 (Übergang zum neuen Arbeitgeber, § 613a BGB): kein Personalabbau, keine Verbleibsanfrage.`
-    : `${person} liegt jetzt in Pool 1 (ohne Stelle, Verbleib ungeklärt): zählt bei den Verbleibsanfragen (§ 111 BetrVG) und für die Weiterbeschäftigung (§ 102 Abs. 3 Nr. 3 BetrVG) mit.`
+export function describePoolMove(person: string, toTransferPool: boolean, locale: Locale = 'de'): string {
+  const t = TEXTS[locale].toast.poolMove
+  return toTransferPool ? t.toPool2(person) : t.toPool1(person)
 }
 
 /**
@@ -685,12 +649,15 @@ export function describePoolMove(person: string, toTransferPool: boolean): strin
  * `inquiries` sind die Verbleibsanfragen im Zuständigkeitsbereich nach dem Wechsel, `continued` der Prüfhinweis zur
  * Weiterbeschäftigung (falls vorhanden).
  */
-export function describeObjection(person: string, inquiries: number, threshold: number, continued?: string): string {
-  return (
-    `${person} hat dem Übergang widersprochen (§ 613a Abs. 6 BGB) und liegt jetzt in Pool 1 (Verbleib ungeklärt beim ` +
-    `Alt-Arbeitgeber). Verbleibsanfragen im Zuständigkeitsbereich: ${inquiries} von ${threshold} ` +
-    `(Orientierungswert § 111 BetrVG).${continued ? ` ${continued}` : ''}`
-  )
+export function describeObjection(
+  person: string,
+  inquiries: number,
+  threshold: number,
+  continued?: string,
+  locale: Locale = 'de',
+): string {
+  const text = TEXTS[locale].toast.objection(person, inquiries, threshold)
+  return continued ? `${text} ${continued}` : text
 }
 
 export interface SuggestionSummary {
@@ -702,10 +669,19 @@ export interface SuggestionSummary {
   person: string
   /** Pool, aus dem die Person entfernt wurde: 1, 2 oder `null`, wenn sie in keinem Pool lag */
   fromPool: 1 | 2 | null
+  /** Sprache der Rückmeldung; Standard Deutsch */
+  locale?: Locale
 }
 
 /** Rückmeldung nach dem Übernehmen eines Besetzungsvorschlags (§ 613a-Zuordnung). */
-export function describeSuggestionAccepted({ target, findings, person, fromPool }: SuggestionSummary): string {
-  const pool = fromPool === null ? '' : ` ${person} ist aus Pool ${fromPool} entfernt.`
-  return `${target.id} mit ${person} besetzt (Besetzungsvorschlag § 613a übernommen; ${describeMeasures(findings, target.id)}).${pool}`
+export function describeSuggestionAccepted({
+  target,
+  findings,
+  person,
+  fromPool,
+  locale = 'de',
+}: SuggestionSummary): string {
+  const t = TEXTS[locale].toast.suggestion
+  const text = t.accepted(target.id, person, describeMeasures(findings, target.id, locale))
+  return fromPool === null ? text : `${text} ${t.removedFromPool(person, fromPool)}`
 }

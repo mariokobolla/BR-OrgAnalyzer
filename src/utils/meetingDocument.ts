@@ -10,6 +10,8 @@ import type {
   TomCapability,
   TomSummary,
 } from '../types.ts'
+import { TEXTS as FINDING_TEXTS } from '../i18n/areas/findings.ts'
+import type { Locale } from '../i18n/locale.ts'
 import {
   BR_LOCATIONS,
   CONSENT_KINDS,
@@ -478,17 +480,26 @@ function jurisdictionText(node: EmployeeNode, oldById: NodeIndex): string {
     : formatLocation(node.location)
 }
 
-/** Name der Stelle mit der Person, wenn der Befund nur eine von mehreren Personen auf der Stelle betrifft (n:1). */
-function entryLabel({ finding, node }: DocumentEntry): string {
+/**
+ * Name der Stelle mit der Person, wenn der Befund nur eine von mehreren Personen auf der Stelle betrifft (n:1). `locale` bestimmt
+ * die Wörter des Namens („vakant“, „ohne Bezeichnung“); die Beschlussvorlage ruft die Funktion ohne Angabe auf und erhält Deutsch.
+ */
+function entryLabel({ finding, node }: DocumentEntry, locale: Locale = 'de'): string {
   const person = findingPerson(finding)
-  return person === '' ? nodeLabel(node) : `${node.id} ${person} (${node.title.trim() || 'ohne Bezeichnung'})`
+  return person === ''
+    ? nodeLabel(node, locale)
+    : `${node.id} ${person} (${node.title.trim() || FINDING_TEXTS[locale].labels.untitled})`
 }
 
-/** Prüfpunkte und Pool-Befunde des Vergleichs mit ihrem Text; Prüfpunkte zu unbekannten Stellen entfallen. */
+/**
+ * Prüfpunkte und Pool-Befunde des Vergleichs mit ihrem Text; Prüfpunkte zu unbekannten Stellen entfallen. `locale` bestimmt die
+ * Sprache der Texte der Prüfpunkte (Oberfläche); die Beschlussvorlage ruft die Funktion ohne Angabe auf und erhält Deutsch.
+ */
 function collectEntries(
   diff: DiffResult,
   oldById: NodeIndex,
   newById: NodeIndex,
+  locale: Locale = 'de',
 ): { entries: DocumentEntry[]; poolFindings: PoolFinding[] } {
   const entries: DocumentEntry[] = []
   const poolFindings: PoolFinding[] = []
@@ -498,7 +509,7 @@ function collectEntries(
       continue
     }
     const node = newById.get(finding.nodeId) ?? oldById.get(finding.nodeId)
-    if (node) entries.push({ finding, node, text: describeFinding(finding, oldById, newById) })
+    if (node) entries.push({ finding, node, text: describeFinding(finding, oldById, newById, locale) })
   }
   return { entries, poolFindings }
 }
@@ -563,16 +574,26 @@ function toConsentCase(
  * Die zustimmungspflichtigen Einzelmaßnahmen (§ 99 BetrVG) im Zuständigkeitsbereich des Betriebsrats in der Reihenfolge
  * und Nummerierung des Abschnitts 2 der Beschlussvorlage (dieselbe Liste wie `MeetingDocument.consent`), mit dem
  * gefassten Beschluss aus `decisions`.
+ *
+ * `locale` bestimmt die Sprache der Texte, die die Oberfläche zeigt: Name der Stelle (`label`) und Texte des Prüfpunkts
+ * (`measure`, `before`, `after`; `reason` und `assessment` stammen aus demselben Text). `position`, `location`, `jurisdiction` und
+ * `decision` bleiben deutsch, der Schlüssel (`key`) hängt nicht von der Sprache ab. Die Beschlussvorlage baut ihre Liste
+ * unabhängig davon und bleibt immer deutsch.
  */
 export function listConsentCases(
   oldTree: OrgTree,
   newTree: OrgTree,
   diff: DiffResult,
   decisions?: DecisionMap,
+  locale: Locale = 'de',
 ): ConsentCase[] {
   const oldById = indexTree(oldTree)
-  const { entries } = collectEntries(diff, oldById, indexTree(newTree))
-  return entries.filter(isConsentEntry).map((entry, index) => toConsentCase(entry, index, oldById, decisions))
+  const { entries } = collectEntries(diff, oldById, indexTree(newTree), locale)
+  return entries.filter(isConsentEntry).map((entry, index) => {
+    const item = toConsentCase(entry, index, oldById, decisions)
+    // `toConsentCase` benennt die Stelle deutsch; die Texte des Prüfpunkts stehen schon in der Sprache.
+    return locale === 'de' ? item : { ...item, label: entryLabel(entry, locale) }
+  })
 }
 
 function toHint(entry: DocumentEntry, oldById: NodeIndex): Hint {

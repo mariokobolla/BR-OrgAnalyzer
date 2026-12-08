@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
+import { useI18n } from '../i18n/index.ts'
 import { BUTTON_PRIMARY, BUTTON_SECONDARY, HINT_TEXT, INPUT, LABEL, RADIO_OPTION } from './ui.ts'
 
 /** Person, die die Stelle übernehmen kann: die einer besetzten Stelle bzw. eine von mehreren auf einer geteilten Stelle. */
@@ -52,6 +53,8 @@ export function FillVacancyDialog({
   onConfirm,
   onClose,
 }: FillVacancyDialogProps) {
+  const { t } = useI18n()
+  const text = t.pool.fill
   const dialogRef = useRef<HTMLDialogElement>(null)
   const id = useId()
   const [pickedKey, setPickedKey] = useState('')
@@ -97,24 +100,19 @@ export function FillVacancyDialog({
     >
       <form onSubmit={submit}>
         <h2 id={`${id}-heading`} className="border-b border-slate-200 px-5 py-3 text-base font-bold">
-          {partial ? 'Teilvakanz besetzen' : 'Vakante Stelle besetzen'}
+          {partial ? text.headingPartial : text.headingVacant}
         </h2>
 
         <div className="space-y-4 px-5 py-4">
           <p className="text-sm text-slate-700">
-            {partial ? 'Stelle mit freiem Anteil' : 'Vakante Stelle'}: <strong>{targetLabel}</strong>
+            {partial ? text.targetPartial : text.targetVacant} <strong>{targetLabel}</strong>
           </p>
-          {partial && (
-            <p className={HINT}>
-              Die Person kommt zu den bisherigen Besetzungen hinzu; sie erhält ihren Arbeitszeitanteil, höchstens den freien
-              Anteil der Stelle.
-            </p>
-          )}
+          {partial && <p className={HINT}>{text.partialHint}</p>}
 
           {picking ? (
             <div>
               <label htmlFor={`${id}-filter`} className={LABEL}>
-                Person suchen
+                {text.searchLabel}
               </label>
               <input
                 id={`${id}-filter`}
@@ -122,12 +120,12 @@ export function FillVacancyDialog({
                 className={INPUT}
                 value={filter}
                 onChange={(event) => setFilter(event.target.value)}
-                placeholder="Name, Personalnummer, ID oder Funktion"
+                placeholder={text.searchPlaceholder}
                 autoComplete="off"
                 spellCheck={false}
               />
               <label htmlFor={`${id}-person`} className={`${LABEL} mt-3`}>
-                Person (besetzte Stelle)
+                {text.listLabel}
               </label>
               <select
                 id={`${id}-person`}
@@ -151,20 +149,18 @@ export function FillVacancyDialog({
                 ))}
               </select>
               <p id={`${id}-count`} className={`${HINT} mt-1`}>
-                {candidates.length === 0
-                  ? 'Es gibt keine besetzte Stelle, deren Person die Stelle übernehmen könnte.'
-                  : `${visible.length} von ${candidates.length} Personen`}
+                {candidates.length === 0 ? text.none : text.count(visible.length, candidates.length)}
               </p>
             </div>
           ) : (
             <p className="text-sm text-slate-700">
-              Person: <strong>{source?.label}</strong>
+              {t.pool.shared.person} <strong>{source?.label}</strong>
             </p>
           )}
 
           {!picking && (
             <fieldset className="space-y-2">
-              <legend className={LABEL}>Was soll geschehen?</legend>
+              <legend className={LABEL}>{t.pool.shared.whatToDo}</legend>
               <label className={OPTION}>
                 <input
                   type="radio"
@@ -174,11 +170,8 @@ export function FillVacancyDialog({
                   onChange={() => setAction('fill')}
                 />
                 <span className="font-semibold">
-                  Stelle besetzen (empfohlen)
-                  <span className={HINT}>
-                    Die Person wechselt auf die Stelle. Titel, Grade, Abteilung, Standort und Führungskraft der Stelle
-                    bleiben.
-                  </span>
+                  {text.fillOption.label}
+                  <span className={HINT}>{text.fillOption.hint}</span>
                 </span>
               </label>
               <label className={OPTION}>
@@ -191,11 +184,9 @@ export function FillVacancyDialog({
                   onChange={() => setAction('subordinate')}
                 />
                 <span className="font-semibold">
-                  Als Führungskraft unterstellen
+                  {text.subordinateOption.label}
                   <span className={HINT}>
-                    {canSubordinate
-                      ? 'Die Person wird der vakanten Stelle unterstellt; die Vakanz bleibt bestehen.'
-                      : 'Nicht möglich: Die Person ist der Stelle bereits unterstellt oder ihr übergeordnet, oder sie teilt sich ihre Stelle mit anderen.'}
+                    {canSubordinate ? text.subordinateOption.hint : text.subordinateOption.notPossible}
                   </span>
                 </span>
               </label>
@@ -204,14 +195,13 @@ export function FillVacancyDialog({
 
           {filling && source?.stays !== undefined && (
             <p className="rounded-md bg-amber-50 px-3 py-2 text-xs text-amber-950 ring-1 ring-amber-300 ring-inset">
-              Die bisherige Stelle {source.id} bleibt mit {source.stays} besetzt; der frei gewordene Anteil ist eine
-              Teilvakanz (Ausschreibung § 93 BetrVG / Aufstockung § 9 TzBfG prüfen).
+              {text.stays(source.id, source.stays)}
             </p>
           )}
 
           {filling && source && source.stays === undefined && (
             <fieldset className="space-y-2">
-              <legend className={LABEL}>Bisherige Stelle {source.id} nachbesetzen?</legend>
+              <legend className={LABEL}>{text.backfillQuestion(source.id)}</legend>
               <label className={OPTION}>
                 <input
                   type="radio"
@@ -221,8 +211,8 @@ export function FillVacancyDialog({
                   onChange={() => setBackfill(true)}
                 />
                 <span className="font-semibold">
-                  Ja, als vakant markieren
-                  <span className={HINT}>Die Stelle bleibt bestehen und wird zur Ausschreibung (§ 93) vorgemerkt.</span>
+                  {text.backfillYes.label}
+                  <span className={HINT}>{text.backfillYes.hint}</span>
                 </span>
               </label>
               <label className={OPTION}>
@@ -234,11 +224,11 @@ export function FillVacancyDialog({
                   onChange={() => setBackfill(false)}
                 />
                 <span className="font-semibold">
-                  Nein, Stelle entfällt
+                  {text.backfillNo.label}
                   <span className={HINT}>
                     {source.reports > 0
-                      ? `Die Stelle wird entfernt; ${source.reports} unterstellte ${source.reports === 1 ? 'Stelle rückt' : 'Stellen rücken'} zur nächsthöheren Führungskraft auf.`
-                      : 'Die Stelle wird aus dem SOLL entfernt.'}
+                      ? text.backfillNo.hintReports(t.pool.shared.promotion(source.reports))
+                      : text.backfillNo.hint}
                   </span>
                 </span>
               </label>
@@ -248,10 +238,10 @@ export function FillVacancyDialog({
 
         <div className="flex justify-end gap-2 rounded-b-xl border-t border-slate-200 bg-slate-50 px-5 py-3">
           <button type="button" className={BUTTON_SECONDARY} onClick={onClose}>
-            Abbrechen
+            {t.common.cancel}
           </button>
           <button type="submit" className={BUTTON_PRIMARY} disabled={!source}>
-            Übernehmen
+            {t.common.apply}
           </button>
         </div>
       </form>
