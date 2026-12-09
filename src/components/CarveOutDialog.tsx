@@ -15,6 +15,12 @@ import { BUTTON_PRIMARY, BUTTON_SECONDARY, HINT_TEXT, LABEL, RADIO_OPTION } from
 interface CarveOutDialogProps {
   /** Der Datenstand der Alt-Organisation, aus dem exportiert wird */
   state: XmlBoardState
+  /**
+   * Wozu die Einstellungen dienen: `export` (Standard) speichert den Übergangs-Export als XML-Datei; `buyer` leitet aus dem Plan
+   * der Bank SE die Käufer-Niederlassung als zweiten Datenstand im Projekt ab. Die Einstellungen und die Vorschau sind gleich,
+   * Überschrift, Erläuterung, Hinweis zur Vorschau und Beschriftung der Bestätigung folgen dem Anlass.
+   */
+  mode?: 'export' | 'buyer'
   onConfirm: (options: CarveOutOptions) => void
   onClose: () => void
 }
@@ -22,11 +28,13 @@ interface CarveOutDialogProps {
 /**
  * „Gestrichene / Übergangs-Stellen exportieren (Neuer AG)“: Einstellungen des Übergangs-Exports mit Vorschau. Der Export
  * erzeugt einen eigenen Datenstand für den neuen Arbeitgeber (leeres IST, übertragene Stellen im SOLL, siehe
- * utils/carveOut.ts); die Alt-Organisation bleibt unverändert.
+ * utils/carveOut.ts); die Alt-Organisation bleibt unverändert. Im Anlass `buyer` entsteht aus demselben Auszug die
+ * Käufer-Niederlassung im Projekt (keine Datei).
  */
-export function CarveOutDialog({ state, onConfirm, onClose }: CarveOutDialogProps) {
+export function CarveOutDialog({ state, mode = 'export', onConfirm, onClose }: CarveOutDialogProps) {
   const { locale, t } = useI18n()
   const text = t.transfer.carveOut
+  const forBuyer = mode === 'buyer'
   const dialogRef = useRef<HTMLDialogElement>(null)
   const id = useId()
   const [options, setOptions] = useState<CarveOutOptions>(DEFAULT_CARVE_OUT_OPTIONS)
@@ -64,11 +72,11 @@ export function CarveOutDialog({ state, onConfirm, onClose }: CarveOutDialogProp
         }}
       >
         <h2 id={`${id}-heading`} className="border-b border-slate-200 px-5 py-3 text-base font-bold">
-          {text.title}
+          {forBuyer ? text.buyer.title : text.title}
         </h2>
 
         <div className="max-h-[70vh] space-y-4 overflow-y-auto px-5 py-4">
-          <p className="text-sm text-slate-700">{text.intro}</p>
+          <p className="text-sm text-slate-700">{forBuyer ? text.buyer.intro : text.intro}</p>
 
           <fieldset className="space-y-2">
             <legend className={LABEL}>{text.occupancyLegend}</legend>
@@ -148,7 +156,7 @@ export function CarveOutDialog({ state, onConfirm, onClose }: CarveOutDialogProp
             </label>
           </div>
 
-          <section aria-label={text.preview.label} className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2.5">
+          <section aria-label={forBuyer ? text.buyer.previewLabel : text.preview.label} className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2.5">
             <h3 className="text-xs font-bold text-slate-700">{text.preview.heading}</h3>
             {preview.error !== null && (
               <p role="alert" className="mt-1 text-sm font-semibold text-red-700">
@@ -176,7 +184,7 @@ export function CarveOutDialog({ state, onConfirm, onClose }: CarveOutDialogProp
                 )}
               </>
             )}
-            <p className={`${HINT_TEXT} mt-1.5`}>{text.preview.fileLine(carveOutFileName(state.meta))}</p>
+            <p className={`${HINT_TEXT} mt-1.5`}>{forBuyer ? text.buyer.note : text.preview.fileLine(carveOutFileName(state.meta))}</p>
           </section>
         </div>
 
@@ -190,7 +198,7 @@ export function CarveOutDialog({ state, onConfirm, onClose }: CarveOutDialogProp
             disabled={summary === undefined || empty}
             title={empty ? text.nothingToTransfer : undefined}
           >
-            {text.save}
+            {forBuyer ? text.buyer.save : text.save}
           </button>
         </div>
       </form>

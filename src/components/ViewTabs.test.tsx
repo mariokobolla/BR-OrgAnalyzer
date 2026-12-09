@@ -41,7 +41,18 @@ describe('ViewTabs', () => {
     show(locale)
 
     expect(container.querySelector('[role="tablist"]')?.getAttribute('aria-label')).toBe(MESSAGES[locale].tabs.groupLabel)
-    expect(tabs().map((tab) => tab.textContent)).toEqual([MESSAGES[locale].tabs.org, MESSAGES[locale].tabs.tom])
+    expect(tabs().map((tab) => tab.textContent)).toEqual([MESSAGES[locale].tabs.org, MESSAGES[locale].tabs.tom, MESSAGES[locale].tabs.cockpit])
+  })
+
+  it('kennzeichnet den aktiven Reiter und verweist auf seinen Inhalt, auch beim Restrukturierungs-Cockpit', () => {
+    show('de', 'cockpit')
+
+    expect(tabs().map((tab) => tab.id)).toEqual(['view-tab-org', 'view-tab-tom', 'view-tab-cockpit'])
+    expect(tabs().map((tab) => tab.getAttribute('aria-selected'))).toEqual(['false', 'false', 'true'])
+    expect(tabs().map((tab) => tab.tabIndex)).toEqual([-1, -1, 0])
+    expect(tabs()[2].getAttribute('aria-controls')).toBe('view-panel-cockpit')
+    expect(container.querySelector('[role="tabpanel"]')?.getAttribute('aria-labelledby')).toBe('view-tab-cockpit')
+    expect(tabs()[0].getAttribute('aria-controls')).toBeNull()
   })
 
   it('nennt am TOM-Reiter die Anzahl der Funktionsblöcke, für Screenreader mit dem Wort der Sprache', () => {
@@ -51,9 +62,10 @@ describe('ViewTabs', () => {
     expect(badge?.textContent).toBe(`3${MESSAGES.fr.tabs.capabilitiesSuffix}`)
     expect(badge?.querySelector('.sr-only')?.textContent).toBe(MESSAGES.fr.tabs.capabilitiesSuffix)
     expect(tabs()[0].querySelector('span.rounded-full')).toBeNull()
+    expect(tabs()[2].querySelector('span.rounded-full')).toBeNull()
   })
 
-  it('wechselt wie bisher mit den Pfeiltasten, Pos1 und Ende den Reiter', () => {
+  it('wechselt mit den Pfeiltasten, Pos1 und Ende den Reiter: Ende führt zum letzten (Cockpit), die Pfeile laufen im Kreis', () => {
     show('en')
     const list = container.querySelector('[role="tablist"]')!
     const press = (key: string) => act(() => void list.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })))
@@ -61,7 +73,31 @@ describe('ViewTabs', () => {
     press('ArrowRight')
     press('End')
     press('Home')
+    press('ArrowLeft')
 
-    expect(onChange.mock.calls).toEqual([['tom'], ['tom'], ['org']])
+    expect(onChange.mock.calls).toEqual([['tom'], ['cockpit'], ['org'], ['cockpit']])
+
+    onChange.mockClear()
+    show('en', 'cockpit')
+    press('ArrowRight')
+    press('ArrowLeft')
+    press('Home')
+
+    expect(onChange.mock.calls).toEqual([['org'], ['tom'], ['org']])
+  })
+
+  it('legt den Fokus auf den neuen Reiter und lässt andere Tasten in Ruhe', () => {
+    show('en')
+    const list = container.querySelector('[role="tablist"]')!
+    const press = (key: string) => {
+      const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })
+      act(() => void list.dispatchEvent(event))
+      return event.defaultPrevented
+    }
+
+    expect(press('End')).toBe(true)
+    expect(document.activeElement).toBe(tabs()[2])
+    expect(press('a')).toBe(false)
+    expect(onChange).toHaveBeenCalledTimes(1)
   })
 })

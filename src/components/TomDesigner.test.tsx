@@ -3,16 +3,20 @@ import { act, useState, type ComponentProps } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { I18nProvider } from '../i18n/I18nProvider.tsx'
+import { formatFteFor } from '../i18n/format.ts'
 import { LOCALES, type Locale } from '../i18n/locale.ts'
 import { MESSAGES } from '../i18n/messages.ts'
 import { countGermanFragments, expectNoGerman } from '../i18n/testDom.ts'
 import type { OrgTree, TomCapability } from '../types.ts'
 import { isVacant } from '../utils/betrvg.ts'
+import { calculateFunctionBalance } from '../utils/reconciliation.ts'
 import { flattenTree } from '../utils/tree.ts'
+import { computeTsaOverview } from '../utils/tsa.ts'
 import {
   TOM_APPLY_MODE_LABELS,
   TOM_PRESERVE_WARNING,
   applyTomToSoll,
+  capabilityBalance,
   newCapability,
   summarizeTom,
   tomAlert,
@@ -1021,6 +1025,250 @@ describe('TomDesigner', () => {
         texts.balance.chip(texts.balance.chips.build.label, ZERO_FTE[locale]),
       )
       checkNoGerman()
+    })
+  })
+
+  // -------------------------------------------------------------------------------------------------------------------
+  // TSA, Mindestbedarf und Szenario-Leiste (Cockpit 2.0): Alle neuen Angaben sind optional. Ohne sie bleibt die Darstellung
+  // so, wie die Tests oben sie prüfen.
+
+  describe('TSA, Mindestbedarf und Szenario-Leiste', () => {
+    /** TSA 1,5 FTE über 24 Monate; der Bedarf von 5,0 FTE ist am Day 1 gedeckt, nach dem TSA-Ende fehlen 1,5 FTE */
+    const BLOCK_D: TomCapability = {
+      id: 'CAP04',
+      name: 'Block D',
+      department: 'Unit D',
+      location: 'FRA',
+      targetGrade: 9,
+      istFte: 5,
+      sollKeepFte: 2,
+      sollTransferFte: 1,
+      sollCutFte: 0.5,
+      sollNewFte: 0.5,
+      tsaFte: 1.5,
+      tsaDurationMonths: 24,
+      operationalDemandFte: 5,
+      sourceNodeIds: ['D1', 'D2'],
+      rationale: '',
+    }
+    /** Der Bedarf von 3,5 FTE liegt über der Besetzung von 2,0 FTE: Schon am Day 1 fehlen 1,5 FTE */
+    const BLOCK_E: TomCapability = {
+      id: 'CAP05',
+      name: 'Block E',
+      department: 'Unit E',
+      location: 'DUS',
+      targetGrade: null,
+      istFte: 2,
+      sollKeepFte: 2,
+      sollTransferFte: 0,
+      sollCutFte: 0,
+      sollNewFte: 0,
+      operationalDemandFte: 3.5,
+      sourceNodeIds: ['E1'],
+      rationale: '',
+    }
+    /** Der Bedarf von 1,0 FTE ist gedeckt */
+    const BLOCK_F: TomCapability = { ...BLOCK_E, id: 'CAP06', name: 'Block F', department: 'Unit F', istFte: 3, sollKeepFte: 3, operationalDemandFte: 1, sourceNodeIds: ['F1'] }
+    const TSA_TOM = [BLOCK_D, BLOCK_E, BLOCK_F]
+
+    /** Wie die Anwendung: Bilanz, TSA-Lebenszyklus und Funktionsbilanz aus dem TOM des aktiven Szenarios (36 Monate Standard) */
+    const tsaProps = (locale: Locale, patch: Partial<Props> = {}): Props => {
+      const tom = patch.tom ?? TSA_TOM
+      const summary = summarizeTom(tom)
+      return propsFor(locale, {
+        tom,
+        summary,
+        heads: new Map(),
+        alert: tomAlert(summary, locale),
+        unbalancedNames: [],
+        staleIds: new Set(),
+        defaultTsaMonths: 36,
+        tsaOverview: computeTsaOverview(tom, { defaultMonths: 36 }),
+        functionBalance: calculateFunctionBalance(tom, locale),
+        ...patch,
+      })
+    }
+    const groups = () => [...container.querySelectorAll('[role="group"]')]
+
+    it('zeigt die Zeile „TSA und Mindestbedarf“ nur mit Standard-Laufzeit oder bei Blöcken, die schon Werte tragen', () => {
+      show(propsFor('de'))
+      expect(groups()).toHaveLength(0)
+      expect(container.querySelector('li[title^="Kapazität in der Bank SE"]')).toBeNull()
+
+      show(propsFor('de', { defaultTsaMonths: 36 }))
+      expect(groups()).toHaveLength(TOM.length)
+
+      show(propsFor('de', { tom: [BLOCK_A, BLOCK_D], summary: summarizeTom([BLOCK_A, BLOCK_D]), heads: new Map() }))
+      expect(groups().map((group) => group.closest('article')?.getAttribute('aria-label'))).toEqual(['SOLL: Block D'])
+    })
+
+    it('stellt die Szenario-Leiste über die Überschrift des Reiters', () => {
+      show(propsFor('de', { scenarioBar: <aside aria-label="Leiste" /> }))
+
+      const root = container.firstElementChild!
+      expect(root.children[0].getAttribute('aria-label')).toBe('Leiste')
+      expect(root.children[1].getAttribute('aria-label')).toBe('TOM-Designer')
+    })
+
+    it('nennt auf Deutsch Eingaben, Chips, Tooltips und die vorgegebene Warnung der Funktionsbilanz im Wortlaut', () => {
+      show(tsaProps('de', { unbalancedNames: ['Block X'] }))
+      const items = [...region('FTE-Bilanz')!.querySelectorAll('li')]
+
+      expect(items.map((item) => item.textContent)).toEqual([
+        'IST-FTE: 10,0',
+        'Verbleib Bank SE (FTE): 7,0',
+        'TSA-Kapazität (FTE): 1,5',
+        'Übergang § 613a (FTE): 1,0',
+        'Netto-Abbau (FTE): 0,5',
+        'Aufbau (FTE): 0,5',
+        '⚡ Unstimmige Summe: 1 Funktionsblock',
+        '⚠ Mindestbedarf unterschritten: 1 Funktion',
+        '⚠ Nach TSA-Ende unter Mindestbedarf: 1 Funktion',
+      ])
+      expect(items[2].title).toBe(
+        'Kapazität in der Bank SE, die befristet für das TSA (Übergangsdienstleistungsvertrag) zugunsten der Käufer-Niederlassung gebunden ist: Sie zählt am Day 1 zum Verbleib und entfällt mit dem Ende der Laufzeit (Stranded Capacity). Längste Laufzeit: 24 Monate · TSA-Umfang: 36,0 FTE-Monate (Kostenindikator)',
+      )
+      // Mit TSA nennt der Tooltip die Identität einschließlich TSA, ohne TSA bleibt er wie bisher (siehe oben).
+      expect(items[6].title).toBe('Verbleib, TSA, Übergang und Abbau entsprechen nicht dem IST-FTE: Block X')
+      expect(items[7].title).toBe(
+        '⚠ Prozessrisiko / Überlastungsgefahr (§ 87 Abs. 1 Nr. 7 BetrVG): In Funktion Block E fehlen 1,5 FTE zur operativen Mindestabdeckung.',
+      )
+      expect(items[8].title).toBe(
+        '⚠ Prozessrisiko nach TSA-Ende (§ 87 Abs. 1 Nr. 7 BetrVG): In Funktion Block D fehlen nach Ablauf des TSA 1,5 FTE zur operativen Mindestabdeckung.',
+      )
+
+      const blockD = card('SOLL: Block D')
+      expect([...blockD.querySelectorAll('[role="group"] label')].map((label) => label.textContent)).toEqual([
+        'TSA-Kapazität (FTE)',
+        'TSA-Laufzeit (Monate)',
+        'Mindestbedarf (FTE)',
+      ])
+      const [demandNote, balance] = blockD.querySelectorAll<HTMLElement>('[role="status"]')
+      expect(demandNote.textContent).toBe('⚠ Nach TSA-Ende fehlen 1,5 FTE zum Mindestbedarf')
+      expect(demandNote.title).toBe(
+        'Mindestbedarf 5,0 FTE · besetzt am Day 1: 5,0 FTE (Verbleib + TSA + Übergang + Aufbau) · nach TSA-Ende: 3,5 FTE (Verbleib + Übergang + Aufbau)',
+      )
+      expect(balance.textContent).toBe('⚠ −0,5 FTE Abbau · TSA 1,5 FTE · +0,5 FTE Aufbau')
+      expect(balance.title).toBe('IST 5,0 FTE = Verbleib 2,0 + TSA 1,5 + Übergang 1,0 + Abbau 0,5')
+    })
+
+    describe.each(LOCALES)('%s: TSA, Mindestbedarf und Lücken', (locale) => {
+      const { tom: texts, balanceText } = MESSAGES[locale]
+      const tsa = texts.soll.tsaDemand
+      const fte = (value: number) => formatFteFor(value, locale)
+      const checkNoGerman = () => {
+        if (locale !== 'de') expectNoGerman(container, locale)
+      }
+      const input = (name: string, label: string) => field<HTMLInputElement>(card(texts.soll.label(name)), label)
+      /** Hinweis zum Mindestbedarf und Stand der Planung am Ende der SOLL-Karte */
+      const notes = (name: string) => [...card(texts.soll.label(name)).querySelectorAll<HTMLElement>('[role="status"]')]
+
+      it('meldet TSA-Kapazität, Laufzeit und Mindestbedarf mit den Feldern des TOM; ein leeres Feld entfernt die Angabe', () => {
+        const { onChange } = show(tsaProps(locale), locale)
+        const [capacity, months, demand] = [tsa.fte.label, tsa.months.label, tsa.demand.label].map((label) => input('Block D', label))
+        expect([capacity.value, months.value, demand.value]).toEqual(['1.5', '24', '5'])
+        expect(months.getAttribute('max')).toBe('120')
+
+        enter(capacity, '2')
+        expect(onChange).toHaveBeenLastCalledWith('CAP04', { tsaFte: 2 }, 'tsaFte')
+        enter(months, '12')
+        expect(onChange).toHaveBeenLastCalledWith('CAP04', { tsaDurationMonths: 12 }, 'tsaDurationMonths')
+        // 0 ist ein erfasster Mindestbedarf, nicht „nicht erfasst“.
+        enter(demand, '0')
+        expect(onChange).toHaveBeenLastCalledWith('CAP04', { operationalDemandFte: 0 }, 'operationalDemandFte')
+
+        // Leer heißt „Angabe entfällt“: Der Schlüssel steht mit `undefined` im Änderungswunsch, sonst bliebe der Wert im TOM.
+        for (const [name, edited] of [['tsaDurationMonths', months], ['operationalDemandFte', demand]] as const) {
+          enter(edited, '')
+          const [id, edit, key] = vi.mocked(onChange).mock.lastCall!
+          expect([id, key, Object.keys(edit), edit[name]]).toEqual(['CAP04', name, [name], undefined])
+        }
+        checkNoGerman()
+      })
+
+      it('zeigt den Standard des Szenarios als Platzhalter der Laufzeit und „nicht erfasst“ beim Mindestbedarf', () => {
+        show(propsFor(locale, { defaultTsaMonths: 24 }), locale)
+
+        const [capacity, months, demand] = [tsa.fte.label, tsa.months.label, tsa.demand.label].map((label) => input('Block A', label))
+        expect([capacity.value, months.value, months.placeholder, demand.value, demand.placeholder]).toEqual(['0', '', '24', '', tsa.demand.placeholder])
+        expect(months.title).toBe(tsa.months.title(24, 120))
+        checkNoGerman()
+      })
+
+      it('markiert ungültige Laufzeiten und Mengen, ohne sie weiterzugeben, und zeigt beim Verlassen den gespeicherten Wert', () => {
+        const { onChange } = show(tsaProps(locale), locale)
+        const months = input('Block D', tsa.months.label)
+        const demand = input('Block D', tsa.demand.label)
+
+        // Nur ganze Monate von 1 bis 120
+        for (const invalid of ['0', '121', '2.5', '-3', '1e2']) {
+          enter(months, invalid)
+          expect(months.getAttribute('aria-invalid'), invalid).toBe('true')
+        }
+        for (const invalid of ['-1', '1e3']) {
+          enter(demand, invalid)
+          expect(demand.getAttribute('aria-invalid'), invalid).toBe('true')
+        }
+        expect(onChange).not.toHaveBeenCalled()
+
+        for (const valid of ['1', '120']) {
+          enter(months, valid)
+          expect(months.getAttribute('aria-invalid'), valid).toBe('false')
+        }
+        expect(onChange).toHaveBeenLastCalledWith('CAP04', { tsaDurationMonths: 120 }, 'tsaDurationMonths')
+
+        enter(months, '2.5')
+        leave(months)
+        expect([months.value, months.getAttribute('aria-invalid')]).toEqual(['24', 'false'])
+        checkNoGerman()
+      })
+
+      it('nennt TSA-Kapazität und Lücken gegenüber dem Mindestbedarf in der FTE-Bilanz, in den Tooltips und an den Karten', () => {
+        show(tsaProps(locale, { unbalancedNames: ['Block X'] }), locale)
+        const { chips } = texts.balance
+        const items = [...region(texts.balance.region)!.querySelectorAll('li')]
+
+        expect(items.map((item) => item.textContent)).toEqual([
+          texts.balance.chip(chips.ist.label, fte(10)),
+          texts.balance.chip(chips.keep.label, fte(7)),
+          texts.balance.chip(chips.tsa.label, fte(1.5)),
+          texts.balance.chip(chips.transfer.label, fte(1)),
+          texts.balance.chip(chips.cut.label, fte(0.5)),
+          texts.balance.chip(chips.build.label, fte(0.5)),
+          texts.balance.unbalanced.text(1),
+          texts.balance.gaps.day1(1),
+          texts.balance.gaps.afterTsa(1),
+        ])
+        // Der Tooltip nennt die Laufzeit, die Identität mit TSA und die Funktionen im Wortlaut der Funktionsbilanz.
+        expect(items[2].title).toBe(`${chips.tsa.title}. ${texts.balance.tsaTerm(24, fte(36))}`)
+        expect(items[6].title).toBe(texts.balance.unbalanced.titleTsa('Block X'))
+        expect(items[7].title).toBe(balanceText.functions.gap('Block E', fte(1.5)))
+        expect(items[8].title).toBe(balanceText.functions.gapAfterTsa('Block D', fte(1.5)))
+
+        const [noteD] = notes('Block D')
+        expect([noteD.textContent, noteD.title]).toEqual([tsa.status.gapAfterTsa(fte(1.5)), tsa.status.title(fte(5), fte(5), fte(3.5))])
+        expect(notes('Block E')[0].textContent).toBe(tsa.status.gap(fte(1.5)))
+        expect(notes('Block F')[0].textContent).toBe(tsa.status.covered)
+        // Die Identität steht im Tooltip der Karte, mit TSA nur bei Blöcken, die TSA-Kapazität haben.
+        expect(notes('Block D').at(-1)?.title).toBe(texts.soll.balanceTitleTsa(fte(5), fte(2), fte(1.5), fte(1), fte(0.5)))
+        expect(notes('Block D').at(-1)?.textContent).toBe(capabilityBalance(BLOCK_D, locale).label)
+        expect(notes('Block E').at(-1)?.title).toBe(texts.soll.balanceTitle(fte(2), fte(2), fte(0), fte(0)))
+        checkNoGerman()
+      })
+
+      it('zeigt ohne Funktionsbilanz keine Lücken und mit lauter gedeckten Funktionen den Chip „gedeckt“', () => {
+        show(tsaProps(locale, { functionBalance: undefined }), locale)
+        expect(notes('Block D')).toHaveLength(1)
+        expect(region(texts.balance.region)!.textContent).not.toContain(texts.balance.gaps.day1(1))
+
+        show(tsaProps(locale, { tom: [BLOCK_F] }), locale)
+        const items = [...region(texts.balance.region)!.querySelectorAll('li')]
+        expect(items.at(-1)?.textContent).toBe(texts.balance.gaps.covered(1))
+        expect(items.at(-1)?.title).toBe(texts.balance.gaps.coveredTitle)
+        // Ohne TSA-Kapazität im TOM gibt es keinen Chip dafür.
+        expect(items.map((item) => item.textContent)).not.toContain(texts.balance.chip(texts.balance.chips.tsa.label, fte(0)))
+        checkNoGerman()
+      })
     })
   })
 })

@@ -179,6 +179,7 @@ export const en: SlideTexts = {
     governance: (notes: string, warnings: string, seeSection: string) => `${notes}${warnings} – ${seeSection}`,
     governanceWarnings: (warnings: string) => ` (of which ${warnings})`,
     tomKeep: (fte: string) => `Remaining at Bank SE ${fte}`,
+    tomTsa: (fte: string) => `TSA FTE ${fte}`,
     tomTransfer: (fte: string) => `Transfer § 613a ${fte}`,
     tomCut: (fte: string) => `Reduction ${fte}`,
     tomBuild: (fte: string) => `Build-up ${fte}`,
@@ -201,6 +202,7 @@ export const en: SlideTexts = {
       rationale: 'Rationale',
     },
     total: 'Total',
+    tsaColumn: 'TSA FTE',
     noticeTitle: 'Note on the balance',
     unbalanced: (names: string) => `Not balanced: ${names}.`,
     alertTitle: 'Operational change (Betriebsänderung) / social plan to be reviewed (§§ 111, 112 BetrVG, § 95 selection guidelines)',
@@ -208,6 +210,8 @@ export const en: SlideTexts = {
       `The ${istFte} current FTE are matched by only ${keepFte} remaining FTE at Bank SE ` +
       `(${cutFte} reduction, ${transferFte} transfer § 613a). ` +
       'A forced application procedure does not replace social selection (§ 1 para. 3 KSchG).',
+    alertTsa: (fte: string) =>
+      ` Of the remaining FTE, ${fte} FTE are tied up only temporarily for the TSA; once it has ended, the demand ceases (stranded capacity).`,
     alertUnassigned: (fte: string) => ` Not yet assigned to a target: ${fte} FTE.`,
     alertOverAssigned: (fte: string) => ` More assigned than available in the current state: ${fte} FTE.`,
     alertHeads: (parts: string) =>

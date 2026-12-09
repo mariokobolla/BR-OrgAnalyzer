@@ -16,6 +16,7 @@ import {
   capabilityBalance,
   capabilityDifference,
   capabilityHeads,
+  capabilityPositionSets,
   functionCore,
   isCapabilityChanged,
   isLeadPosition,
@@ -27,6 +28,7 @@ import {
   tomAlertText,
   updateCapability,
   type TomApplyMode,
+  type TomCapabilityEdit,
 } from './tom.ts'
 import { buildTree, toRecords, updateNode } from './treeEdit.ts'
 
@@ -946,5 +948,256 @@ A2;Berta;Sachbearbeiter Zinsen;FRA;9;;L1;p3;
     expect(result.notes).toEqual([
       'Funktionsblock „Zinsen“: Wegen Teilzeit sind mehr Köpfe als FTE betroffen – 6 Personen (4,0 FTE) kommen in den Pool.',
     ])
+  })
+})
+
+describe('TSA im TOM (Übergangsdienstleistungsvertrag)', () => {
+  // Block „Abwicklung“: vier Stellen A1 bis A4 = 4,0 FTE neben der Führung L1.
+  const ORG = tree(`
+ID;Name;Titel;Standort;Grade;Abteilung;Manager-ID;Personalnummer;FTE
+L1;Lena;Gruppenleitung;FRA;12;Betrieb;;p1;
+A1;Anton;Sachbearbeiter Abwicklung;FRA;9;;L1;p2;
+A2;Berta;Sachbearbeiterin Abwicklung;FRA;9;;L1;p3;
+A3;Cäsar;Sachbearbeiter Abwicklung;FRA;9;;L1;p4;
+A4;Dora;Sachbearbeiterin Abwicklung;FRA;9;;L1;p5;
+`)
+  const [lead, abwicklung] = reverseEngineerTom(ORG)
+  const plan = (change: Partial<TomCapability>): TomCapability[] => [lead, { ...abwicklung, ...change }]
+  /** Je 1,0 FTE Verbleib, TSA, Übergang und Abbau: 4,0 FTE im IST */
+  const SPLIT = { sollKeepFte: 1, tsaFte: 1, sollTransferFte: 1, sollCutFte: 1 }
+  const TSA_NOTE = (fte: string, months: string) =>
+    `Funktionsblock „Abwicklung“: ${fte} FTE sind nur für die Dauer des TSA gebunden (bis Monat ${months}); ` +
+    'danach droht ungenutzte Kapazität (Stranded Capacity).'
+
+  it('bilanziert je Funktionsblock IST = Verbleib + TSA + Übergang + Abbau', () => {
+    expect(capabilityDifference({ ...abwicklung, ...SPLIT })).toBe(0)
+    expect(capabilityDifference({ ...abwicklung, sollKeepFte: 2, tsaFte: 1 })).toBe(1)
+    expect(capabilityDifference({ ...abwicklung, sollKeepFte: 3, tsaFte: 2 })).toBe(-1)
+    expect(capabilityDifference({ ...abwicklung, sollKeepFte: 4 })).toBe(0)
+    // Ein Aufbau ist neue Kapazität und nicht Teil des IST.
+    expect(capabilityDifference({ ...abwicklung, ...SPLIT, sollNewFte: 2 })).toBe(0)
+    // Hundertstel: 0,1 + 0,2 = 0,3
+    expect(capabilityDifference({ ...abwicklung, istFte: 0.3, sollKeepFte: 0.1, tsaFte: 0.2 })).toBe(0)
+    expect(summarizeTom(plan({ sollKeepFte: 2, tsaFte: 1 })).unbalancedIds).toEqual([abwicklung.id])
+    expect(summarizeTom(plan(SPLIT)).unbalancedIds).toEqual([])
+  })
+
+  it('ändert bei Verbleib plus TSA gleich dem IST nichts: unverändert, solange nichts übergeht oder wegfällt', () => {
+    expect(isCapabilityChanged({ ...abwicklung, sollKeepFte: 2, tsaFte: 2 })).toBe(false)
+    expect(isCapabilityChanged({ ...abwicklung, sollKeepFte: 2, tsaFte: 2, sollNewFte: 1 })).toBe(false)
+    // Ohne das TSA wäre derselbe Verbleib eine Verkleinerung (wie bisher).
+    expect(isCapabilityChanged({ ...abwicklung, sollKeepFte: 2 })).toBe(true)
+    expect(isCapabilityChanged({ ...abwicklung, sollKeepFte: 1, tsaFte: 2 })).toBe(true)
+    expect(isCapabilityChanged({ ...abwicklung, sollKeepFte: 3, tsaFte: 0.5, sollTransferFte: 0.5 })).toBe(true)
+    expect(isCapabilityChanged({ ...abwicklung, sollKeepFte: 3, tsaFte: 0.5, sollCutFte: 0.5 })).toBe(true)
+  })
+
+  it('führt in der FTE-Bilanz die TSA-Kapazität aus und rechnet sie zum Stellenvolumen der Bank SE', () => {
+    expect(summarizeTom(plan({ sollKeepFte: 1, tsaFte: 1.5, sollTransferFte: 1.5 }))).toEqual({
+      istFte: 5,
+      keepFte: 2,
+      tsaFte: 1.5,
+      transferFte: 1.5,
+      cutFte: 0,
+      newFte: 0,
+      sollFte: 3.5,
+      differenceFte: 0,
+      unbalancedIds: [],
+      socialPlanAlert: true,
+    })
+    // Verbleib und TSA gleich dem IST: kein Anlass für Betriebsänderung oder Sozialplan; weniger Volumen schon.
+    expect(summarizeTom(plan({ sollKeepFte: 2, tsaFte: 2 }))).toMatchObject({ sollFte: 5, socialPlanAlert: false })
+    expect(summarizeTom(plan({ sollKeepFte: 1, tsaFte: 2 }))).toMatchObject({ sollFte: 4, socialPlanAlert: true })
+    expect(summarizeTom(plan({ sollKeepFte: 2, tsaFte: 2, sollNewFte: 1.5 })).sollFte).toBe(6.5)
+  })
+
+  it('schreibt ohne TSA keine Angabe `tsaFte` in die Bilanz und in die abgeleiteten Funktionsblöcke', () => {
+    expect(summarizeTom(plan({}))).not.toHaveProperty('tsaFte')
+    expect(summarizeTom(plan({ tsaFte: 0 }))).not.toHaveProperty('tsaFte')
+    expect(summarizeTom(SAMPLE_TOM)).not.toHaveProperty('tsaFte')
+    for (const capability of [...reverseEngineerTom(ORG), newCapability([])]) {
+      expect(Object.keys(capability).filter((key) => ['tsaFte', 'tsaDurationMonths', 'operationalDemandFte'].includes(key))).toEqual([])
+    }
+  })
+
+  it('hängt die TSA-Kapazität an den Stand des Funktionsblocks, vor einen Aufbau', () => {
+    expect(capabilityBalance({ ...abwicklung, sollKeepFte: 2, tsaFte: 2 })).toEqual({ status: 'balanced', label: '✓ Ausgeglichen · TSA 2,0 FTE' })
+    expect(capabilityBalance({ ...abwicklung, sollKeepFte: 2, tsaFte: 2, sollNewFte: 0.5 }).label).toBe(
+      '✓ Ausgeglichen · TSA 2,0 FTE · +0,5 FTE Aufbau',
+    )
+    expect(capabilityBalance({ ...abwicklung, sollKeepFte: 1, tsaFte: 2, sollTransferFte: 1 })).toEqual({
+      status: 'transfer',
+      label: '⇄ 1,0 FTE Übergang § 613a · TSA 2,0 FTE',
+    })
+    expect(capabilityBalance({ ...abwicklung, ...SPLIT })).toEqual({ status: 'cut', label: '⚠ −1,0 FTE Abbau · TSA 1,0 FTE' })
+    expect(capabilityBalance({ ...abwicklung, sollKeepFte: 2, tsaFte: 1 })).toEqual({
+      status: 'mismatch',
+      label: '⚡ Unstimmige Summe (1,0 FTE offen) · TSA 1,0 FTE',
+    })
+    // Ohne TSA unverändert, auch bei `tsaFte: 0`.
+    expect(capabilityBalance({ ...abwicklung, tsaFte: 0 }).label).toBe('✓ Ausgeglichen')
+  })
+
+  it('rechnet im Sozialplan-Hinweis die TSA-Kapazität zum Verbleib und nennt ihren befristeten Anteil', () => {
+    expect(tomAlertText(summarizeTom(plan({ sollKeepFte: 1, tsaFte: 1.5, sollTransferFte: 1.5 })))).toBe(
+      'Betriebsänderung / Sozialplan prüfen (§§ 111, 112 BetrVG, § 95 Auswahlrichtlinien): Den 5,0 IST-FTE stehen nur 3,5 Verbleib-FTE ' +
+        'in Bank SE gegenüber (0,0 Abbau, 1,5 Übergang § 613a). Ein erzwungenes Bewerbungsverfahren ersetzt keine Sozialauswahl ' +
+        '(§ 1 Abs. 3 KSchG). Von den Verbleib-FTE sind 1,5 FTE nur befristet für das TSA gebunden; danach entfällt der Bedarf ' +
+        '(Stranded Capacity).',
+    )
+    // Ohne Anlass bleibt es beim fehlenden Hinweis, auch wenn es TSA gibt.
+    expect(tomAlertText(summarizeTom(plan({ sollKeepFte: 2, tsaFte: 2 })))).toBeNull()
+  })
+
+  it('ordnet die TSA-Stellen wie den Verbleib zu: Übergang und Abbau folgen erst danach', () => {
+    const withTsa = plan(SPLIT)
+    const sets = capabilityPositionSets(ORG, withTsa)
+    expect([...sets.transfer]).toEqual(['A3'])
+    expect([...sets.cut]).toEqual(['A4'])
+    // Dieselbe Zuordnung wie 2,0 FTE Verbleib ohne TSA.
+    expect(capabilityPositionSets(ORG, plan({ sollKeepFte: 2, sollTransferFte: 1, sollCutFte: 1 }))).toEqual(sets)
+    expect(capabilityHeads(ORG, withTsa).get(abwicklung.id)).toEqual({ istHeads: 4, cutHeads: 1, transferHeads: 1, headsExceedFte: false })
+  })
+
+  it('lässt bei „Bestand vorläufig fortschreiben“ die TSA-Personen sitzen und nennt den Zeitraum im Hinweis', () => {
+    const result = applyTomToSoll(ORG, plan(SPLIT), { mode: 'preserve' })
+    expect(ids(result.soll)).toEqual(['L1', 'A1', 'A2'])
+    expect(result.sollPool.map((person) => [person.oldNodeId, person.transfer === true])).toEqual([
+      ['A3', true],
+      ['A4', false],
+    ])
+    expect(result.newVacancyIds).toEqual([])
+    expect(result.notes).toEqual([TSA_NOTE('1,0', '36')])
+    // Das Stellenvolumen der Bank SE im SOLL ist Verbleib + TSA.
+    expect(fteSum(result.soll)).toBe(summarizeTom(plan(SPLIT)).sollFte)
+  })
+
+  it('nimmt für den Hinweis die eigene Laufzeit des Blocks, sonst die des Szenarios, sonst 36 Monate', () => {
+    const notes = (change: Partial<TomCapability>, tsaMonths?: number) =>
+      applyTomToSoll(ORG, plan({ ...SPLIT, ...change }), { mode: 'preserve', tsaMonths }).notes
+    expect(notes({}, 24)).toEqual([TSA_NOTE('1,0', '24')])
+    expect(notes({ tsaDurationMonths: 12 }, 24)).toEqual([TSA_NOTE('1,0', '12')])
+    expect(notes({}, 0)).toEqual([TSA_NOTE('1,0', '36')])
+  })
+
+  it('legt Vakanzen für Verbleib, TSA und Aufbau an und rundet auf ganze Stellen einschließlich TSA', () => {
+    const grown = applyTomToSoll(ORG, plan({ ...SPLIT, sollNewFte: 1 }), { mode: 'preserve' })
+    // Besetzt sind zwei Stellen (Verbleib und TSA); geplant sind drei: eine neue Vakanz.
+    expect(grown.newVacancyIds).toEqual(['A5'])
+    expect(fteSum(grown.soll)).toBe(4)
+
+    const rounded = applyTomToSoll(ORG, plan({ sollKeepFte: 1, tsaFte: 1.5, sollTransferFte: 1.5 }), { mode: 'preserve' })
+    expect(ids(rounded.soll)).toEqual(['L1', 'A1', 'A2', 'A3'])
+    expect(rounded.notes).toEqual([
+      'Funktionsblock „Abwicklung“: Auf ganze Stellen gerundet – 3,0 statt 2,5 FTE Verbleib einschließlich TSA.',
+      TSA_NOTE('1,5', '36'),
+    ])
+  })
+
+  it('affectedToPool: Verbleib plus TSA gleich dem IST lässt alle Personen sitzen und meldet nur das TSA', () => {
+    const result = applyTomToSoll(ORG, plan({ sollKeepFte: 2, tsaFte: 2 }), { mode: 'affectedToPool' })
+    expect(ids(result.soll)).toEqual(['L1', 'A1', 'A2', 'A3', 'A4'])
+    expect(flattenTree(result.soll).every((node) => node.name !== '')).toBe(true)
+    expect(result.sollPool).toEqual([])
+    expect(result.vacatedIds).toEqual([])
+    expect(result.notes).toEqual([
+      'Kein Funktionsblock mit Personen wird verkleinert, geteilt oder übergeben: Alle Personen bleiben auf ihren Stellen.',
+      TSA_NOTE('2,0', '36'),
+    ])
+  })
+
+  it('affectedToPool: Ein veränderter Block bleibt mit Verbleib und TSA als Vakanz stehen; die Beschreibung nennt das TSA', () => {
+    const result = applyTomToSoll(ORG, plan(SPLIT), { mode: 'affectedToPool' })
+    expect(result.vacatedIds).toEqual(['A1', 'A2'])
+    expect(ids(result.soll)).toEqual(['L1', 'A1', 'A2'])
+    expect(result.sollPool.map((person) => person.oldNodeId)).toEqual(['A1', 'A2', 'A3', 'A4'])
+    expect(result.sollPool[0].note).toBe(
+      'Funktionsblock „Abwicklung“ laut SOLL-TOM verändert (Verbleib 1,0 von 4,0 FTE, TSA 1,0 FTE, Übergang § 613a 1,0 FTE, Abbau 1,0 FTE): ' +
+        'neutral im Pool, keine Vorauswahl – die Zuordnung steht aus (§ 95 BetrVG, § 1 Abs. 3 KSchG).',
+    )
+  })
+
+  it('Tabula Rasa: Verbleib und TSA bleiben als Vakanzen stehen, Übergang und Abbau entfallen', () => {
+    const result = applyTomToSoll(ORG, plan(SPLIT), { mode: 'tabulaRasa' })
+    expect(result.vacatedIds).toEqual(['A1', 'A2'])
+    expect(ids(result.soll)).toEqual(['L1', 'A1', 'A2'])
+    expect(result.sollPool.map((person) => person.oldNodeId)).toEqual(['A1', 'A2', 'A3', 'A4'])
+  })
+
+  it('ändert für Funktionsblöcke ohne TSA nichts: dieselbe Überführung mit und ohne `tsaFte: 0`', () => {
+    for (const mode of ['affectedToPool', 'preserve', 'tabulaRasa'] as const) {
+      const base = plan({ sollKeepFte: 2, sollTransferFte: 1, sollCutFte: 1 })
+      expect(applyTomToSoll(ORG, plan({ sollKeepFte: 2, sollTransferFte: 1, sollCutFte: 1, tsaFte: 0 }), { mode })).toEqual(
+        applyTomToSoll(ORG, base, { mode }),
+      )
+    }
+  })
+})
+
+describe('updateCapability: TSA, Laufzeit und Mindestbedarf', () => {
+  const [lead, block] = reverseEngineerTom(
+    tree(`
+ID;Name;Titel;Standort;Grade;Abteilung;Manager-ID;Personalnummer;FTE
+L1;Lena;Gruppenleitung;FRA;12;Betrieb;;p1;
+A1;Anton;Sachbearbeiter Abwicklung;FRA;9;;L1;p2;
+`),
+  )
+  const base = [lead, block]
+  const edit = (capabilities: readonly TomCapability[], change: TomCapabilityEdit) => updateCapability(capabilities, block.id, change)
+  const filled = edit(base, { tsaFte: 2, tsaDurationMonths: 24, operationalDemandFte: 3 })
+  const KEYS = ['tsaFte', 'tsaDurationMonths', 'operationalDemandFte']
+  const keysOf = (capabilities: readonly TomCapability[]) => Object.keys(capabilities[1]).filter((key) => KEYS.includes(key))
+
+  it('speichert die drei Angaben und ändert nur den benannten Funktionsblock', () => {
+    expect(filled).not.toBe(base)
+    expect(filled[1]).toMatchObject({ tsaFte: 2, tsaDurationMonths: 24, operationalDemandFte: 3 })
+    expect(filled[0]).toBe(lead)
+    expect(keysOf(base)).toEqual([])
+  })
+
+  it('rundet TSA-FTE und Mindestbedarf auf Hundertstel', () => {
+    expect(edit(base, { tsaFte: 1.234, operationalDemandFte: 2.678 })[1]).toMatchObject({ tsaFte: 1.23, operationalDemandFte: 2.68 })
+    expect(edit(base, { tsaFte: 0.1 + 0.2 })[1].tsaFte).toBe(0.3)
+  })
+
+  it('entfernt TSA-FTE bei 0, negativ, NaN, ohne Wert und bei einem Wert, der auf 0 rundet; der Schlüssel fehlt dann', () => {
+    for (const tsaFte of [0, -1, Number.NaN, Number.POSITIVE_INFINITY, undefined, 0.004]) {
+      const cleared = edit(filled, { tsaFte })
+      expect(cleared[1], String(tsaFte)).not.toHaveProperty('tsaFte')
+      expect(cleared[1]).toMatchObject({ tsaDurationMonths: 24, operationalDemandFte: 3 })
+    }
+  })
+
+  it('verlangt als Laufzeit ganze Monate von 1 bis 120, sonst entfällt die Angabe', () => {
+    expect([1, 24, 120].map((tsaDurationMonths) => edit(base, { tsaDurationMonths })[1].tsaDurationMonths)).toEqual([1, 24, 120])
+    for (const tsaDurationMonths of [0, -12, 1.5, 121, Number.NaN, undefined]) {
+      expect(edit(filled, { tsaDurationMonths })[1], String(tsaDurationMonths)).not.toHaveProperty('tsaDurationMonths')
+    }
+  })
+
+  it('erfasst den Mindestbedarf ab 0 (0 ist eine gültige Erfassung) und entfernt negative und fehlende Angaben', () => {
+    expect(edit(base, { operationalDemandFte: 0 })[1]).toHaveProperty('operationalDemandFte', 0)
+    expect(Object.is(edit(base, { operationalDemandFte: -0 })[1].operationalDemandFte, 0)).toBe(true)
+    for (const operationalDemandFte of [-0.5, Number.NaN, undefined]) {
+      expect(edit(filled, { operationalDemandFte })[1], String(operationalDemandFte)).not.toHaveProperty('operationalDemandFte')
+    }
+  })
+
+  it('lässt „fehlt“ und „geleert“ als gleich gelten: keine leere Änderung für „Rückgängig“', () => {
+    expect(edit(base, { tsaFte: undefined })).toBe(base)
+    expect(edit(base, { tsaFte: 0, tsaDurationMonths: 0, operationalDemandFte: -1 })).toBe(base)
+    expect(edit(base, { tsaFte: Number.NaN, operationalDemandFte: undefined })).toBe(base)
+    expect(edit(filled, { tsaFte: 2, tsaDurationMonths: 24, operationalDemandFte: 3 })).toBe(filled)
+    // Auf denselben gespeicherten Wert gerundet
+    expect(edit(filled, { tsaFte: 2.001 })).toBe(filled)
+    expect(edit(filled, { tsaFte: 3 })).not.toBe(filled)
+    expect(edit(filled, { tsaDurationMonths: 36 })[1]).toMatchObject({ tsaDurationMonths: 36 })
+  })
+
+  it('ändert die übrigen Angaben wie bisher, auch zusammen mit den neuen', () => {
+    const changed = edit(base, { sollKeepFte: 0.5, tsaFte: 0.5, rationale: 'TSA-Block' })
+    expect(changed[1]).toMatchObject({ sollKeepFte: 0.5, tsaFte: 0.5, rationale: 'TSA-Block', istFte: block.istFte })
+    expect(edit(base, { sollKeepFte: block.sollKeepFte })).toBe(base)
+    expect(updateCapability(base, 'CAP99', { tsaFte: 1 })).toBe(base)
   })
 })

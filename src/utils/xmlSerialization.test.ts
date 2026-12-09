@@ -1,11 +1,19 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest'
-import type { MeetingMeta, PoolPerson, TomCapability } from '../types.ts'
+import type { Departure, MeetingMeta, PoolPerson, RestructuringScenario, TomCapability, UnitTags } from '../types.ts'
 import type { DecisionMap } from './decisions.ts'
 import { IST, META, buildSoll } from './testScenario.ts'
 import { flattenTree } from './tree.ts'
-import { addNode, updateNode } from './treeEdit.ts'
-import { XML_FORMAT_VERSION, exportToXml, importFromXml, xmlFileName, type XmlBoardState } from './xmlSerialization.ts'
+import { addNode, buildTree, updateNode, type NodeRecord } from './treeEdit.ts'
+import {
+  XML_BASE_FORMAT_VERSION,
+  XML_FORMAT_VERSION,
+  exportToXml,
+  importFromXml,
+  xmlFileName,
+  xmlFormatVersionFor,
+  type XmlBoardState,
+} from './xmlSerialization.ts'
 
 const TOM: TomCapability[] = [
   {
@@ -84,7 +92,8 @@ describe('XML-Speicherung: exportToXml und importFromXml', () => {
     const xml = exportToXml(state(), { createdAt: CREATED })
 
     expect(xml.startsWith('<?xml version="1.0" encoding="UTF-8"?>\n<brOrgBoard formatVersion="2" createdAt="2026-12-06">\n')).toBe(true)
-    expect(XML_FORMAT_VERSION).toBe(2)
+    expect(XML_FORMAT_VERSION).toBe(3)
+    expect(XML_BASE_FORMAT_VERSION).toBe(2)
     expect(xml.endsWith('</brOrgBoard>\n')).toBe(true)
     const order = ['<meta>', '<istOrg>', '<tom>', '<sollOrg>', '<sollPool>'].map((tag) => xml.indexOf(tag))
     expect(order.every((position) => position > 0)).toBe(true)
@@ -205,9 +214,9 @@ describe('XML-Speicherung: Fehlerfälle', () => {
   })
 
   it('lehnt unbekannte Formatversionen ab', () => {
-    for (const version of ['3', '0', 'zwei', '2.5', '']) {
+    for (const version of ['4', '0', 'zwei', '2.5', '']) {
       expect(() => importFromXml(`<brOrgBoard formatVersion="${version}"><istOrg/><sollOrg/></brOrgBoard>`), version).toThrow(
-        `Das Dateiformat „${version}“ wird nicht unterstützt (unterstützt: 1 bis 2)`,
+        `Das Dateiformat „${version}“ wird nicht unterstützt (unterstützt: 1 bis 3)`,
       )
     }
   })
@@ -579,6 +588,420 @@ describe('XML-Speicherung: Beschlüsse des Betriebsrats zu den § 99-Maßnahmen'
     expect(() => read('<decision key="K1" status="approved"/><decision key="K1" status="postponed"/>')).toThrow(
       'Beschluss 2: Schlüssel „K1“ ist doppelt vergeben.',
     )
+  })
+})
+
+describe('XML-Speicherung: Version 3 (Restrukturierungs-Cockpit)', () => {
+  const TSA_BLOCK: TomCapability = {
+    id: 'CAP10',
+    name: 'IT-Betrieb Zahlungsverkehr',
+    department: 'IT/Infrastruktur',
+    location: 'FRA',
+    targetGrade: 10,
+    istFte: 8,
+    sollKeepFte: 3,
+    sollTransferFte: 2,
+    sollCutFte: 0.5,
+    sollNewFte: 1,
+    tsaFte: 2.5,
+    tsaDurationMonths: 24,
+    operationalDemandFte: 4,
+    sourceNodeIds: ['P003', 'P004'],
+    rationale: 'Betrieb für die Käufer-Niederlassung\nbis zur Migration',
+  }
+  // Ein erfasster Mindestbedarf von 0 ist ein gültiger Wert und bleibt erhalten.
+  const DEMAND_ZERO: TomCapability = { ...TOM[1], operationalDemandFte: 0 }
+  const SCENARIOS: RestructuringScenario[] = [
+    {
+      id: 'mgmt_proposal',
+      name: 'Management-Plan',
+      description: 'Ausgangsplan der Bank SE',
+      author: 'management',
+      createdAt: '2026-12-01',
+      parameters: { tsaMonths: 36, targetTransferRatio: 0.4 },
+      tom: [TSA_BLOCK, TOM[0]],
+    },
+    {
+      id: 'br_alternative',
+      name: 'BR-Gegenentwurf "kurzes TSA"',
+      description: 'Zeile 1\nZeile 2 mit <Sonderzeichen> & Umlauten: äöü',
+      author: 'works_council',
+      createdAt: '2026-12-05',
+      parameters: { tsaMonths: 24, targetTransferRatio: 0.333333 },
+      tom: [{ ...TSA_BLOCK, tsaFte: 1, tsaDurationMonths: 12, sollTransferFte: 3.5 }, DEMAND_ZERO],
+    },
+  ]
+  const UNIT_TAGS: UnitTags = { P002: { perimeter: 'carveout', stage: 2 }, P004: { stage: 4 }, P005: { perimeter: 'hybrid' } }
+  const DEPARTURES: Departure[] = [
+    { oldNodeId: 'P003', name: 'Carla Ärger', personnelNumber: '0001234', fte: 0.5, reason: 'partial_retirement', note: 'Altersteilzeit ab 03/2027\n(Blockmodell)' },
+    { oldNodeId: '', name: '', personnelNumber: 'x123456', reason: 'termination_agreement' },
+    { oldNodeId: 'P006', name: 'Hugo', reason: 'retirement' },
+  ]
+  const BUYER_RECORDS: NodeRecord[] = [
+    { id: 'K001', name: '', title: 'Leitung Operations', grade: 13, location: 'FRA', department: 'Operations', isInternal: true, managerId: null },
+    {
+      id: 'K002',
+      name: '',
+      title: 'Sachbearbeiter/in Zahlungsverkehr',
+      grade: 9,
+      location: 'FRA',
+      department: '',
+      isInternal: true,
+      managerId: 'K001',
+      suggestedOccupants: [{ name: 'Carla Ärger', personnelNumber: '0001234', fte: 0.5, isInternal: true }],
+    },
+  ]
+  const BUYER = {
+    name: 'Käufer-Niederlassung',
+    meta: { title: 'Musterfall: Käufer-Niederlassung', division: 'Operations', meetingDate: '2026-12-10', agendaItem: '4.2', transitionMandate: true },
+    ist: [],
+    soll: buildTree(BUYER_RECORDS).tree,
+    sollPool: [{ ...POOL[0], transferConsent: 'consented' as const }],
+    tom: [{ ...DEMAND_ZERO, id: 'CAP90' }],
+    decisions: { 'ZUGANG_99|K002|carla ärger': { status: 'approved', note: 'Eingruppierung geprüft' } } satisfies DecisionMap,
+  } satisfies NonNullable<XmlBoardState['buyer']>
+
+  /** Ein Stand, der jede Angabe der Version 3 nutzt. */
+  function v3State(): XmlBoardState {
+    return {
+      ...state(),
+      meta: { ...META, transferDate: '2027-01-01', electionCommitteeAppointed: true, mandateExtended: true },
+      tom: [TSA_BLOCK, DEMAND_ZERO, TOM[0]],
+      decisions: { 'VERSETZUNG_99|P004|david': { status: 'rejected', reasonNos: [3] } },
+      unitTags: UNIT_TAGS,
+      scenarios: SCENARIOS,
+      activeScenarioId: 'br_alternative',
+      departures: DEPARTURES,
+      buyer: BUYER,
+    }
+  }
+
+  it('schreibt einen Stand ohne Angaben der Version 3 byteweise wie bisher (Version 2)', () => {
+    const ist = buildTree([{ id: 'A1', name: 'Anna', title: 'Leitung', grade: 14, location: 'FRA', department: 'PWM', isInternal: true, managerId: null }]).tree
+    const xml = exportToXml(
+      {
+        meta: { title: 'Reorganisation PWM', division: 'COO', meetingDate: '2026-12-09', agendaItem: '4.1', transitionMandate: true },
+        ist,
+        soll: ist,
+        sollPool: [{ oldNodeId: 'A1', name: 'Anna', oldTitle: 'Leitung', oldGrade: 14, oldLocation: 'FRA', oldDepartment: 'PWM', isInternal: true, transfer: true }],
+        tom: [{ id: 'CAP01', name: 'Zahlungsverkehr', department: 'PWM', location: 'FRA', targetGrade: 10, istFte: 4, sollKeepFte: 3, sollTransferFte: 0, sollCutFte: 1, sollNewFte: 0.5, sourceNodeIds: ['A1'], rationale: 'Volumenrückgang' }],
+        decisions: { 'VERSETZUNG_99|A1|anna': { status: 'approved', note: 'ok' } },
+      },
+      { createdAt: '2026-12-06' },
+    )
+
+    // Diese Datei hat die Fassung vor Version 3 in genau dieser Form geschrieben.
+    expect(xml).toBe(
+      [
+        '<?xml version="1.0" encoding="UTF-8"?>',
+        '<brOrgBoard formatVersion="2" createdAt="2026-12-06">',
+        '  <meta>',
+        '    <titel>Reorganisation PWM</titel>',
+        '    <fachbereich>COO</fachbereich>',
+        '    <sitzungsdatum>2026-12-09</sitzungsdatum>',
+        '    <top>4.1</top>',
+        '    <uebergangsmandat>true</uebergangsmandat>',
+        '  </meta>',
+        '  <istOrg>',
+        '    <node id="A1" name="Anna" title="Leitung" grade="14" location="FRA" department="PWM" isInternal="true"/>',
+        '  </istOrg>',
+        '  <tom>',
+        '    <capability id="CAP01" name="Zahlungsverkehr" department="PWM" location="FRA" targetGrade="10" istFte="4" sollKeepFte="3" sollTransferFte="0" sollCutFte="1" sollNewFte="0.5">',
+        '      <source id="A1"/>',
+        '      <rationale>Volumenrückgang</rationale>',
+        '    </capability>',
+        '  </tom>',
+        '  <sollOrg>',
+        '    <node id="A1" name="Anna" title="Leitung" grade="14" location="FRA" department="PWM" isInternal="true"/>',
+        '  </sollOrg>',
+        '  <sollPool>',
+        '    <poolPerson id="A1" name="Anna" oldTitle="Leitung" oldGrade="14" oldLocation="FRA" oldDepartment="PWM" isInternal="true" transfer="true"/>',
+        '  </sollPool>',
+        '  <decisions>',
+        '    <decision key="VERSETZUNG_99|A1|anna" status="approved">',
+        '      <note>ok</note>',
+        '    </decision>',
+        '  </decisions>',
+        '</brOrgBoard>',
+        '',
+      ].join('\n'),
+    )
+  })
+
+  it('schreibt Version 3 nur mit Angaben, die sie kennt; sonst bleibt die Datei Version 2 und byteweise wie bisher', () => {
+    const plain = state()
+    const base = exportToXml(plain, { createdAt: CREATED })
+    expect(base).toContain('<brOrgBoard formatVersion="2" ')
+    expect(xmlFormatVersionFor(plain)).toBe(2)
+
+    // Leere und wirkungslose Angaben ändern nichts: Es entsteht dieselbe Datei.
+    const inert: XmlBoardState = {
+      ...plain,
+      meta: { ...META, electionCommitteeAppointed: false, mandateExtended: false, transferDate: 'bald' },
+      tom: TOM.map((capability) => ({ ...capability, tsaFte: 0, tsaDurationMonths: 0 })),
+      unitTags: { P002: {} },
+      scenarios: [],
+      activeScenarioId: 'mgmt_proposal',
+      departures: [],
+    }
+    expect(xmlFormatVersionFor(inert)).toBe(2)
+    expect(exportToXml(inert, { createdAt: CREATED })).toBe(base)
+
+    const features: [string, Partial<XmlBoardState>][] = [
+      ['TSA-FTE', { tom: [{ ...TOM[0], tsaFte: 1 }] }],
+      ['Laufzeit des TSA', { tom: [{ ...TOM[0], tsaDurationMonths: 12 }] }],
+      ['Mindestbedarf 0', { tom: [{ ...TOM[0], operationalDemandFte: 0 }] }],
+      ['Szenarien', { scenarios: SCENARIOS }],
+      ['Perimeter', { unitTags: UNIT_TAGS }],
+      ['Ausscheiden', { departures: DEPARTURES }],
+      ['Käufer-Niederlassung', { buyer: BUYER }],
+      ['Stichtag', { meta: { ...META, transferDate: '2027-01-01' } }],
+      ['Wahlvorstand bestellt', { meta: { ...META, electionCommitteeAppointed: true } }],
+      ['Übergangsmandat verlängert', { meta: { ...META, mandateExtended: true } }],
+    ]
+    for (const [name, patch] of features) {
+      const changed = { ...plain, ...patch }
+      expect(xmlFormatVersionFor(changed), name).toBe(3)
+      expect(exportToXml(changed, { createdAt: CREATED }), name).toContain('<brOrgBoard formatVersion="3" ')
+    }
+  })
+
+  it('stellt einen Stand mit allen Angaben der Version 3 unverändert wieder her', () => {
+    const original = v3State()
+    const xml = exportToXml(original, { createdAt: CREATED })
+    const imported = importFromXml(xml)
+
+    expect(imported).toEqual(original)
+    // Erneut geschrieben entsteht dieselbe Datei.
+    expect(exportToXml(imported, { createdAt: CREATED })).toBe(xml)
+    // Die Käufer-Niederlassung hat eigene Sitzungsdaten, Pool, TOM und Beschlüsse; sie überschreiben die des Gesamtstands nicht.
+    expect(imported.meta.title).toBe(META.title)
+    expect(imported.buyer?.meta.title).toBe('Musterfall: Käufer-Niederlassung')
+    expect(imported.buyer?.decisions).toEqual(BUYER.decisions)
+    expect(imported.decisions).toEqual(original.decisions)
+    expect(imported.scenarios?.[1].tom[0]).toMatchObject({ tsaFte: 1, tsaDurationMonths: 12 })
+  })
+
+  it('schreibt die neuen Elemente mit den vereinbarten Namen in fester Reihenfolge hinter die bisherigen Abschnitte', () => {
+    const xml = exportToXml(v3State(), { createdAt: CREATED })
+
+    expect(xml).toContain('<brOrgBoard formatVersion="3" createdAt="2026-12-06">')
+    expect(xml).toContain('<top>4.1</top>\n    <stichtag>2027-01-01</stichtag>\n    <wahlvorstandBestellt>true</wahlvorstandBestellt>\n    <uebergangsmandatVerlaengert>true</uebergangsmandatVerlaengert>\n')
+    expect(xml).toContain('sollNewFte="1" tsaFte="2.5" tsaDurationMonths="24" operationalDemandFte="4">')
+    expect(xml).toContain('<capability id="CAP02" name="Neuer Block" location="DUS" istFte="0" sollKeepFte="0" sollTransferFte="0" sollCutFte="0" sollNewFte="2.25" operationalDemandFte="0"/>')
+    expect(xml).toContain(
+      '<perimeter>\n    <unit id="P002" status="carveout" stage="2"/>\n    <unit id="P004" stage="4"/>\n    <unit id="P005" status="hybrid"/>\n  </perimeter>',
+    )
+    expect(xml).toContain('<scenarios active="br_alternative">')
+    expect(xml).toContain('<scenario id="mgmt_proposal" name="Management-Plan" author="management" createdAt="2026-12-01" tsaMonths="36" targetTransferRatio="0.4">')
+    expect(xml).toContain('name="BR-Gegenentwurf &quot;kurzes TSA&quot;" author="works_council" createdAt="2026-12-05" tsaMonths="24" targetTransferRatio="0.333333">')
+    expect(xml).toContain('<description>Zeile 1\nZeile 2 mit &lt;Sonderzeichen&gt; &amp; Umlauten: äöü</description>')
+    expect(xml).toContain('<departure oldNodeId="P003" name="Carla Ärger" personnelNumber="0001234" fte="0.5" reason="partial_retirement">')
+    expect(xml).toContain('<note>Altersteilzeit ab 03/2027\n(Blockmodell)</note>')
+    expect(xml).toContain('<departure personnelNumber="x123456" reason="termination_agreement"/>')
+    expect(xml).toContain('<entity id="BUYER" name="Käufer-Niederlassung" role="acquirer">')
+
+    const order = ['<sollPool>', '<decisions>', '<perimeter>', '<scenarios ', '<departures>', '<entity '].map((tag) => xml.indexOf(tag))
+    expect(order.every((position) => position > 0)).toBe(true)
+    expect([...order].sort((a, b) => a - b)).toEqual(order)
+    // Die Käufer-Niederlassung trägt dieselben Abschnitte wie das Wurzelelement, in derselben Reihenfolge.
+    const entity = xml.slice(xml.indexOf('<entity '))
+    const inner = ['<meta>', '<istOrg', '<tom>', '<sollOrg>', '<sollPool>', '<decisions>'].map((tag) => entity.indexOf(tag))
+    expect(inner.every((position) => position > 0)).toBe(true)
+    expect([...inner].sort((a, b) => a - b)).toEqual(inner)
+  })
+
+  it('öffnet Dateien der Version 1 und 2 ohne die neuen Angaben: Sie fehlen im Ergebnis, es gibt keine leeren Platzhalter', () => {
+    for (const version of ['1', '2']) {
+      const imported = importFromXml(exportToXml(state(), { createdAt: CREATED }).replace('formatVersion="2"', `formatVersion="${version}"`))
+      expect(Object.keys(imported).sort(), version).toEqual(['ist', 'meta', 'soll', 'sollPool', 'tom'])
+      expect(Object.keys(imported.meta).sort()).toEqual(['agendaItem', 'division', 'meetingDate', 'title'])
+      for (const capability of imported.tom) {
+        expect(Object.keys(capability).filter((key) => /tsa|operational/i.test(key))).toEqual([])
+      }
+    }
+    // Ein TSA von 0 und leere Abschnitte gelten wie fehlende Angaben.
+    const empty = importFromXml(
+      '<brOrgBoard formatVersion="3"><istOrg/><sollOrg/><tom><capability id="C" tsaFte="0"/></tom><perimeter/><scenarios/><departures/></brOrgBoard>',
+    )
+    expect(Object.keys(empty).sort()).toEqual(['ist', 'meta', 'soll', 'sollPool', 'tom'])
+    expect(empty.tom[0]).not.toHaveProperty('tsaFte')
+  })
+
+  it('schreibt nur lesbare Werte: Ungültiges wird zum Standard bzw. begrenzt, damit sich die Datei wieder öffnen lässt', () => {
+    const odd: RestructuringScenario = {
+      ...SCENARIOS[0],
+      createdAt: 'gestern',
+      parameters: { tsaMonths: 0, targetTransferRatio: 1.7 },
+    }
+    const xml = exportToXml({ ...state(), scenarios: [odd, { ...SCENARIOS[1], parameters: { tsaMonths: 2.5, targetTransferRatio: Number.NaN } }], activeScenarioId: 'unbekannt' })
+
+    expect(xml).not.toContain('active=')
+    expect(xml).not.toContain('gestern')
+    const [first, second] = importFromXml(xml).scenarios ?? []
+    expect(first).toMatchObject({ createdAt: '', parameters: { tsaMonths: 36, targetTransferRatio: 1 } })
+    expect(second.parameters).toEqual({ tsaMonths: 36, targetTransferRatio: 0 })
+  })
+
+  it('weist ungültige Angaben zu TSA, Laufzeit und Mindestbedarf der Funktionsblöcke mit Abschnitt und Block ab', () => {
+    const FILE = (inner: string) => `<brOrgBoard formatVersion="3"><istOrg/><sollOrg/>${inner}</brOrgBoard>`
+    const block = (attributes: string) => importFromXml(FILE(`<tom><capability id="C" ${attributes}/></tom>`)).tom[0]
+
+    expect(block('tsaFte="2.456" tsaDurationMonths="24" operationalDemandFte="3"')).toMatchObject({
+      tsaFte: 2.46,
+      tsaDurationMonths: 24,
+      operationalDemandFte: 3,
+    })
+    expect(block('operationalDemandFte="0"')).toMatchObject({ operationalDemandFte: 0 })
+    expect(block('tsaFte="0"')).not.toHaveProperty('tsaFte')
+    expect(() => block('tsaFte="viel"')).toThrow('Abschnitt „tom“, Funktionsblock 1: „tsaFte“ muss eine Zahl von 0 bis 1000000 sein')
+    expect(() => block('operationalDemandFte="-1"')).toThrow('„operationalDemandFte“ muss eine Zahl von 0 bis 1000000 sein')
+    for (const months of ['0', '2.5', 'x', '1201', '-3']) {
+      expect(() => block(`tsaDurationMonths="${months}"`), months).toThrow(
+        '„tsaDurationMonths“ muss eine ganze Zahl von 1 bis 1200 sein (Monate).',
+      )
+    }
+  })
+
+  it('liest Stichtag und Vermerke zum Übergangsmandat nachsichtig wie die übrigen Angaben der Sitzungsdaten', () => {
+    const meta = (inner: string) => importFromXml(`<brOrgBoard><meta>${inner}</meta><istOrg/><sollOrg/></brOrgBoard>`).meta
+
+    expect(meta('<stichtag>2027-01-31</stichtag><wahlvorstandBestellt>1</wahlvorstandBestellt><uebergangsmandatVerlaengert>true</uebergangsmandatVerlaengert>')).toEqual({
+      title: '',
+      division: '',
+      meetingDate: '',
+      agendaItem: '',
+      transferDate: '2027-01-31',
+      electionCommitteeAppointed: true,
+      mandateExtended: true,
+    })
+    for (const date of ['2027-02-30', '31.01.2027', 'morgen', '']) {
+      expect(meta(`<stichtag>${date}</stichtag>`), date).not.toHaveProperty('transferDate')
+    }
+    expect(meta('<wahlvorstandBestellt>false</wahlvorstandBestellt><uebergangsmandatVerlaengert>0</uebergangsmandatVerlaengert>')).toEqual({
+      title: '',
+      division: '',
+      meetingDate: '',
+      agendaItem: '',
+    })
+  })
+
+  it('prüft den Abschnitt perimeter: Kennungen, Triage und Reifegrad; Einträge ohne Angabe entfallen', () => {
+    const FILE = (inner: string) => `<brOrgBoard><istOrg/><sollOrg/><perimeter>${inner}</perimeter></brOrgBoard>`
+    const units = (inner: string) => importFromXml(FILE(inner)).unitTags
+
+    expect(units('<unit id="A" status="hybrid" stage="3"/><unit id="B" stage="1"/><unit id="C" status="retained"/>')).toEqual({
+      A: { perimeter: 'hybrid', stage: 3 },
+      B: { stage: 1 },
+      C: { perimeter: 'retained' },
+    })
+    expect(units('<unit id="A"/>')).toBeUndefined()
+    expect(units('')).toBeUndefined()
+    expect(() => units('<unit status="hybrid"/>')).toThrow('Abschnitt „perimeter“, Einheit 1: Das Attribut „id“ fehlt.')
+    expect(() => units('<unit id="A" status="hybrid"/><unit id="A" stage="2"/>')).toThrow('Einheit 2: Kennung „A“ ist doppelt vergeben.')
+    expect(() => units('<unit id="A" status="teils"/>')).toThrow('Einheit 1: „status“ muss retained, carveout, hybrid oder leer sein.')
+    for (const stage of ['0', '5', '2.5', 'zwei']) {
+      expect(() => units(`<unit id="A" stage="${stage}"/>`), stage).toThrow('„stage“ muss 1, 2, 3, 4 oder leer sein.')
+    }
+
+    // Eine Kennung wie „__proto__“ wird eine gewöhnliche Eigenschaft und verändert nicht den Prototyp.
+    const tags = units('<unit id="__proto__" stage="2"/>')!
+    expect(Object.keys(tags)).toEqual(['__proto__'])
+    expect(Object.getPrototypeOf(tags)).toBe(Object.prototype)
+  })
+
+  it('prüft den Abschnitt scenarios: Kennungen, Urheber, Datum, Laufzeit und Quote sowie das aktive Szenario', () => {
+    const FILE = (inner: string) => `<brOrgBoard><istOrg/><sollOrg/>${inner}</brOrgBoard>`
+    const OK = 'id="S1" name="Plan" author="management" tsaMonths="36" targetTransferRatio="0.5"'
+    const scenario = (attributes: string, inner = '') => `<scenario ${attributes}>${inner}</scenario>`
+    const read = (...scenarios: string[]) => importFromXml(FILE(`<scenarios>${scenarios.join('')}</scenarios>`))
+
+    expect(read(scenario(OK)).scenarios).toEqual([
+      { id: 'S1', name: 'Plan', description: '', author: 'management', tom: [], parameters: { tsaMonths: 36, targetTransferRatio: 0.5 }, createdAt: '' },
+    ])
+    expect(read(scenario(OK)).activeScenarioId).toBeUndefined()
+    expect(read(scenario(OK.replace('0.5', '1e-7'))).scenarios?.[0].parameters.targetTransferRatio).toBe(1e-7)
+    expect(importFromXml(FILE('<scenarios/>'))).not.toHaveProperty('scenarios')
+
+    expect(() => read(scenario('name="x"'))).toThrow('Abschnitt „scenarios“, Szenario 1: Das Attribut „id“ fehlt.')
+    expect(() => read(scenario(OK), scenario(OK))).toThrow('Abschnitt „scenarios“, Szenario 2: Kennung „S1“ ist doppelt vergeben.')
+    expect(() => read(scenario(OK.replace('management', 'chef')))).toThrow('Szenario 1: „author“ muss management oder works_council sein.')
+    expect(() => read(scenario(OK.replace('author="management" ', '')))).toThrow('„author“ muss management oder works_council sein.')
+    expect(() => read(scenario(`${OK} createdAt="2026-02-30"`))).toThrow('„createdAt“ muss ein Datum im Format JJJJ-MM-TT sein.')
+    expect(read(scenario(`${OK} createdAt="2026-12-05"`)).scenarios?.[0].createdAt).toBe('2026-12-05')
+    for (const ratio of ['1.5', '-0.1', 'viel', '']) {
+      expect(() => read(scenario(OK.replace('0.5', ratio))), ratio).toThrow('„targetTransferRatio“ muss eine Zahl von 0 bis 1 sein.')
+    }
+    for (const months of ['0', '2.5', 'x', '']) {
+      expect(() => read(scenario(OK.replace('36', months))), months).toThrow('„tsaMonths“ muss eine ganze Zahl von 1 bis 1200 sein (Monate).')
+    }
+    expect(() => importFromXml(FILE(`<scenarios active="X">${scenario(OK)}</scenarios>`))).toThrow(
+      'Abschnitt „scenarios“: „active“ verweist auf das unbekannte Szenario „X“.',
+    )
+    expect(importFromXml(FILE(`<scenarios active="S1">${scenario(OK)}</scenarios>`)).activeScenarioId).toBe('S1')
+    // Fehler im TOM eines Szenarios nennen das Szenario und den Funktionsblock.
+    expect(() => read(scenario(OK, '<tom><capability id="C"/><capability id="C"/></tom>'))).toThrow(
+      'Abschnitt „scenarios“, Szenario 1, Funktionsblock 2: Kennung „C“ ist doppelt vergeben.',
+    )
+    expect(() => read(scenario(OK, '<tom><capability id="C" tsaDurationMonths="0"/></tom>'))).toThrow('Szenario 1, Funktionsblock 1: „tsaDurationMonths“')
+    // Dieselbe Kennung darf in verschiedenen Szenarien vorkommen: Jedes Szenario hat sein eigenes TOM.
+    expect(read(scenario(OK, '<tom><capability id="C"/></tom>'), scenario(OK.replace('S1', 'S2'), '<tom><capability id="C"/></tom>')).scenarios).toHaveLength(2)
+  })
+
+  it('prüft den Abschnitt departures: Person, Grund und Stellenanteil', () => {
+    const FILE = (inner: string) => `<brOrgBoard><istOrg/><sollOrg/><departures>${inner}</departures></brOrgBoard>`
+    const read = (attributes: string, inner = '') => importFromXml(FILE(`<departure ${attributes}>${inner}</departure>`)).departures
+
+    expect(read('name="Anna" reason="resignation"')).toEqual([{ oldNodeId: '', name: 'Anna', reason: 'resignation' }])
+    expect(read('oldNodeId="P3" personnelNumber="b1" fte="1" reason="other"', '<note> Sonstiges </note>')).toEqual([
+      { oldNodeId: 'P3', name: '', personnelNumber: 'b1', reason: 'other', note: 'Sonstiges' },
+    ])
+    expect(read('name="Berta" fte="0.6" reason="retirement"')?.[0].fte).toBe(0.6)
+    expect(importFromXml(FILE(''))).not.toHaveProperty('departures')
+
+    expect(() => read('reason="retirement"')).toThrow('Abschnitt „departures“, Person 1: Name oder Personalnummer fehlt.')
+    expect(() => read('name="vakant" reason="retirement"')).toThrow('Person 1: Name oder Personalnummer fehlt.')
+    expect(() => read('name="A" reason="rente"')).toThrow(
+      'Person 1: „reason“ muss retirement, partial_retirement, termination_agreement, resignation, other sein.',
+    )
+    expect(() => read('name="A"')).toThrow('„reason“ muss retirement')
+    expect(() => read('name="A" reason="other" fte="2"')).toThrow('Person 1: „fte“ muss eine Zahl von 0,1 bis 1,0 sein.')
+  })
+
+  it('prüft den Abschnitt entity: höchstens eine Käufer-Niederlassung mit denselben Abschnitten und Meldungen wie die Datei', () => {
+    const FILE = (inner: string) => `<brOrgBoard><istOrg/><sollOrg/>${inner}</brOrgBoard>`
+    const BOARD = '<meta><titel>Käufer</titel></meta><istOrg/><tom/><sollOrg/><sollPool/>'
+    const entity = (attributes: string, inner: string) => importFromXml(FILE(`<entity ${attributes}>${inner}</entity>`))
+
+    const imported = entity('', BOARD)
+    expect(imported.buyer).toEqual({ meta: { title: 'Käufer', division: '', meetingDate: '', agendaItem: '' }, ist: [], soll: [], sollPool: [], tom: [] })
+    expect(imported.meta.title).toBe('')
+    expect(entity('id="BUYER" name="Käufer-Niederlassung" role="acquirer"', BOARD).buyer?.name).toBe('Käufer-Niederlassung')
+
+    expect(() => importFromXml(FILE(`<entity>${BOARD}</entity><entity>${BOARD}</entity>`))).toThrow('höchstens eine Käufer-Niederlassung')
+    expect(() => entity('id="SELLER"', BOARD)).toThrow('Abschnitt „entity“: „id“ muss BUYER oder leer sein.')
+    expect(() => entity('role="seller"', BOARD)).toThrow('Abschnitt „entity“: „role“ muss acquirer oder leer sein.')
+    expect(() => entity('', '<istOrg/>')).toThrow('In der XML-Datei fehlt der Abschnitt „entity/sollOrg“.')
+    expect(() => entity('', '<sollOrg/>')).toThrow('In der XML-Datei fehlt der Abschnitt „entity/istOrg“.')
+    expect(() => entity('', '<istOrg><node location="FRA"/></istOrg><sollOrg/>')).toThrow('Abschnitt „entity/istOrg“, Stelle 1: Das Attribut „id“ fehlt.')
+    expect(() => entity('', '<istOrg/><sollOrg/><sollPool><poolPerson id="A"/></sollPool>')).toThrow(
+      'Abschnitt „entity/sollPool“, Person 1: Name oder Personalnummer fehlt.',
+    )
+    expect(() => entity('', '<istOrg/><sollOrg/><tom><capability name="x"/></tom>')).toThrow(
+      'Abschnitt „entity/tom“, Funktionsblock 1: Das Attribut „id“ fehlt.',
+    )
+    expect(() => entity('', '<istOrg/><sollOrg/><decisions><decision status="approved"/></decisions>')).toThrow(
+      'Abschnitt „entity/decisions“, Beschluss 1: „key“ fehlt.',
+    )
+  })
+
+  it('schreibt die Käufer-Niederlassung auch ohne Namen, Beschlüsse und Stellen und stellt sie wieder her', () => {
+    const minimal = { meta: { title: 'Käufer', division: '', meetingDate: '', agendaItem: '' }, ist: [], soll: [], sollPool: [], tom: [] }
+    const xml = exportToXml({ ...state(), buyer: minimal }, { createdAt: CREATED })
+
+    expect(xml).toContain('<entity id="BUYER" role="acquirer">')
+    expect(xml.slice(xml.indexOf('<entity '))).not.toContain('<decisions')
+    expect(importFromXml(xml).buyer).toEqual(minimal)
   })
 })
 

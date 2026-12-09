@@ -18,7 +18,7 @@ import {
   type PlanState,
 } from './pool.ts'
 import { createOrgPowerPoint, downloadOrgPowerPoint, downloadOrgPowerPoints, orgChartFileName, type PowerPointScope } from './pptxExport.ts'
-import { contrast, derivePalette } from './pptxStyle.ts'
+import { DEFAULT_GEOMETRY, contrast, derivePalette } from './pptxStyle.ts'
 import { DESIGN_FORMAT, DESIGN_VERSION, type PptxDesignProfile } from './pptxTheme.ts'
 import { parseQuickInput } from './quickInput.ts'
 import { IST, META, buildSoll } from './testScenario.ts'
@@ -1023,6 +1023,126 @@ describe('createOrgPowerPoint: nichts bleibt deutsch', () => {
     const fragments = germanOnlyFragments((language) => slideTextsFor(language), 'en')
     const visible = visibleText(await readPptx(IST, obsSoll(), { locale: 'de', meta: neutral(META) }))
     expect(fragments.filter((fragment) => visible.includes(fragment)).length).toBeGreaterThan(10)
+  })
+})
+
+describe('createOrgPowerPoint: TOM-Bilanz mit TSA-Kapazität', () => {
+  // Zahlungsverkehr-Musterfall mit TSA: Im Inlandsblock (4,0 FTE) bleiben 2,0 FTE, 1,0 FTE sind für das TSA gebunden, 1,0 FTE fällt weg.
+  const TSA_TOM = SAMPLE_HYBRID_BANK.tom.map((capability) =>
+    capability.name === 'Inlands- & SEPA-Zahlungsverkehr' ? { ...capability, sollKeepFte: 2, tsaFte: 1 } : capability,
+  )
+  const { ist } = SAMPLE_HYBRID_BANK
+  const inch = (value: number) => Math.round(value * 914400)
+  /** Spaltenbreiten der ersten Tabelle einer Folie in EMU */
+  const columnsOf = (xml: string) => [...xml.matchAll(/<a:gridCol w="(\d+)"/g)].map((match) => Number(match[1]))
+  const TITLES = { de: 'TOM- und FTE-Bilanz', en: 'TOM and FTE balance', fr: 'Bilan TOM et ETP' } as const
+  const TSA_HEADERS = { de: 'TSA-FTE', en: 'TSA FTE', fr: 'ETP TSA' } as const
+  const neutral = { ...SAMPLE_HYBRID_BANK.meta, title: 'Alpha', division: 'Beta', agendaItem: '1' }
+  const tomSlides = (pptx: Pptx, locale: Locale) => pptx.texts.map((texts, index) => ({ texts, index })).filter(({ texts }) => texts[0] === TITLES[locale])
+
+  it('zeigt die TSA-Kapazität als eigene Spalte hinter dem Verbleib, mit Summe und Hinweis, und hält Format und Geometrie ein', async () => {
+    const pptx = await readPptx(ist, ist, { tom: TSA_TOM })
+    const [slide] = tomSlides(pptx, 'de')
+    expect(slide.index).toBe(1)
+    expectWellFormed(pptx.slides[slide.index], 'TOM-Folie')
+    expectCleanGeometry(pptx)
+
+    // Acht Spalten über die ganze Breite des Inhalts; Funktionsblock und Begründung behalten ihre Breite (bis auf 0,2 Zoll)
+    const widths = columnsOf(pptx.slides[slide.index])
+    expect(widths).toHaveLength(8)
+    expect(widths.reduce((sum, width) => sum + width, 0)).toBeCloseTo(inch(DEFAULT_GEOMETRY.width), -2)
+    expect(widths[0]).toBeCloseTo(inch(3.1), -2)
+    expect(widths[7]).toBeCloseTo(inch(DEFAULT_GEOMETRY.width - 9.3), -2)
+
+    const texts = slide.texts
+    const header = texts.indexOf('Funktionsblock')
+    expect(texts.slice(header, header + 8)).toEqual(['Funktionsblock', 'IST-FTE', 'Verbleib Bank SE', 'TSA-FTE', 'Übergang § 613a', 'Netto-Abbau', 'Aufbau', 'Begründung'])
+    const total = texts.indexOf('Summe')
+    expect(texts.slice(total + 1, total + 7)).toEqual(['10,0', '5,0', '1,0', '2,0', '2,0', '0,0'])
+    const inland = texts.findIndex((text) => text.startsWith('Inlands- & SEPA-Zahlungsverkehr'))
+    expect(texts.slice(inland + 1, inland + 7)).toEqual(['4,0', '2,0', '1,0', '0,0', '1,0', '0,0'])
+    // Der Hinweis zählt die TSA-Kapazität zum Verbleib und nennt ihren befristeten Anteil.
+    const notice = texts.join(' ')
+    expect(notice).toContain('stehen nur 6,0 Verbleib-FTE in Bank SE gegenüber (2,0 Abbau, 2,0 Übergang § 613a)')
+    expect(notice).toContain('Von den Verbleib-FTE sind 1,0 FTE nur befristet für das TSA gebunden')
+    // Die Management Summary nennt sie als eigenen Teil der TOM-Zeile.
+    expect(pptx.texts[0]).toContain('IST 10,0 FTE → Verbleib Bank SE 5,0, TSA-FTE 1,0, Übergang § 613a 2,0, Abbau 2,0 – siehe Beschlussvorlage, Abschnitt 7')
+  })
+
+  it('hält die Kopfzeile der Tabelle in jeder Sprache so hoch wie ohne TSA: Die Spaltenüberschriften bleiben einzeilig', async () => {
+    const headerHeight = (pptx: Pptx, locale: Locale) => Number(/<a:tr h="(\d+)"/.exec(pptx.slides[tomSlides(pptx, locale)[0].index])?.[1])
+    for (const locale of LOCALES) {
+      const plain = await readPptx(ist, ist, { tom: SAMPLE_HYBRID_BANK.tom, locale })
+      const withTsa = await readPptx(ist, ist, { tom: TSA_TOM, locale })
+      expect(headerHeight(withTsa, locale), locale).toBe(headerHeight(plain, locale))
+    }
+  })
+
+  it('bleibt ohne TSA-Kapazität bei sieben Spalten in den bisherigen Breiten und ohne jeden TSA-Text', async () => {
+    for (const locale of LOCALES) {
+      const pptx = await readPptx(ist, ist, { tom: SAMPLE_HYBRID_BANK.tom, locale })
+      const [slide] = tomSlides(pptx, locale)
+      const expected = [3.1, 1.2, 1.35, 1.35, 1.15, 0.95, DEFAULT_GEOMETRY.width - 9.1].map(inch)
+      const widths = columnsOf(pptx.slides[slide.index])
+      expect(widths).toHaveLength(7)
+      widths.forEach((width, index) => expect(Math.abs(width - expected[index]), `${locale}: Spalte ${index + 1}`).toBeLessThanOrEqual(2))
+      expect(pptx.texts.flat().filter((text) => text.includes('TSA'))).toEqual([])
+    }
+  })
+
+  it.each(['en', 'fr'] as const)('beschriftet die Spalte und den Hinweis in der Sprache der Datei (%s) und lässt keinen deutschen Textbaustein stehen', async (locale) => {
+    const pptx = await readPptx(ist, ist, { tom: TSA_TOM, locale, meta: neutral })
+    const [slide] = tomSlides(pptx, locale)
+    expect(columnsOf(pptx.slides[slide.index])).toHaveLength(8)
+    const headers = slideTextsFor(locale).tom.columns
+    const header = slide.texts.indexOf(headers.block)
+    expect(slide.texts.slice(header, header + 8)).toEqual([
+      headers.block,
+      headers.istFte,
+      headers.keep,
+      TSA_HEADERS[locale],
+      headers.transfer,
+      headers.cut,
+      headers.build,
+      headers.rationale,
+    ])
+    expect(slide.texts.join(' ')).toContain(locale === 'en' ? 'are tied up only temporarily for the TSA' : 'ne sont mobilisés que temporairement pour le TSA')
+    expectCleanGeometry(pptx)
+
+    const fragments = germanOnlyFragments((language) => slideTextsFor(language), locale)
+    const visible = [...pptx.texts.flat(), ...pptx.slides.flatMap(objectNamesOf)].join('\n')
+    expect(fragments.filter((fragment) => visible.includes(fragment))).toEqual([])
+  }, 60_000)
+
+  it('verteilt eine lange TOM-Bilanz mit TSA auf mehrere Folien: acht Spalten und Kopfzeile auf jeder, Summenzeile nur auf der letzten, nichts ragt über die Folie', async () => {
+    const tom: TomCapability[] = Array.from({ length: 40 }, (_, index) => ({
+      id: `CAP${index + 1}`,
+      name: `Funktionsblock Nummer ${index + 1}`,
+      department: 'Abteilung',
+      location: 'FRA',
+      targetGrade: null,
+      istFte: 4,
+      sollKeepFte: 2,
+      ...(index % 2 === 0 ? { tsaFte: 1 } : {}),
+      sollTransferFte: 0,
+      sollCutFte: index % 2 === 0 ? 1 : 2,
+      sollNewFte: 0,
+      sourceNodeIds: [],
+      rationale: index === 0 ? 'Sehr lange Begründung der Planung. '.repeat(40) : 'Kurze Begründung',
+    }))
+    const pptx = await readPptx(IST, IST, { tom })
+    const slides = tomSlides(pptx, 'de')
+    expect(slides.length).toBeGreaterThanOrEqual(2)
+    for (const { index, texts } of slides) {
+      expect(columnsOf(pptx.slides[index])).toHaveLength(8)
+      expect(texts).toContain('TSA-FTE')
+      const [table] = tablesOf(pptx.slides[index])
+      expect(table.y + table.height).toBeLessThanOrEqual(6.95 * 914400 + 1000)
+    }
+    expect(slides.filter(({ texts }) => texts.includes('Summe'))).toHaveLength(1)
+    expect(slides[slides.length - 1].texts).toContain('Summe')
+    expect(slides.flatMap(({ texts }) => texts.filter((text) => /^Funktionsblock Nummer \d+ \(/.test(text)))).toHaveLength(40)
+    expectCleanGeometry(pptx)
   })
 })
 

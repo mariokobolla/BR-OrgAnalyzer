@@ -201,6 +201,8 @@ export const de = {
     governance: (notes: string, warnings: string, seeSection: string) => `${notes}${warnings} – ${seeSection}`,
     governanceWarnings: (warnings: string) => ` (davon ${warnings})`,
     tomKeep: (fte: string) => `Verbleib Bank SE ${fte}`,
+    /** Nur, wenn das TOM TSA-Kapazität enthält (siehe `tom.tsaColumn`) */
+    tomTsa: (fte: string) => `TSA-FTE ${fte}`,
     tomTransfer: (fte: string) => `Übergang § 613a ${fte}`,
     tomCut: (fte: string) => `Abbau ${fte}`,
     tomBuild: (fte: string) => `Aufbau ${fte}`,
@@ -224,6 +226,11 @@ export const de = {
       rationale: 'Begründung',
     },
     total: 'Summe',
+    /**
+     * Spalte der für das TSA gebundenen Kapazität; sie steht nur in der Tabelle, wenn das TOM TSA-Kapazität enthält. Sie gehört
+     * nicht zu `columns`: Diese Spalten entsprechen denen der Beschlussvorlage.
+     */
+    tsaColumn: 'TSA-FTE',
     noticeTitle: 'Hinweis zur Bilanz',
     unbalanced: (names: string) => `Nicht bilanziert: ${names}.`,
     alertTitle: 'Betriebsänderung / Sozialplan prüfen (§§ 111, 112 BetrVG, § 95 Auswahlrichtlinien)',
@@ -231,6 +238,9 @@ export const de = {
       `Den ${istFte} IST-FTE stehen nur ${keepFte} Verbleib-FTE in Bank SE gegenüber ` +
       `(${cutFte} Abbau, ${transferFte} Übergang § 613a). ` +
       'Ein erzwungenes Bewerbungsverfahren ersetzt keine Sozialauswahl (§ 1 Abs. 3 KSchG).',
+    /** Zusatz zum Hinweis, wenn das TOM TSA-Kapazität enthält: Der Verbleib in `alertDetail` umfasst sie dann */
+    alertTsa: (fte: string) =>
+      ` Von den Verbleib-FTE sind ${fte} FTE nur befristet für das TSA gebunden; danach entfällt der Bedarf (Stranded Capacity).`,
     alertUnassigned: (fte: string) => ` Noch keinem Ziel zugeordnet: ${fte} FTE.`,
     alertOverAssigned: (fte: string) => ` Mehr zugeordnet als im IST vorhanden: ${fte} FTE.`,
     alertHeads: (parts: string) =>

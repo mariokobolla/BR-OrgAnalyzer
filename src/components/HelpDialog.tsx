@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef } from 'react'
-import { BookOpen, ExternalLink, Keyboard, ListOrdered, Palette, Presentation } from 'lucide-react'
+import { BookOpen, ExternalLink, Gauge, Keyboard, ListOrdered, Palette, Presentation } from 'lucide-react'
 import { useI18n, type Messages } from '../i18n/index.ts'
 import type { FindingKind } from '../types.ts'
 import { MAX_DIRECT_REPORTS } from '../utils/betrvg.ts'
@@ -50,7 +50,10 @@ const SHORTCUT_IDS = ['undo', 'redo', 'search', 'close'] as const
 
 const STEP_IDS = ['record', 'plan', 'share'] as const
 
-/** Kurzanleitung in drei Schritten, Farblegende der Kacheln und Tastenkürzel; öffnet über das Hilfe-Symbol der Kopfzeile. */
+/** Die Punkte des Abschnitts zum Restrukturierungs-Cockpit in der Reihenfolge der Darstellung. */
+const COCKPIT_IDS = ['entities', 'balances', 'tsa', 'scenarios', 'explorer', 'mandate', 'posting', 'documents'] as const
+
+/** Kurzanleitung in drei Schritten, Farblegende der Kacheln, Tastenkürzel und Restrukturierungs-Cockpit; öffnet über das Hilfe-Symbol der Kopfzeile. */
 export function HelpDialog({ onClose }: HelpDialogProps) {
   const { t } = useI18n()
   const text = t.help
@@ -137,6 +140,20 @@ export function HelpDialog({ onClose }: HelpDialogProps) {
             ))}
           </dl>
           <p className="mt-1.5 text-xs text-slate-500">{text.shortcuts.note}</p>
+        </section>
+
+        <section aria-labelledby={`${id}-cockpit`}>
+          <h3 id={`${id}-cockpit`} className="flex items-center gap-1.5 text-sm font-bold">
+            <Gauge size={15} className="text-blue-800" aria-hidden />
+            {text.cockpit.heading}
+          </h3>
+          <ul className="mt-2 space-y-1.5 text-sm text-slate-700">
+            {COCKPIT_IDS.map((itemId) => (
+              <li key={itemId}>
+                <strong>{text.label(text.cockpit[itemId].title)}</strong> {text.cockpit[itemId].text}
+              </li>
+            ))}
+          </ul>
         </section>
 
         <section aria-labelledby={`${id}-pptx`}>

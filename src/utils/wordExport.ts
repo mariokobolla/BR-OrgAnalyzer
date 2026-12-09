@@ -22,6 +22,7 @@ import {
   type ParagraphChild,
 } from 'docx'
 import type { DiffResult, MeetingMeta, OrgTree, TomCapability } from '../types.ts'
+import type { CockpitBlock, CockpitDocumentData } from './cockpitDocument.ts'
 import type { DecisionMap } from './decisions.ts'
 import { downloadBlob } from './download.ts'
 import { SEVERITY_LABELS } from './governanceCheck.ts'
@@ -33,12 +34,16 @@ import {
   NOTE_LINES,
   SECTION_TITLES,
   SPAN_COLUMNS,
-  TOM_COLUMNS,
   VACANCY_COLUMNS,
   agendaLabel,
   buildMeetingDocument,
   formatDate,
+  governanceIntroText,
+  hasTomTsa,
   meetingFileName,
+  tomColumns,
+  tomIntroText,
+  tomUnbalancedText,
   type LabeledValue,
   type MeetingDocument,
   type PositionRef,
@@ -506,7 +511,7 @@ function governanceSection(document: MeetingDocument): Block[] {
   const blocks: Block[] = [heading(SECTION_TITLES.governance, 1)]
   if (document.governance.length === 0) return [...blocks, para(DOCUMENT_TEXT.governanceEmpty)]
 
-  blocks.push(para([run(DOCUMENT_TEXT.governanceIntro, { italics: true, color: MUTED })], { spacing: { after: 100 } }))
+  blocks.push(para([run(governanceIntroText(document), { italics: true, color: MUTED })], { spacing: { after: 100 } }))
   for (const finding of document.governance) {
     blocks.push(
       para(
@@ -521,29 +526,33 @@ function governanceSection(document: MeetingDocument): Block[] {
   return blocks
 }
 
-/** Abschnitt „TOM- und FTE-Bilanz“: Tabelle mit Summenzeile, Hinweis zu Betriebsänderung und Sozialplan; sonst nichts. */
+/**
+ * Abschnitt „TOM- und FTE-Bilanz“: Tabelle mit Summenzeile, Hinweis zu Betriebsänderung und Sozialplan; sonst nichts.
+ * Enthält das TOM TSA-Kapazität, kommt die Spalte „TSA-FTE“ dazu.
+ */
 function tomSection(document: MeetingDocument): Block[] {
   const { tom } = document
   if (!tom) return []
 
-  const widths = [2700, 800, 900, 900, 900, 800, CONTENT_WIDTH - 7000]
-  const numbers = (row: (typeof tom.rows)[number], fill?: string, bold = false) => [
-    cell(row.istFte, widths[1], { center: true, fill, bold }),
-    cell(row.keepFte, widths[2], { center: true, fill, bold }),
-    cell(row.transferFte, widths[3], { center: true, fill, bold }),
-    cell(row.cutFte, widths[4], { center: true, fill, bold }),
-    cell(row.newFte, widths[5], { center: true, fill, bold }),
-  ]
+  const withTsa = hasTomTsa(tom)
+  const widths = withTsa
+    ? [2150, 750, 850, 750, 900, 900, 800, CONTENT_WIDTH - 7100]
+    : [2700, 800, 900, 900, 900, 800, CONTENT_WIDTH - 7000]
+  const rationale = widths.length - 1
+  const numbers = (row: (typeof tom.rows)[number], fill?: string, bold = false) =>
+    [row.istFte, row.keepFte, ...(row.tsaFte === undefined ? [] : [row.tsaFte]), row.transferFte, row.cutFte, row.newFte].map(
+      (text, index) => cell(text, widths[index + 1], { center: true, fill, bold }),
+    )
   const blocks: Block[] = [
     heading(document.titles.tom, 1),
-    para([run(DOCUMENT_TEXT.tomIntro, { italics: true, color: MUTED })], { spacing: { after: 100 } }),
+    para([run(tomIntroText(tom), { italics: true, color: MUTED })], { spacing: { after: 100 } }),
     grid(widths, [
-      headerRow(TOM_COLUMNS, widths),
+      headerRow(tomColumns(tom), widths),
       ...tom.rows.map(
         (row) =>
           new TableRow({
             cantSplit: true,
-            children: [cell(row.name, widths[0]), ...numbers(row), cell(row.rationale, widths[6])],
+            children: [cell(row.name, widths[0]), ...numbers(row), cell(row.rationale, widths[rationale])],
           }),
       ),
       new TableRow({
@@ -551,7 +560,7 @@ function tomSection(document: MeetingDocument): Block[] {
         children: [
           cell(tom.total.name, widths[0], { fill: LABEL_FILL, bold: true }),
           ...numbers(tom.total, LABEL_FILL, true),
-          cell('', widths[6], { fill: LABEL_FILL }),
+          cell('', widths[rationale], { fill: LABEL_FILL }),
         ],
       }),
     ]),
@@ -565,13 +574,107 @@ function tomSection(document: MeetingDocument): Block[] {
   }
   if (tom.unbalanced.length > 0) {
     blocks.push(
-      para([run(`${DOCUMENT_TEXT.tomUnbalanced}: `, { bold: true }), run(tom.unbalanced.join('; '))], {
+      para([run(`${tomUnbalancedText(tom)}: `, { bold: true }), run(tom.unbalanced.join('; '))], {
         spacing: { before: 120 },
       }),
     )
   }
   blocks.push(para([run(DOCUMENT_TEXT.tomNote, { italics: true, color: MUTED })], { spacing: { before: 120 } }))
   return blocks
+}
+
+type CockpitTable = Extract<CockpitBlock, { kind: 'table' }>
+
+/**
+ * Spaltenbreiten (Twips, Summe `CONTENT_WIDTH`) einer Tabelle des Cockpit-Abschnitts: Jede Spalte erhält ihre Breite nach dem
+ * Inhalt (Zahlenspalten schmal, Textspalten bis etwa 30 Zeichen). Reicht die Seite nicht, werden die Textspalten schmaler, sonst
+ * wachsen alle anteilig; Zahlenspalten werden dabei nicht breiter als nötig, den Rest erhalten die Textspalten.
+ */
+function cockpitWidths(table: CockpitTable): number[] {
+  const MIN = 760
+  const MAX_NUMERIC = 1700
+  const sum = (values: readonly number[]) => values.reduce((total, value) => total + value, 0)
+  const longestWord = (text: string) => Math.max(1, ...text.split(/\s+/).map((word) => word.length))
+  const isNumeric = (index: number) => table.align[index] !== 'left'
+  const natural = table.columns.map((column, index) => {
+    const longest = table.rows.reduce((max, row) => Math.max(max, (row[index] ?? '').length), 0)
+    const chars = Math.max(longestWord(column), isNumeric(index) ? longest : Math.min(longest, 30))
+    return Math.min(isNumeric(index) ? 1500 : 3600, Math.max(MIN, chars * 95 + 180))
+  })
+  const texts = natural.map((_, index) => index).filter((index) => !isNumeric(index))
+  const room = CONTENT_WIDTH - sum(natural.filter((_, index) => isNumeric(index)))
+  const textTotal = sum(texts.map((index) => natural[index]))
+  const widths =
+    sum(natural) > CONTENT_WIDTH && texts.length > 0 && room >= MIN * texts.length
+      ? natural.map((width, index) => (isNumeric(index) ? width : Math.max(MIN, Math.floor((width * room) / textTotal))))
+      : natural.map((width) => Math.max(MIN, Math.floor((width * CONTENT_WIDTH) / sum(natural))))
+  if (texts.length > 0) {
+    let excess = 0
+    for (const [index, width] of widths.entries()) {
+      if (isNumeric(index) && width > MAX_NUMERIC) {
+        excess += width - MAX_NUMERIC
+        widths[index] = MAX_NUMERIC
+      }
+    }
+    const grown = sum(texts.map((index) => widths[index]))
+    for (const index of texts) widths[index] += Math.floor((excess * widths[index]) / grown)
+  }
+  // Der Rundungsrest geht an die breiteste Spalte, damit die Summe stimmt.
+  widths[widths.indexOf(Math.max(...widths))] += CONTENT_WIDTH - sum(widths)
+  return widths
+}
+
+/** Absatz zwischen zwei Tabellen: Ohne ihn verschmelzen sie in Word. */
+function tableSpacer(): Paragraph {
+  return para([run('', { size: 2 })], { spacing: { after: 120 } })
+}
+
+function cockpitBlock(block: CockpitBlock): Block[] {
+  switch (block.kind) {
+    case 'heading':
+      return [heading(block.text, 2)]
+    case 'paragraph': {
+      const style = block.style === 'note' ? { italics: true, color: MUTED } : block.style === 'strong' ? { bold: true } : {}
+      return [para([run(block.text, style)], { spacing: { after: 100 } })]
+    }
+    case 'facts':
+      return block.items.map(labeledLine)
+    case 'bullets':
+      return block.items.map((item) => (block.checkboxes ? checkLine(item) : para(item, { bullet: { level: 0 } })))
+    case 'warning':
+      // Gelber Kasten wie in der Vorschau
+      return [box(block.items.map((item) => para(item, { spacing: { after: 60 } })), AMBER_FILL, AMBER), tableSpacer()]
+    case 'table': {
+      const widths = cockpitWidths(block)
+      const lastRow = block.rows.length - 1
+      return [
+        grid(widths, [
+          headerRow(block.columns, widths),
+          ...block.rows.map((row, index) => {
+            const total = block.total === true && index === lastRow
+            return new TableRow({
+              cantSplit: true,
+              children: row.map((text, column) =>
+                cell(text, widths[column], {
+                  center: block.align[column] !== 'left',
+                  fill: total ? LABEL_FILL : undefined,
+                  bold: total,
+                }),
+              ),
+            })
+          }),
+        ]),
+        tableSpacer(),
+      ]
+    }
+  }
+}
+
+/** Abschnitt des Restrukturierungs-Cockpits (Bilanzen, TSA, Übergangsmandat); ohne `cockpit` bzw. ohne Anlass gibt es ihn nicht. */
+function cockpitSection(document: MeetingDocument): Block[] {
+  const { cockpit } = document
+  if (!cockpit) return []
+  return [heading(document.titles.cockpit, 1), ...cockpit.blocks.flatMap(cockpitBlock)]
 }
 
 function treeSection(document: MeetingDocument): Block[] {
@@ -665,6 +768,7 @@ export function buildWordDocument(document: MeetingDocument): Document {
           ...hintSection(document),
           ...governanceSection(document),
           ...tomSection(document),
+          ...cockpitSection(document),
           ...treeSection(document),
           ...notesSection(document),
         ],
@@ -675,7 +779,9 @@ export function buildWordDocument(document: MeetingDocument): Document {
 
 /**
  * Erzeugt die Word-Datei als Blob. Mit `tom` enthält sie den Abschnitt „TOM- und FTE-Bilanz“, mit `decisions` sind die
- * gefassten Beschlüsse zu den § 99-Maßnahmen angekreuzt und in den Einzelfällen vorausgefüllt.
+ * gefassten Beschlüsse zu den § 99-Maßnahmen angekreuzt und in den Einzelfällen vorausgefüllt, und mit `cockpit` (siehe
+ * `assembleCockpitData`) kommt, wenn es etwas zu berichten gibt, der Abschnitt „Bilanzen & TSA-Restrukturierung“ bzw. – für die
+ * Käufer-Niederlassung – „Übergangsmandat und Aufbau“ hinzu.
  */
 export function createWordBlob(
   ist: OrgTree,
@@ -685,8 +791,11 @@ export function createWordBlob(
   createdAt?: string,
   tom?: readonly TomCapability[],
   decisions?: DecisionMap,
+  cockpit?: CockpitDocumentData,
 ): Promise<Blob> {
-  return Packer.toBlob(buildWordDocument(buildMeetingDocument(ist, soll, diff, { meta, createdAt, tom, decisions })))
+  return Packer.toBlob(
+    buildWordDocument(buildMeetingDocument(ist, soll, diff, { meta, createdAt, tom, decisions, cockpit })),
+  )
 }
 
 /** Lädt die Beschlussvorlage als BR-Vorlage_<Titel>_<Datum>.docx herunter und gibt den Dateinamen zurück. */
@@ -697,8 +806,9 @@ export async function downloadWordDocument(
   meta: MeetingMeta,
   tom?: readonly TomCapability[],
   decisions?: DecisionMap,
+  cockpit?: CockpitDocumentData,
 ): Promise<string> {
   const fileName = meetingFileName(meta, undefined, 'docx')
-  downloadBlob(fileName, await createWordBlob(ist, soll, diff, meta, undefined, tom, decisions))
+  downloadBlob(fileName, await createWordBlob(ist, soll, diff, meta, undefined, tom, decisions, cockpit))
   return fileName
 }

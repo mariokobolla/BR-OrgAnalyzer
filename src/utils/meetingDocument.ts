@@ -28,6 +28,13 @@ import {
   type ContinuedEmployment,
 } from './betrvg.ts'
 import {
+  COCKPIT_TITLES,
+  buildCockpitSection,
+  type CockpitDocumentData,
+  type CockpitRole,
+  type CockpitSection,
+} from './cockpitDocument.ts'
+import {
   DECISION_OUTCOMES,
   NO_DECISIONS,
   decisionKey,
@@ -59,6 +66,7 @@ import { hearingHeaderLines } from './hearing.ts'
 import { occupancyOf, occupantName } from './occupancy.ts'
 import { POOL_TITLE } from './pool.ts'
 import { capabilityDifference, capabilityHeads, summarizeTom, tomAlert, type CapabilityHeads } from './tom.ts'
+import { tsaFteOf } from './tsa.ts'
 import { effectiveDepartments, flattenTree, indexTree } from './tree.ts'
 
 export interface DocumentOptions {
@@ -72,6 +80,13 @@ export interface DocumentOptions {
    * vor und stehen im Frontmatter (`beschluesse`). Beschlüsse zu Maßnahmen, die es im Stand nicht gibt, bleiben unbeachtet.
    */
   decisions?: DecisionMap
+  /**
+   * Auswertungen des Restrukturierungs-Cockpits (siehe `assembleCockpitData` in cockpitDocument.ts): Gibt es etwas zu berichten
+   * (TSA, Mindestbedarf, Szenarien, Perimeter, Stichtag, Käufer-Niederlassung), erscheint der Abschnitt „Bilanzen &
+   * TSA-Restrukturierung“ bzw. – für die Käufer-Niederlassung – „Übergangsmandat und Aufbau“ hinter dem TOM-Abschnitt. Ohne
+   * die Angabe oder ohne Anlass bleibt die Vorlage unverändert. Der Abschnitt steht nur in der Vorlage, nicht im Frontmatter.
+   */
+  cockpit?: CockpitDocumentData
 }
 
 export interface DocumentEntry {
@@ -165,6 +180,8 @@ export interface TomRow {
   name: string
   istFte: string
   keepFte: string
+  /** Für das TSA gebundene Kapazität; nur gesetzt (in allen Zeilen), wenn das TOM TSA-Kapazität enthält */
+  tsaFte?: string
   transferFte: string
   cutFte: string
   newFte: string
@@ -225,9 +242,20 @@ export interface MeetingDocument {
   continuedEmployment: ContinuedEmployment | null
   /** Befunde der Prüfung gegen die bankinterne Kompetenzordnung im Zuständigkeitsbereich des Betriebsrats; nicht blockierend */
   governance: GovernanceFinding[]
+  /**
+   * Zusatz zur Einleitung des Abschnitts 6 in der Vorlage der Käufer-Niederlassung (`options.cockpit.role === 'buyer'`): Die
+   * Kompetenzordnung der Bank SE gilt für sie nicht ohne Weiteres. `null` sonst, auch in der Vorlage der Bank SE und ohne
+   * Cockpit-Daten; die Einleitung bleibt dann wie bisher (siehe `governanceIntroText`).
+   */
+  governanceNote: string | null
   /** TOM- und FTE-Bilanz; `null` ohne Funktionsblöcke. Dann entfällt der Abschnitt, und die Nummerierung bleibt wie bisher. */
   tom: TomSection | null
-  /** Überschriften der Abschnitte; mit TOM-Abschnitt rücken Organigramm und Notizen auf 8 und 9 */
+  /**
+   * Abschnitt des Restrukturierungs-Cockpits („Bilanzen & TSA-Restrukturierung“ bzw. „Übergangsmandat und Aufbau“); `null`
+   * ohne `options.cockpit` oder ohne Anlass. Dann entfällt der Abschnitt, und die Nummerierung bleibt wie bisher.
+   */
+  cockpit: CockpitSection | null
+  /** Überschriften der Abschnitte; mit TOM- und Cockpit-Abschnitt rücken Organigramm und Notizen auf 9 und 10 */
   titles: SectionTitleSet
   /**
    * Konflikte mit der Konzern-Regelungsabrede (Bank SE / Service-Gesellschaft OBS, Saarbrücken). Sie gelten unabhängig
@@ -270,6 +298,8 @@ export interface SectionTitleSet {
   governance: string
   /** Nur mit TOM-Abschnitt in der Vorlage */
   tom: string
+  /** Nur mit Cockpit-Abschnitt in der Vorlage; für die Käufer-Niederlassung mit deren Überschrift */
+  cockpit: string
   tree: string
   notes: string
 }
@@ -277,17 +307,27 @@ export interface SectionTitleSet {
 /** Überschrift des TOM-Abschnitts; er steht hinter der Prüfung gegen die Kompetenzordnung. */
 export const TOM_SECTION_TITLE = '7. TOM- und FTE-Bilanz (Makro-Übersicht §§ 111, 112 BetrVG / § 613a BGB)'
 
+/** Setzt eine neue Abschnittsnummer vor die Überschrift („7. Organisationsstruktur“ → „9. Organisationsstruktur“). */
+function renumber(title: string, number: number): string {
+  return title.replace(/^\d+\./, `${number}.`)
+}
+
 /**
- * Überschriften der Abschnitte. Ohne TOM bleiben Nummerierung und Wortlaut wie in `SECTION_TITLES`; mit TOM steht der
- * Abschnitt „TOM- und FTE-Bilanz“ an Stelle 7, und Organigramm und Notizen rücken auf 8 und 9. Die Verweise auf die
- * Abschnitte 5 und 6 bleiben gültig.
+ * Überschriften der Abschnitte. Ohne TOM und Cockpit bleiben Nummerierung und Wortlaut wie in `SECTION_TITLES`; mit TOM steht
+ * der Abschnitt „TOM- und FTE-Bilanz“ an Stelle 7, der Cockpit-Abschnitt (Auswertungen zu Bilanzen, TSA und Übergangsmandat)
+ * folgt ihm an Stelle 7 (ohne TOM) bzw. 8 (mit TOM), und Organigramm und Notizen rücken je Abschnitt um eins nach hinten
+ * (8 und 9, mit beiden 9 und 10). Die Verweise auf die Abschnitte 5 und 6 bleiben gültig.
+ * @param withCockpit `true` bzw. `'bank'`: Abschnitt der Bank SE; `'buyer'`: Abschnitt der Käufer-Niederlassung (andere Überschrift)
  */
-export function sectionTitles(withTom: boolean): SectionTitleSet {
+export function sectionTitles(withTom: boolean, withCockpit: boolean | CockpitRole = false): SectionTitleSet {
+  const role: CockpitRole = withCockpit === 'buyer' ? 'buyer' : 'bank'
+  const shift = (withTom ? 1 : 0) + (withCockpit === false ? 0 : 1)
   return {
     ...SECTION_TITLES,
     tom: TOM_SECTION_TITLE,
-    tree: withTom ? '8. Organisationsstruktur (SOLL-Zustand)' : SECTION_TITLES.tree,
-    notes: withTom ? '9. Notizen aus der BR-Sitzung' : SECTION_TITLES.notes,
+    cockpit: `${withTom ? 8 : 7}. ${COCKPIT_TITLES[role]}`,
+    tree: shift === 0 ? SECTION_TITLES.tree : renumber(SECTION_TITLES.tree, 7 + shift),
+    notes: shift === 0 ? SECTION_TITLES.notes : renumber(SECTION_TITLES.notes, 8 + shift),
   }
 }
 
@@ -300,6 +340,20 @@ export const TOM_COLUMNS = [
   'Aufbau',
   'Begründung',
 ] as const
+
+/** Spalte der für das TSA gebundenen Kapazität; sie steht nur in der Tabelle, wenn das TOM TSA-Kapazität enthält (wie auf den Folien). */
+export const TOM_TSA_COLUMN = 'TSA-FTE'
+
+/** Das TOM enthält für das TSA gebundene Kapazität: Dann kommen Spalte und Aussagen zum TSA in den Abschnitt „TOM- und FTE-Bilanz“. */
+export function hasTomTsa(tom: Pick<TomSection, 'summary'>): boolean {
+  return (tom.summary.tsaFte ?? 0) > 0
+}
+
+/** Spaltenköpfe der TOM-Tabelle: `TOM_COLUMNS`, mit TSA-Kapazität hinter „Verbleib Bank SE“ um „TSA-FTE“ ergänzt. */
+export function tomColumns(tom: Pick<TomSection, 'summary'>): readonly string[] {
+  if (!hasTomTsa(tom)) return TOM_COLUMNS
+  return [...TOM_COLUMNS.slice(0, 3), TOM_TSA_COLUMN, ...TOM_COLUMNS.slice(3)]
+}
 
 export const CONSENT_COLUMNS = [
   'Nr.',
@@ -389,6 +443,13 @@ export const DOCUMENT_TEXT = {
     'Strukturrolle der Stellen (gepflegt oder aus der Stellenbezeichnung erkannt, sonst nach Näherungen: oberste Ebene = ' +
     'Bereichsleitung, Stufe aus dem Grade, Führungsstruktur aus unterstellten Stellen), erkennen AT-Stellen an ' +
     'Stellenbezeichnung und Grade und ersetzen keine Prüfung durch Human Resources bzw. Organisation.',
+  /**
+   * Zusatz zur Einleitung des Abschnitts 6 nur in der Vorlage der Käufer-Niederlassung: Die Kompetenzordnung der Bank SE gilt für
+   * den Erwerber nicht ohne Weiteres (siehe `governanceIntroText`).
+   */
+  governanceBuyerNote:
+    'Hinweis zur Käufer-Niederlassung: Die Prüfung beruht auf der bankinternen Kompetenzordnung der Bank SE und dient hier ' +
+    'nur zur Orientierung; für die Käufer-Niederlassung gilt sie nur, soweit der Erwerber dieselben Regeln anwendet.',
   obsNoticeTitle: OBS_NOTICE_TITLE,
   obsNotice: OBS_NOTICE_TEXT,
   tomIntro:
@@ -396,11 +457,19 @@ export const DOCUMENT_TEXT = {
     'IST, davon im SOLL in der Bank SE verbleibend, im Betriebsübergang (§ 613a BGB) an die Käufer-Gesellschaft ' +
     'übergehend und netto wegfallend, dazu ein geplanter Aufbau. Grundlage für die Prüfung einer Betriebsänderung sowie ' +
     'für Interessenausgleich und Sozialplan (§§ 111, 112 BetrVG).',
+  /** Wie `tomIntro`, wenn das TOM TSA-Kapazität enthält */
+  tomIntroTsa:
+    'Makro-Übersicht zur Personalplanung: Das Stellenvolumen der Funktionsblöcke (Target Operating Model) in FTE – im ' +
+    'IST, davon im SOLL in der Bank SE verbleibend, für das TSA (Übergangsdienstleistungsvertrag) befristet gebunden, im ' +
+    'Betriebsübergang (§ 613a BGB) an die Käufer-Gesellschaft übergehend und netto wegfallend, dazu ein geplanter Aufbau. ' +
+    'Grundlage für die Prüfung einer Betriebsänderung sowie für Interessenausgleich und Sozialplan (§§ 111, 112 BetrVG).',
   tomNote:
     'Welche Personen verbleiben, übergehen oder ausscheiden, ist damit nicht entschieden: Dafür gelten ' +
     'Auswahlrichtlinien (§ 95 BetrVG) und bei Kündigungen die Sozialauswahl (§ 1 Abs. 3 KSchG). Der Mitarbeiter-Pool im ' +
     'Organigramm zeigt, wessen Verbleib ungeklärt ist.',
   tomUnbalanced: 'Nicht vollständig zugeordnet (Verbleib, Übergang und Abbau entsprechen nicht dem IST-FTE)',
+  /** Wie `tomUnbalanced`, wenn das TOM TSA-Kapazität enthält: Auch sie gehört zur Bilanz */
+  tomUnbalancedTsa: 'Nicht vollständig zugeordnet (Verbleib, TSA-FTE, Übergang und Abbau entsprechen nicht dem IST-FTE)',
   tomTotal: 'Summe',
   outsideTitle: 'Änderungen außerhalb der BR-Zuständigkeit (nur zur Information)',
   removedTitle: 'Entfallene Stellen:',
@@ -413,6 +482,26 @@ export const DOCUMENT_TEXT = {
 
 const PROCEDURE =
   'Mitbestimmung bei personellen Einzelmaßnahmen (§ 99 BetrVG), interne Stellenausschreibung (§ 93 BetrVG)'
+
+/** Einleitung des Abschnitts „TOM- und FTE-Bilanz“; mit TSA-Kapazität im TOM nennt sie auch die befristet gebundene Kapazität. */
+export function tomIntroText(tom: Pick<TomSection, 'summary'>): string {
+  return hasTomTsa(tom) ? DOCUMENT_TEXT.tomIntroTsa : DOCUMENT_TEXT.tomIntro
+}
+
+/**
+ * Einleitung des Abschnitts 6 (Prüfung interne Bank-Governance): der bisherige Text; in der Vorlage der Käufer-Niederlassung
+ * (`governanceNote`) folgt ihm im selben Absatz der Hinweis, dass die Kompetenzordnung der Bank SE dort nur zur Orientierung dient.
+ */
+export function governanceIntroText(document: Pick<MeetingDocument, 'governanceNote'>): string {
+  return document.governanceNote === null
+    ? DOCUMENT_TEXT.governanceIntro
+    : `${DOCUMENT_TEXT.governanceIntro} ${document.governanceNote}`
+}
+
+/** Überschrift der Liste nicht ausgeglichener Funktionsblöcke; mit TSA-Kapazität im TOM gehört „TSA-FTE“ zur Bilanz. */
+export function tomUnbalancedText(tom: Pick<TomSection, 'summary'>): string {
+  return hasTomTsa(tom) ? DOCUMENT_TEXT.tomUnbalancedTsa : DOCUMENT_TEXT.tomUnbalanced
+}
 
 /** Kopfzeile der Vorlage und Bezeichnung des Kennzeichens in den Sitzungsdaten. */
 export const TRANSITION_MANDATE_LABEL = 'Übergangsmandat (§ 21a BetrVG, bis 6 Monate)'
@@ -667,10 +756,12 @@ function governanceText({ total, warnings }: { total: number; warnings: number }
   return `${count(total, 'Hinweis', 'Hinweise')}${warningPart} – siehe Abschnitt 6`
 }
 
-/** TOM- und FTE-Bilanz in der Management Summary, mit Verweis auf Abschnitt 7. */
+/** TOM- und FTE-Bilanz in der Management Summary, mit Verweis auf Abschnitt 7; mit TSA-Kapazität (wie auf den Folien) auch „TSA-FTE“. */
 function tomText(summary: TomSummary, istHeads: number | undefined): string {
+  const tsaFte = summary.tsaFte ?? 0
   const parts = [
     `Verbleib Bank SE ${formatFte(summary.keepFte)}`,
+    ...(tsaFte > 0 ? [`${TOM_TSA_COLUMN} ${formatFte(tsaFte)}`] : []),
     `Übergang § 613a ${formatFte(summary.transferFte)}`,
     `Abbau ${formatFte(summary.cutFte)}`,
     ...(summary.newFte > 0 ? [`Aufbau ${formatFte(summary.newFte)}`] : []),
@@ -700,6 +791,8 @@ function buildTomSection(capabilities: readonly TomCapability[] | undefined, ist
   const istHeads = capabilities.every((capability) => capability.sourceNodeIds.length > 0 || capability.istFte === 0)
     ? summary.istHeads
     : undefined
+  // Die TSA-Spalte gibt es nur, wenn das TOM TSA-Kapazität enthält; sonst bleiben Zeilen und Tabelle wie bisher.
+  const tsaTotal = summary.tsaFte ?? 0
   return {
     capabilities,
     rows: capabilities.map((capability) => {
@@ -708,6 +801,7 @@ function buildTomSection(capabilities: readonly TomCapability[] | undefined, ist
         name: scope === '' ? capability.name : `${capability.name} (${scope})`,
         istFte: istText(capability.istFte, headsOf(capability)?.istHeads),
         keepFte: formatFte(capability.sollKeepFte),
+        ...(tsaTotal > 0 ? { tsaFte: formatFte(tsaFteOf(capability)) } : {}),
         transferFte: formatFte(capability.sollTransferFte),
         cutFte: formatFte(capability.sollCutFte),
         newFte: formatFte(capability.sollNewFte),
@@ -718,6 +812,7 @@ function buildTomSection(capabilities: readonly TomCapability[] | undefined, ist
       name: DOCUMENT_TEXT.tomTotal,
       istFte: istText(summary.istFte, istHeads),
       keepFte: formatFte(summary.keepFte),
+      ...(tsaTotal > 0 ? { tsaFte: formatFte(tsaTotal) } : {}),
       transferFte: formatFte(summary.transferFte),
       cutFte: formatFte(summary.cutFte),
       newFte: formatFte(summary.newFte),
@@ -743,6 +838,8 @@ function summarize(
     governance: { total: number; warnings: number }
     obs: number
     tom: TomSection | null
+    /** Zeile des Cockpit-Abschnitts samt seiner Nummer; `null` ohne Abschnitt */
+    cockpit: { summary: LabeledValue; section: number } | null
   },
 ): LabeledValue[] {
   const ofKind = (kind: DiffFinding['kind']) => consent.filter((entry) => entry.finding.kind === kind).length
@@ -800,6 +897,15 @@ function summarize(
     // Nur mit TOM: Wer kein TOM pflegt, sieht keine zusätzliche Zeile.
     ...(amounts.tom
       ? [{ label: 'TOM- und FTE-Bilanz (Makro-Übersicht)', value: tomText(amounts.tom.summary, amounts.tom.istHeads) }]
+      : []),
+    // Ebenso der Cockpit-Abschnitt: Ohne ihn bleibt die Management Summary wie bisher.
+    ...(amounts.cockpit
+      ? [
+          {
+            label: amounts.cockpit.summary.label,
+            value: `${amounts.cockpit.summary.value} – siehe Abschnitt ${amounts.cockpit.section}`,
+          },
+        ]
       : []),
     {
       label: 'Prüfung interne Bank-Governance (Kompetenzordnung, nicht blockierend)',
@@ -939,6 +1045,8 @@ export function buildMeetingDocument(
   const governance = checkGovernance(oldTree, newTree).filter((finding) => finding.brRelevant)
   const obsConflicts = analyzeObsConflicts(newTree)
   const tom = buildTomSection(options.tom, oldTree)
+  const cockpit = options.cockpit === undefined ? null : buildCockpitSection(options.cockpit)
+  const titles = sectionTitles(tom !== null, cockpit === null ? false : cockpit.role)
 
   const spans: SpanRow[] = []
   for (const { finding, node } of relevant) {
@@ -986,6 +1094,7 @@ export function buildMeetingDocument(
       governance: { total: governance.length, warnings: countSeverities(governance).warnings },
       obs: obsConflicts.length,
       tom,
+      cockpit: cockpit === null ? null : { summary: cockpit.summary, section: Number.parseInt(titles.cockpit, 10) },
     }),
     consent: consent.map((entry, index) => toConsentCase(entry, index, oldById, options.decisions)),
     decisions: options.decisions ?? NO_DECISIONS,
@@ -1005,8 +1114,11 @@ export function buildMeetingDocument(
     transferPool,
     continuedEmployment,
     governance,
+    // Nur in der Vorlage der Käufer-Niederlassung, unabhängig davon, ob der Cockpit-Abschnitt Inhalt hat.
+    governanceNote: options.cockpit?.role === 'buyer' ? DOCUMENT_TEXT.governanceBuyerNote : null,
     tom,
-    titles: sectionTitles(tom !== null),
+    cockpit,
+    titles,
     obsConflicts,
     tree: renderTree(newTree, diff, oldById),
     removed: flattenTree(oldTree)

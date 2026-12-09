@@ -8,12 +8,13 @@ import { formatFteFor } from './i18n/format.ts'
 import type { Locale } from './i18n/locale.ts'
 import { MESSAGES } from './i18n/messages.ts'
 import { countGermanFragments, expectNoGerman } from './i18n/testDom.ts'
-import { SAMPLE_PART_TIME_BANK, type SampleScenario } from './sampleData.ts'
+import { SAMPLE_PART_TIME_BANK, SAMPLE_TSA_BANK, sampleMeta, type SampleScenario } from './sampleData.ts'
 import { STAFF_REDUCTION_THRESHOLD, analyzeDiff, continuedEmploymentTitle } from './utils/betrvg.ts'
 import { csvFileName } from './utils/csvExport.ts'
 import { downloadBlob } from './utils/download.ts'
 import { describeObjection, describePoolMove, describeRelease } from './utils/findingText.ts'
-import { EMPTY_META, TRANSITION_MANDATE_LABEL, meetingFileName } from './utils/meetingDocument.ts'
+import { calculateMandateTracker } from './utils/mandate.ts'
+import { EMPTY_META, TRANSITION_MANDATE_LABEL, meetingFileName, todayIso } from './utils/meetingDocument.ts'
 import { getNodeOccupants } from './utils/occupancy.ts'
 import { parseQuickInput } from './utils/quickInput.ts'
 import { applyTomToSoll, reverseEngineerTom, summarizeTom } from './utils/tom.ts'
@@ -45,14 +46,18 @@ const FILE_VALUES = ['Zustand', 'Entfallen']
 const NEUTRAL = ['P001; Alpha; Role A; FRA; 9', '  P002; Beta; Role B; FRA; 8', '  P003; Gamma; Role C; FRA; 8'].join('\n')
 
 /** Die deutschen Eingaben des Musterfalls (Namen, Bezeichnungen, Titel, Begründungen): Nutzerdaten, die nicht übersetzt werden. */
-function sampleTexts({ meta, ist, tom }: SampleScenario): string[] {
-  const nodes = flattenTree(ist)
+function sampleTexts({ meta, ist, soll, tom, sollPool, scenarios, departures }: SampleScenario): string[] {
+  const nodes = [...flattenTree(ist), ...(soll ? flattenTree(soll) : [])]
   const values = [
     meta.title,
     meta.division,
     meta.agendaItem,
     ...nodes.flatMap((node) => [node.title, node.department, node.name, ...getNodeOccupants(node).map((person) => person.name)]),
     ...tom.flatMap((capability) => [capability.name, capability.department, capability.rationale]),
+    // Musterfall mit TSA: Personen im Pool samt Hinweisen, Szenarien und erfasstes Ausscheiden sind ebenfalls Eingaben
+    ...(sollPool ?? []).flatMap((person) => [person.name, person.oldTitle, person.oldDepartment, person.note ?? '']),
+    ...(scenarios ?? []).flatMap((scenario) => [scenario.name, scenario.description]),
+    ...(departures ?? []).flatMap((departure) => [departure.name, departure.note ?? '']),
   ]
   // Längere zuerst: Sonst zerlegt ein kurzer Name den längeren, in dem er vorkommt.
   return [...new Set(values.map((value) => value.trim()).filter((value) => value !== ''))].sort((a, b) => b.length - a.length)
@@ -103,7 +108,7 @@ describe('App', () => {
   const click = (element: Element | null | undefined) => act(() => (element as HTMLElement).click())
   const button = (label: string) => [...container.querySelectorAll('button')].find((candidate) => candidate.textContent?.trim() === label)
   const byLabel = (label: string, within: ParentNode = container) => within.querySelector(`button[aria-label="${label}"]`)
-  const tab = (id: 'org' | 'tom') => container.querySelector(`#view-tab-${id}`)
+  const tab = (id: 'org' | 'tom' | 'cockpit') => container.querySelector(`#view-tab-${id}`)
   const dialog = () => container.querySelector('dialog')
   /** Die Meldung unter der Kopfzeile (Erfolg, Warnung oder Fehler) */
   const toast = () => container.querySelector('header [role="status"] p, header [role="alert"] p')?.textContent
@@ -447,6 +452,79 @@ describe('App', () => {
       expect(downloadBlob).toHaveBeenCalledTimes(files)
       expect(toast()).toBe(text.app.notices.splitSaved(files))
     })
+
+    it('zeigt den Musterfall mit TSA in Cockpit, TOM-Designer und Organigramm in der Sprache: Meldungen, Bilanzen, Szenarien, Käufer-Niederlassung', () => {
+      show(locale)
+      const ignore = [...FILE_VALUES, ...sampleTexts(SAMPLE_TSA_BANK)]
+
+      chooseSample('tsaBank')
+      click(button(text.quickInput.panel.loadExample))
+
+      expect(toast()).toBe(text.app.notices.sampleLoadedCockpit(34, 36, 16, text.tabs.cockpit))
+      // Der Satz nennt den Reiter mit seiner Beschriftung, der gerade offen ist.
+      expect(toast()).toContain(text.tabs.cockpit)
+      expect(tab('cockpit')?.getAttribute('aria-selected')).toBe('true')
+      expectNoGerman(container, locale, ignore)
+
+      // Käufer-Niederlassung anlegen: Dialog im Anlass „Käufer-Niederlassung“, Meldung samt Hinweis der Ableitung in der Sprache
+      click(button(text.cockpit.buyer.actions.create.label))
+      expect(dialog()!.textContent).toContain(text.transfer.carveOut.buyer.title)
+      expectNoGerman(dialog()!, locale)
+      click(dialog()!.querySelector('button[type="submit"]'))
+      expect(toast()).toContain(text.app.notices.buyerCreated(7, 7, 6, 0, 4))
+      expectNoGerman(container, locale, ignore)
+
+      // TOM-Designer: Szenario-Leiste mit Vergleich, TSA und Mindestbedarf je Funktionsblock, Funktionsbilanz im Kopf
+      click(tab('tom'))
+      expectNoGerman(container, locale, ignore)
+      click(button(text.scenarioUi.bar.actions.create.label))
+      click(container.querySelector('form button[type="submit"]'))
+      click(button(text.scenarioUi.bar.actions.compare.label))
+      expectNoGerman(container, locale, ignore)
+
+      // Organigramm der Käufer-Niederlassung
+      click(container.querySelector('input[type="radio"][value="buyer"]'))
+      click(tab('org'))
+      expectNoGerman(container, locale, ignore)
+
+      // Die Beschlussvorlagen bleiben deutsch; das Fenster weist darauf hin.
+      click(tab('cockpit'))
+      click(button(text.cockpit.buyer.documents.buyer))
+      expect(dialog()!.textContent).toContain(text.document.germanOnlyBanner)
+    })
+
+    it('rechnet das Cockpit beim Wechsel der Sprache neu: Hinweise der Bilanzen und Fristenwächter stehen in der neuen Sprache', () => {
+      show('de')
+      const ignore = [...FILE_VALUES, ...sampleTexts(SAMPLE_TSA_BANK)]
+      chooseSample('tsaBank')
+      click(button(MESSAGES.de.quickInput.panel.loadExample))
+      const today = todayIso()
+      const meta = sampleMeta(SAMPLE_TSA_BANK, today)
+      /** Hinweise, die beim Berechnen in der Sprache entstehen: Stranded Capacity nach 24 Monaten und der Fristenwächter */
+      const generated = (language: Locale) => {
+        const { balanceText } = MESSAGES[language]
+        return [
+          balanceText.capacity.stranded(balanceText.tsa.afterMonths(24), formatFteFor(2, language)),
+          calculateMandateTracker(meta, today, language)!.text,
+        ]
+      }
+
+      for (const note of generated('de')) expect(container.textContent).toContain(note)
+      // Meldungen entstehen in der Sprache, die beim Auslösen galt, und bleiben danach stehen: Die deutsche wird geschlossen.
+      click(container.querySelector(`header button[aria-label="${MESSAGES.de.app.notice.close}"]`))
+
+      const other: Locale = locale === 'en' ? 'fr' : 'en'
+      for (const language of [locale, other] as const) {
+        switchTo(language)
+        for (const note of generated(language)) expect(container.textContent).toContain(note)
+        expect(container.textContent).not.toContain(generated('de')[0])
+        expect(container.textContent).not.toContain(generated('de')[1])
+        expectNoGerman(container, language, ignore)
+      }
+
+      switchTo('de')
+      for (const note of generated('de')) expect(container.textContent).toContain(note)
+    })
   })
 
   describe('auf Deutsch (ohne Sprachwahl)', () => {
@@ -639,6 +717,20 @@ describe('App', () => {
       expect(t.app.notices.openedPartial('Datei', 'P002')).toContain(merge)
       expect(t.app.notices.focusXmlSaved('Datei', 1, 1, 1)).toContain(merge)
       expect(t.app.notices.splitSaved(2)).toContain(merge)
+      // Käufer-Niederlassung: „Käufer-XML laden“ heißt im Cockpit mit einem Auslassungszeichen („…“) für die Dateiauswahl.
+      const loadBuyer = t.cockpit.buyer.actions.load.label.replace(/\s…$/, '')
+      expect(t.app.notices.buyerXmlSaved('Datei')).toContain(loadBuyer)
+      expect(t.app.notices.buyerXmlSaved('Datei')).toContain(named(t.menu.file.openXml.label))
+      expect(t.app.notices.buyerLoadedIgnored).toContain(named(t.menu.file.openXml.label))
+      // Musterfall mit TSA und Hilfe zum Cockpit: Reiter, Schaltflächen und Abschnitte mit ihrer Beschriftung
+      expect(t.app.notices.sampleLoadedCockpit(1, 1, 1, t.tabs.cockpit)).toContain(t.tabs.cockpit)
+      const help = t.help.cockpit
+      for (const entry of [help.entities, help.tsa, help.scenarios]) expect(entry.text).toContain(named(t.tabs.tom))
+      expect(help.entities.text).toContain(named(t.tabs.org))
+      expect(help.entities.text).toContain(t.cockpit.buyer.actions.create.label)
+      expect(help.explorer.text).toContain(t.explorer.seed.button.label)
+      expect(help.explorer.text).toContain(t.explorer.grid.keysEdit)
+      expect(help.mandate.text).toContain(named(t.cockpit.sections.mandate))
     })
 
     it('nennen „Rückgängig“ so, wie die Schaltfläche heißt', () => {
@@ -648,9 +740,11 @@ describe('App', () => {
         t.app.confirms.adoptSoll(true, true, true, true),
         t.app.confirms.deriveTom,
         t.app.confirms.applyTom(true),
+        t.app.confirms.replaceBuyer,
         t.app.notices.returnLoaded(1, 0, ''),
         t.app.notices.mergedUndo,
         t.app.notices.poolDismissed('Name'),
+        t.app.notices.tomSeeded(1, 0),
       ]
       for (const message of messages) expect(message).toContain(t.common.undo)
     })

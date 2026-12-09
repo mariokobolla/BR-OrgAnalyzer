@@ -4,9 +4,10 @@ import type { AreaExemptions } from './types.ts'
 /**
  * Texte aus tom.ts: Hinweis zu Betriebsänderung und Sozialplan, Bezeichnungen der Überführungs-Modi, Warnhinweis und die
  * Hinweise zur Überführung ins SOLL. Die deutsche Fassung muss den bisherigen Texten Zeichen für Zeichen entsprechen (die
- * Beschlussvorlage nutzt sie). Nicht hier stehen die Hinweise der Personen im Pool: Sie werden in den Daten gespeichert und
- * bleiben immer Deutsch, siehe tom.ts. Die vorgeschlagenen Bezeichnungen neuer und abgeleiteter Funktionsblöcke (`defaults`)
- * folgen dagegen der Sprache beim Anlegen.
+ * Beschlussvorlage nutzt sie); die Zusätze zum TSA (`alert.tsa`, `balance.tsa`, `notes.tsaBound`, `notes.roundedTsa`) erscheinen
+ * nur, wenn ein Funktionsblock TSA-Kapazität hat. Nicht hier stehen die Hinweise der Personen im Pool: Sie werden in den Daten
+ * gespeichert und bleiben immer Deutsch, siehe tom.ts. Die vorgeschlagenen Bezeichnungen neuer und abgeleiteter Funktionsblöcke
+ * (`defaults`) folgen dagegen der Sprache beim Anlegen.
  */
 export const de = {
   /** Hinweis zu Betriebsänderung und Sozialplan im TOM (Oberfläche und Beschlussvorlage) */
@@ -28,6 +29,9 @@ export const de = {
     headsTransfer: (persons: string, fte: string) => `${persons} im Übergang (${fte} FTE)`,
     /** Verbindet Abbau und Übergang, wenn beide vorkommen */
     and: (first: string, second: string) => `${first} und ${second}`,
+    /** Zusatz, wenn das TOM TSA-Kapazität enthält: Ein Teil der Verbleib-FTE ist nur befristet gebunden */
+    tsa: (fte: string) =>
+      `Von den Verbleib-FTE sind ${fte} FTE nur befristet für das TSA gebunden; danach entfällt der Bedarf (Stranded Capacity).`,
   },
 
   /** „3 Personen“ bzw. „1 Person“ */
@@ -52,6 +56,8 @@ export const de = {
     mismatchExcess: (fte: string) => `⚡ Unstimmige Summe (${fte} FTE zu viel)`,
     /** Geplanter Aufbau, hinter dem Stand durch ein Leerzeichen getrennt */
     growth: (fte: string) => `· +${fte} FTE Aufbau`,
+    /** Für das TSA gebundene Kapazität (Übergangsdienstleistungsvertrag), hinter dem Stand durch ein Leerzeichen getrennt */
+    tsa: (fte: string) => `· TSA ${fte} FTE`,
   },
 
   /** Hinweise nach „In SOLL überführen“ (nur Oberfläche; die Hinweise der Personen im Pool bleiben Deutsch) */
@@ -67,6 +73,13 @@ export const de = {
       `(${fte} FTE) kommen in den Pool.`,
     rounded: (name: string, seats: string, keep: string) =>
       `Funktionsblock „${name}“: Auf ganze Stellen gerundet – ${seats} statt ${keep} FTE Verbleib.`,
+    /** Wie `rounded`, wenn der Block TSA-Kapazität hat: Der Verbleib umfasst dann auch die für das TSA gebundenen FTE */
+    roundedTsa: (name: string, seats: string, keep: string) =>
+      `Funktionsblock „${name}“: Auf ganze Stellen gerundet – ${seats} statt ${keep} FTE Verbleib einschließlich TSA.`,
+    /** Die für das TSA gebundenen FTE sind nur bis zum Ende der Laufzeit gebunden (`months` = letzter Monat) */
+    tsaBound: (name: string, fte: string, months: string) =>
+      `Funktionsblock „${name}“: ${fte} FTE sind nur für die Dauer des TSA gebunden (bis Monat ${months}); ` +
+      'danach droht ungenutzte Kapazität (Stranded Capacity).',
     noneAffected:
       'Kein Funktionsblock mit Personen wird verkleinert, geteilt oder übergeben: Alle Personen bleiben auf ihren Stellen.',
     affected: (names: string) =>
@@ -109,6 +122,8 @@ export const en: typeof de = {
     headsCut: (persons: string, fte: string) => `${persons} in reduction (${fte} FTE)`,
     headsTransfer: (persons: string, fte: string) => `${persons} in transfer (${fte} FTE)`,
     and: (first: string, second: string) => `${first} and ${second}`,
+    tsa: (fte: string) =>
+      `Of the remaining FTE, ${fte} FTE are tied up only temporarily for the TSA; once it has ended, the demand ceases (stranded capacity).`,
   },
 
   persons: (amount: number) => `${amount} ${amount === 1 ? 'person' : 'persons'}`,
@@ -128,6 +143,7 @@ export const en: typeof de = {
     mismatchOpen: (fte: string) => `⚡ Sum mismatch (${fte} FTE open)`,
     mismatchExcess: (fte: string) => `⚡ Sum mismatch (${fte} FTE too much)`,
     growth: (fte: string) => `· +${fte} FTE build-up`,
+    tsa: (fte: string) => `· TSA ${fte} FTE`,
   },
 
   notes: {
@@ -142,6 +158,11 @@ export const en: typeof de = {
       `(${fte} FTE) go into the pool.`,
     rounded: (name: string, seats: string, keep: string) =>
       `Functional block “${name}”: rounded to whole positions – ${seats} instead of ${keep} FTE remaining.`,
+    roundedTsa: (name: string, seats: string, keep: string) =>
+      `Functional block “${name}”: rounded to whole positions – ${seats} instead of ${keep} FTE remaining, including TSA.`,
+    tsaBound: (name: string, fte: string, months: string) =>
+      `Functional block “${name}”: ${fte} FTE are tied up for the duration of the TSA only (until month ${months}); ` +
+      'afterwards there is a risk of unused capacity (stranded capacity).',
     noneAffected:
       'No functional block with people is reduced, split or transferred: everyone stays in their current positions.',
     affected: (names: string) =>
@@ -176,6 +197,8 @@ export const fr: typeof de = {
     headsCut: (persons: string, fte: string) => `${persons} en réduction (${fte} ETP)`,
     headsTransfer: (persons: string, fte: string) => `${persons} en transfert (${fte} ETP)`,
     and: (first: string, second: string) => `${first} et ${second}`,
+    tsa: (fte: string) =>
+      `Sur les ETP maintenus, ${fte} ETP ne sont mobilisés que temporairement pour le TSA\u00A0; à son terme, le besoin disparaît (capacité résiduelle, «\u00A0stranded capacity\u00A0»).`,
   },
 
   persons: (amount: number) => `${amount} ${amount < 2 ? 'personne' : 'personnes'}`,
@@ -196,6 +219,7 @@ export const fr: typeof de = {
     mismatchOpen: (fte: string) => `⚡ Somme incohérente (${fte} ETP non affectés)`,
     mismatchExcess: (fte: string) => `⚡ Somme incohérente (${fte} ETP en trop)`,
     growth: (fte: string) => `· +${fte} ETP de création`,
+    tsa: (fte: string) => `· TSA ${fte} ETP`,
   },
 
   notes: {
@@ -210,6 +234,11 @@ export const fr: typeof de = {
       `(${fte} ETP) passent dans le pool.`,
     rounded: (name: string, seats: string, keep: string) =>
       `Bloc fonctionnel «\u00A0${name}\u00A0»\u00A0: arrondi à des postes entiers – ${seats} au lieu de ${keep} ETP maintenus.`,
+    roundedTsa: (name: string, seats: string, keep: string) =>
+      `Bloc fonctionnel «\u00A0${name}\u00A0»\u00A0: arrondi à des postes entiers – ${seats} au lieu de ${keep} ETP maintenus, TSA inclus.`,
+    tsaBound: (name: string, fte: string, months: string) =>
+      `Bloc fonctionnel «\u00A0${name}\u00A0»\u00A0: ${fte} ETP ne sont mobilisés que pour la durée du TSA (jusqu’au mois ${months})\u00A0; ` +
+      'ensuite, il existe un risque de capacité inutilisée (capacité résiduelle, «\u00A0stranded capacity\u00A0»).',
     noneAffected:
       'Aucun bloc fonctionnel comportant des personnes n’est réduit, scindé ou transféré\u00A0: toutes les personnes restent sur leurs postes.',
     affected: (names: string) =>
@@ -229,8 +258,9 @@ export const fr: typeof de = {
 export const TEXTS: Readonly<Record<Locale, typeof de>> = { de, en, fr }
 
 export const exemptions: AreaExemptions = {
-  // Reine Vorlage „Überschrift: Aussage“, im Englischen wie im Deutschen (im Französischen steht ein geschütztes Leerzeichen davor)
-  sameAsGerman: { en: ['alert.text'], fr: [] },
+  // Reine Vorlagen im Englischen wie im Deutschen: „Überschrift: Aussage“ (im Französischen steht ein geschütztes Leerzeichen
+  // davor) und die Angabe „· TSA 2,0 FTE“ (TSA ist ein Kürzel; im Französischen steht „ETP“)
+  sameAsGerman: { en: ['alert.text', 'balance.tsa'], fr: [] },
   placeholders: [],
   samples: {},
 }

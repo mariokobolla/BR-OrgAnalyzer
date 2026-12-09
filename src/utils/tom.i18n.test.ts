@@ -2,8 +2,10 @@
 import { describe, expect, it } from 'vitest'
 import type { OrgTree, TomCapability, TomSummary } from '../types.ts'
 import { TEXTS } from '../i18n/areas/tomText.ts'
+import { formatFteFor } from '../i18n/format.ts'
 import { LOCALES, type Locale } from '../i18n/locale.ts'
 import { countGermanFragments, expectNoGerman } from '../i18n/testDom.ts'
+import { calculateCapacityBalance, calculateFunctionBalance } from './reconciliation.ts'
 import {
   TOM_ALERT_TITLE,
   TOM_APPLY_MODE_LABELS,
@@ -22,6 +24,7 @@ import {
   type TomApplyMode,
 } from './tom.ts'
 import { addNode, setNodeOccupants, type NodeAttributes } from './treeEdit.ts'
+import { computeTsaOverview, tsaWarning } from './tsa.ts'
 
 /**
  * Texte des TOM in Englisch und Französisch: Hinweis zu Betriebsänderung und Sozialplan, Modi der Überführung, Stand der
@@ -685,6 +688,141 @@ describe('TOM-Texte: Englisch und Französisch ohne deutsche Textbausteine', () 
   it('beweist mit dem deutschen Gegenstück, dass die Prüfung auf deutsche Textbausteine nicht blind ist', () => {
     const container = document.createElement('div')
     container.textContent = uiTexts('de').join('\n')
+    expect(countGermanFragments(container)).toBeGreaterThan(5)
+  })
+})
+
+// ---------------------------------------------------------------------------------------------------------------------
+// TSA: Stand eines Funktionsblocks, Sozialplan-Hinweis und Hinweise der Überführung; Auslaufwarnung und Bilanzen
+
+describe('TSA im TOM: Texte in Englisch und Französisch', () => {
+  const RATIO = { sollKeepFte: 1, tsaFte: 1.5, sollTransferFte: 1.5 }
+
+  it.each([
+    ['de', '✓ Ausgeglichen · TSA 2,0 FTE · +0,5 FTE Aufbau'],
+    ['en', '✓ Balanced · TSA 2.0 FTE · +0.5 FTE build-up'],
+    ['fr', '✓ Équilibré · TSA 2,0 ETP · +0,5 ETP de création'],
+  ] as const)('hängt die TSA-Kapazität an den Stand des Funktionsblocks (%s)', (locale, label) => {
+    expect(capabilityBalance({ ...PLAN.alpha, sollKeepFte: 2, tsaFte: 2, sollNewFte: 0.5 }, locale)).toEqual({ status: 'balanced', label })
+  })
+
+  const ALERT = {
+    de:
+      `${TITLE.de}: Den 7,0 IST-FTE stehen nur 5,5 Verbleib-FTE in Bank SE gegenüber (0,0 Abbau, 1,5 Übergang § 613a). ` +
+      'Ein erzwungenes Bewerbungsverfahren ersetzt keine Sozialauswahl (§ 1 Abs. 3 KSchG). ' +
+      'Von den Verbleib-FTE sind 1,5 FTE nur befristet für das TSA gebunden; danach entfällt der Bedarf (Stranded Capacity).',
+    en:
+      `${TITLE.en}: The 7.0 current FTE are matched by only 5.5 remaining FTE at Bank SE (0.0 reduction, 1.5 transfer § 613a). ` +
+      'A forced application procedure does not replace social selection (§ 1 para. 3 KSchG). ' +
+      'Of the remaining FTE, 1.5 FTE are tied up only temporarily for the TSA; once it has ended, the demand ceases (stranded capacity).',
+    fr:
+      `${TITLE.fr}\u00A0: Aux 7,0 ETP actuels ne correspondent que 5,5 ETP maintenus chez Bank SE (0,0 réduction, 1,5 transfert § 613a). ` +
+      'Une procédure de candidature imposée ne remplace pas la sélection sociale (§ 1 al. 3 KSchG). ' +
+      'Sur les ETP maintenus, 1,5 ETP ne sont mobilisés que temporairement pour le TSA\u00A0; à son terme, le besoin disparaît ' +
+      '(capacité résiduelle, «\u00A0stranded capacity\u00A0»).',
+  }
+
+  it.each(LOCALES)('rechnet im Sozialplan-Hinweis die TSA-Kapazität zum Verbleib und nennt ihren befristeten Anteil (%s)', (locale) => {
+    expect(tomAlertText(summarizeTom(PLAN.plan(RATIO)), locale)).toBe(ALERT[locale])
+  })
+
+  const TSA_NOTE = {
+    de: (fte: string, months: string) =>
+      `${BLOCK.de} „Alpha“: ${fte} FTE sind nur für die Dauer des TSA gebunden (bis Monat ${months}); ` +
+      'danach droht ungenutzte Kapazität (Stranded Capacity).',
+    en: (fte: string, months: string) =>
+      `${BLOCK.en} “Alpha”: ${fte} FTE are tied up for the duration of the TSA only (until month ${months}); ` +
+      'afterwards there is a risk of unused capacity (stranded capacity).',
+    fr: (fte: string, months: string) =>
+      `${BLOCK.fr} «\u00A0Alpha\u00A0»\u00A0: ${fte} ETP ne sont mobilisés que pour la durée du TSA (jusqu’au mois ${months})\u00A0; ` +
+      'ensuite, il existe un risque de capacité inutilisée (capacité résiduelle, «\u00A0stranded capacity\u00A0»).',
+  }
+  const ROUNDED_TSA = {
+    de: `${BLOCK.de} „Alpha“: Auf ganze Stellen gerundet – 3,0 statt 2,5 FTE Verbleib einschließlich TSA.`,
+    en: `${BLOCK.en} “Alpha”: rounded to whole positions – 3.0 instead of 2.5 FTE remaining, including TSA.`,
+    fr: `${BLOCK.fr} «\u00A0Alpha\u00A0»\u00A0: arrondi à des postes entiers – 3,0 au lieu de 2,5 ETP maintenus, TSA inclus.`,
+  }
+
+  it.each(LOCALES)('nennt in den Hinweisen der Überführung das befristete TSA und die Standard-Laufzeit des Szenarios (%s)', (locale) => {
+    const options = { mode: 'preserve', locale, tsaMonths: 24 } as const
+    const two = formatFteFor(2, locale)
+    expect(applyTomToSoll(ORG, PLAN.plan({ sollKeepFte: 2, tsaFte: 2 }), options).notes).toEqual([TSA_NOTE[locale](two, '24')])
+    // Die eigene Laufzeit des Blocks geht vor.
+    expect(applyTomToSoll(ORG, PLAN.plan({ sollKeepFte: 2, tsaFte: 2, tsaDurationMonths: 12 }), options).notes).toEqual([
+      TSA_NOTE[locale](two, '12'),
+    ])
+  })
+
+  it.each(LOCALES)('nennt beim Runden auf ganze Stellen den Verbleib einschließlich TSA (%s)', (locale) => {
+    expect(applyTomToSoll(ORG, PLAN.plan(RATIO), { mode: 'preserve', locale }).notes).toEqual([
+      ROUNDED_TSA[locale],
+      TSA_NOTE[locale](formatFteFor(1.5, locale), '36'),
+    ])
+  })
+
+  it('ändert in anderer Sprache nur die Hinweise, nicht das SOLL, den Pool oder die Vakanzen', () => {
+    const plan = PLAN.plan({ ...RATIO, sollNewFte: 1 })
+    for (const mode of ['affectedToPool', 'preserve', 'tabulaRasa'] as const) {
+      const german = applyTomToSoll(ORG, plan, { mode })
+      for (const locale of ['en', 'fr'] as const) {
+        const result = applyTomToSoll(ORG, plan, { mode, locale })
+        expect({ ...result, notes: [] }).toEqual({ ...german, notes: [] })
+        expect(result.notes).toHaveLength(german.notes.length)
+      }
+    }
+  })
+})
+
+describe('TSA-Auslaufwarnung und Bilanzen: Englisch und Französisch ohne deutsche Textbausteine', () => {
+  const BLOCKS: TomCapability[] = [
+    {
+      ...PLAN.alpha,
+      department: 'Credit',
+      sollKeepFte: 1,
+      tsaFte: 2,
+      tsaDurationMonths: 12,
+      sollTransferFte: 1,
+      operationalDemandFte: 5,
+    },
+    { ...PLAN.beta, department: 'Credit', sollKeepFte: 0, tsaFte: 1, sollTransferFte: 1, operationalDemandFte: 2 },
+    { ...PLAN.lead, sollKeepFte: 1, operationalDemandFte: 1 },
+  ]
+  const BUYER: TomCapability[] = [{ ...PLAN.beta, istFte: 0, sollKeepFte: 0, sollNewFte: 5 }]
+  const texts = (locale: Locale): string[] => {
+    const overview = computeTsaOverview(BLOCKS)
+    const functions = calculateFunctionBalance(BLOCKS, locale)
+    // Aufbau, Fehlbetrag und kein TOM bei der Käufer-Niederlassung; in der Bank SE ist ein Block überzuordnet.
+    const bank = [BLOCKS[0], { ...BLOCKS[1], sollTransferFte: 2 }, BLOCKS[2]]
+    return [
+      tsaWarning(overview, locale) ?? '',
+      ...[BUYER, [{ ...BUYER[0], sollNewFte: 1 }], undefined].flatMap((buyer) => calculateCapacityBalance({ bank, buyer }, locale).warnings),
+      ...functions.gaps.map((gap) => gap.text),
+      ...functions.gapsAfterTsa.map((gap) => gap.text),
+    ]
+  }
+
+  it('zeigt mit den Beispieldaten alle Arten von Meldungen', () => {
+    const german = texts('de')
+    const count = (prefix: string) => german.filter((text) => text.startsWith(prefix)).length
+    expect(german).toHaveLength(14)
+    expect(count('TSA-Auslaufwarnung:')).toBe(1)
+    expect(count('Stranded Capacity:')).toBe(6)
+    expect(count('Käufer-Niederlassung:')).toBe(2)
+    expect(count('⚠ Prozessrisiko / Überlastungsgefahr')).toBe(1)
+    expect(count('⚠ Prozessrisiko nach TSA-Ende')).toBe(1)
+    expect(german.filter((text) => text.includes('mehr zugeordnet'))).toHaveLength(3)
+  })
+
+  it.each(['en', 'fr'] as const)('hat in %s nur Nutzerdaten und Fachbegriffe in Klammern', (locale) => {
+    const container = document.createElement('div')
+    container.textContent = texts(locale).join('\n')
+    expect(container.textContent.length).toBeGreaterThan(1500)
+    expectNoGerman(container, locale)
+  })
+
+  it('beweist mit dem deutschen Gegenstück, dass die Prüfung auf deutsche Textbausteine nicht blind ist', () => {
+    const container = document.createElement('div')
+    container.textContent = texts('de').join('\n')
     expect(countGermanFragments(container)).toBeGreaterThan(5)
   })
 })

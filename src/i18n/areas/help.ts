@@ -78,6 +78,43 @@ export const de = {
     note: 'In Eingabefeldern und bei geöffnetem Dialog gelten die Kürzel für den Text bzw. gar nicht.',
   },
 
+  /** Abschnitt zum Restrukturierungs-Cockpit; die Namen der Reiter, Schaltflächen und Abschnitte folgen den Beschriftungen der Oberfläche */
+  cockpit: {
+    heading: 'Restrukturierungs-Cockpit & TSA',
+    entities: {
+      title: 'Bank SE und Käufer-Niederlassung',
+      text: 'Ein Projekt hat zwei Datenstände: die abgebende Bank SE und die aufnehmende Käufer-Niederlassung. Der Umschalter über den Reitern wählt, welche von beiden „Organigramm“ und „TOM-Designer“ zeigen und bearbeiten; das Cockpit zeigt immer beide. Die Käufer-Niederlassung entsteht im Cockpit mit „Aus dem Plan der Bank SE anlegen …“. Das Speichern als XML sichert beide; Markdown, CSV, Word und PowerPoint gelten für die gewählte Gesellschaft.',
+    },
+    balances: {
+      title: 'Drei Bilanzen',
+      text: 'Das Cockpit prüft, dass nichts verloren geht: Die Personenbilanz zählt Köpfe (verbleibend, übergegangen, in Pool 1 oder Pool 2, als ausscheidend erfasst), die Kapazitätsbilanz zählt FTE (Verbleib, TSA, Übergang, Abbau), die Funktionsbilanz vergleicht die geplante Kapazität mit dem Mindestbedarf am Day 1 und nach dem Ende des TSA. Auffälligkeiten erscheinen als Hinweis.',
+    },
+    tsa: {
+      title: 'TSA und Mindestbedarf',
+      text: 'Im „TOM-Designer“ trägt ein Funktionsblock die TSA-Kapazität (FTE, die die Bank SE nach dem Stichtag befristet für die Käufer-Niederlassung bereitstellt), die TSA-Laufzeit in Monaten (leer = Standard des Szenarios, ohne Szenario 36) und den vom Betriebsrat ermittelten operativen Mindestbedarf (§ 87 Abs. 1 Nr. 7 BetrVG). Es gilt IST = Verbleib + TSA + Übergang + Abbau. Das Cockpit zeigt den Verlauf des TSA und warnt vor Stranded Capacity: Kapazität ohne Folgegeschäft, sobald das TSA ausgelaufen ist.',
+    },
+    scenarios: {
+      title: 'Szenarien',
+      text: 'Der Abschnitt „Szenarien“ im „TOM-Designer“ (nur für die Bank SE) hält mehrere TOM-Varianten nebeneinander, etwa den Management-Plan und den BR-Gegenentwurf. Szenarien entstehen nur auf ausdrücklichen Wunsch; der Vergleich stellt Kennzahlen, Funktionsblöcke und betroffene Abteilungen gegenüber und steht auch im Cockpit.',
+    },
+    explorer: {
+      title: 'Organisationsexplorer',
+      text: 'Im Cockpit zeigt der Explorer die Einheiten der Bank SE mit FTE und Köpfen, Triage (Bank SE, Käufer § 613a, hybrid) und Reifegrad; beides pflegt man im IST, auch für mehrere Einheiten zugleich. „Perimeter in TOM übernehmen“ belegt Verbleib und Übergang der Funktionsblöcke aus der Triage vor. Tastatur: Pfeiltasten bewegen die Markierung, → klappt auf, ← klappt zu, Enter klappt um (ohne Unterstellte: fokussiert), Leertaste wählt aus, * klappt alle Geschwister auf, Strg+A wählt alle sichtbaren aus, Esc hebt die Auswahl auf.',
+    },
+    mandate: {
+      title: 'Übergangsmandat',
+      text: 'Der Fristenwächter zählt ab dem Stichtag (Day 1) die Frist des Übergangsmandats (§ 21a BetrVG) und zeigt sie als Ampel. Das Mandat endet spätestens sechs Monate nach dem Stichtag; durch Betriebsvereinbarung oder Tarifvertrag lässt es sich um bis zu sechs weitere Monate verlängern, insgesamt also auf höchstens zwölf. Stichtag, Wahlvorstand und Verlängerung trägt man im Abschnitt „Übergangsmandat“ ein. Die Voraussetzungen des Übergangsmandats prüft die Fristberechnung nicht; das Cockpit führt sie zur Bestätigung auf.',
+    },
+    posting: {
+      title: 'Ausschreibung (§ 93 BetrVG)',
+      text: 'Für Stellen der Käufer-Niederlassung mit freier Kapazität nennt das Cockpit die Pflichtfälle und zeigt das Aufforderungsschreiben des Betriebsrats zur internen Ausschreibung an. Ein Besetzungsvorschlag aus dem Betriebsübergang (§ 613a BGB) deckt die Stelle.',
+    },
+    documents: {
+      title: 'Beschlussvorlage 1 und 2',
+      text: 'Beschlussvorlage 1 gehört zur Bank SE, Beschlussvorlage 2 zur Käufer-Niederlassung; beide lassen sich aus dem Cockpit ansehen. Sie enthalten einen Abschnitt mit den Auswertungen des Cockpits, sobald es etwas zu berichten gibt (etwa TSA, Mindestbedarf, Triage oder einen Stichtag); ein Ausschnitt (Fokus, Teil-XML) enthält ihn nicht.',
+    },
+  },
+
   powerpoint: {
     heading: 'PowerPoint im Firmendesign',
     design: {
@@ -175,6 +212,42 @@ export const en: typeof de = {
     note: 'In input fields and while a dialog is open, the shortcuts apply to the text or not at all.',
   },
 
+  cockpit: {
+    heading: 'Restructuring cockpit & TSA',
+    entities: {
+      title: 'Bank SE and buyer branch',
+      text: 'A project has two data sets: the transferring Bank SE and the receiving buyer branch. The switch above the tabs chooses which of the two the “Org chart” and “TOM designer” tabs show and edit; the cockpit always shows both. The buyer branch is created in the cockpit with “Create from the plan of Bank SE …”. Saving as XML saves both; Markdown, CSV, Word and PowerPoint apply to the selected company.',
+    },
+    balances: {
+      title: 'Three balances',
+      text: 'The cockpit checks that nothing gets lost: the headcount balance counts heads (remaining, transferred, in Pool 1 or Pool 2, recorded as leaving), the capacity balance counts FTE (remaining, TSA, transfer, reduction), and the function balance compares the planned capacity with the minimum demand on Day 1 and after the end of the TSA. Anything unusual appears as a note.',
+    },
+    tsa: {
+      title: 'TSA and minimum demand',
+      text: 'In the “TOM designer”, a functional block carries the TSA capacity (FTE that Bank SE provides for the buyer branch for a limited time after the transfer date), the TSA term in months (empty = scenario default, 36 without a scenario) and the operational minimum demand determined by the works council (§ 87 para. 1 no. 7 BetrVG). The rule is current = remaining + TSA + transfer + reduction. The cockpit shows the course of the TSA and warns of stranded capacity: capacity without follow-on business once the TSA has ended.',
+    },
+    scenarios: {
+      title: 'Scenarios',
+            text: 'The “Scenarios” section in the “TOM designer” (Bank SE only) keeps several TOM variants side by side, for example the management plan and the works council counter-proposal. Scenarios are only created on explicit request; the comparison contrasts key figures, functional blocks and affected departments and is also available in the cockpit.',
+    },
+    explorer: {
+      title: 'Organisation explorer',
+            text: 'In the cockpit, the explorer shows the units of Bank SE with FTE and heads, triage (Bank SE, buyer § 613a, hybrid) and maturity; both are maintained in the current state, also for several units at once. “Apply perimeter to TOM” pre-fills the remaining and transfer FTE of the functional blocks from the triage. Keyboard: arrow keys move the marker, → expands, ← collapses, Enter toggles (without subordinates: focuses), Space selects, * expands all siblings, Ctrl+A selects all visible, Esc clears the selection.',
+    },
+    mandate: {
+      title: 'Transitional mandate',
+      text: 'The deadline watch counts the deadline of the transitional mandate (§ 21a BetrVG) from the transfer date (Day 1) and shows it as a traffic light. The mandate ends at the latest six months after the transfer date; a works agreement or collective agreement can extend it by up to six further months, i.e. to twelve at most. Enter the transfer date, election committee and extension in the “Transitional mandate” section. The deadline calculation does not check the conditions of the transitional mandate; the cockpit lists them for confirmation.',
+    },
+    posting: {
+      title: 'Job posting (§ 93 BetrVG)',
+      text: 'For positions of the buyer branch with free capacity, the cockpit lists the mandatory cases and shows the works council’s letter requesting internal posting. A staffing proposal from the transfer of undertaking (§ 613a BGB) covers the position.',
+    },
+    documents: {
+      title: 'Resolution templates 1 and 2',
+      text: 'Resolution template 1 belongs to Bank SE, resolution template 2 to the buyer branch; both can be viewed from the cockpit. They contain a section with the cockpit evaluations as soon as there is something to report (for example TSA, minimum demand, triage or a transfer date); an excerpt (focus, partial XML) does not contain it. The templates themselves stay in German.',
+    },
+  },
+
   powerpoint: {
     heading: 'PowerPoint in the corporate design',
     design: {
@@ -267,6 +340,42 @@ export const fr: typeof de = {
     search: { keys: 'Ctrl + F', action: 'Recherche au-dessus des arbres (dans l’onglet «\u00A0Organigramme\u00A0»)' },
     close: { keys: 'Échap', action: 'Fermer le menu ou la boîte de dialogue' },
     note: 'Dans les champs de saisie et lorsqu’une boîte de dialogue est ouverte, les raccourcis s’appliquent au texte, voire pas du tout.',
+  },
+
+  cockpit: {
+    heading: 'Cockpit de restructuration & TSA',
+    entities: {
+      title: 'Bank SE et succursale de l’acquéreur',
+      text: 'Un projet comporte deux jeux de données\u00A0: Bank SE, qui cède, et la succursale de l’acquéreur, qui reprend. Le sélecteur au-dessus des onglets choisit lequel des deux les onglets «\u00A0Organigramme\u00A0» et «\u00A0Concepteur TOM\u00A0» affichent et modifient\u00A0; le cockpit montre toujours les deux. La succursale de l’acquéreur se crée dans le cockpit avec «\u00A0Créer à partir du plan de Bank SE …\u00A0». L’enregistrement en XML sauvegarde les deux\u00A0; Markdown, CSV, Word et PowerPoint concernent la société choisie.',
+    },
+    balances: {
+      title: 'Trois bilans',
+      text: 'Le cockpit vérifie que rien ne se perd\u00A0: le bilan des effectifs compte les têtes (maintenues, transférées, dans le Pool 1 ou le Pool 2, saisies comme partantes), le bilan des capacités compte les ETP (maintien, TSA, transfert, réduction), le bilan des fonctions compare la capacité prévue au besoin minimal au Jour 1 et après la fin du TSA. Toute anomalie apparaît comme remarque.',
+    },
+    tsa: {
+      title: 'TSA et besoin minimal',
+      text: 'Dans le «\u00A0Concepteur TOM\u00A0», un bloc fonctionnel porte la capacité TSA (ETP que Bank SE fournit à la succursale de l’acquéreur pour une durée limitée après la date du transfert), la durée du TSA en mois (vide = valeur par défaut du scénario, 36 sans scénario) et le besoin minimal opérationnel déterminé par le comité d’entreprise (§ 87 al. 1 n°\u00A07 BetrVG). La règle est situation actuelle = maintien + TSA + transfert + réduction. Le cockpit montre l’évolution du TSA et avertit de la capacité résiduelle («\u00A0stranded capacity\u00A0»)\u00A0: capacité sans activité de suite une fois le TSA terminé.',
+    },
+    scenarios: {
+      title: 'Scénarios',
+            text: 'La section «\u00A0Scénarios\u00A0» du «\u00A0Concepteur TOM\u00A0» (Bank SE uniquement) conserve plusieurs variantes du TOM côte à côte, par exemple le plan de la direction et la contre-proposition du comité d’entreprise. Les scénarios ne sont créés que sur demande expresse\u00A0; la comparaison met en regard indicateurs, blocs fonctionnels et départements concernés, et existe aussi dans le cockpit.',
+    },
+    explorer: {
+      title: 'Explorateur de l’organisation',
+            text: 'Dans le cockpit, l’explorateur montre les unités de Bank SE avec ETP et têtes, triage (Bank SE, acquéreur § 613a, hybride) et maturité\u00A0; les deux se gèrent dans la situation actuelle, aussi pour plusieurs unités à la fois. «\u00A0Appliquer le périmètre au TOM\u00A0» préremplit les ETP maintenus et transférés des blocs fonctionnels à partir du triage. Clavier\u00A0: les flèches déplacent le repère, → déplie, ← replie, Entrée déplie ou replie (sans subordonnés\u00A0: cible le sous-arbre), Espace sélectionne, * déplie tous les éléments de même niveau, Ctrl+A sélectionne toutes les unités visibles, Échap annule la sélection.',
+    },
+    mandate: {
+      title: 'Mandat transitoire',
+      text: 'La veille des délais compte, à partir de la date du transfert (Jour 1), le délai du mandat transitoire (§ 21a BetrVG) et l’affiche sous forme de feu tricolore. Le mandat prend fin au plus tard six mois après la date du transfert\u00A0; un accord d’entreprise ou une convention collective peut le prolonger de six mois supplémentaires au plus, soit douze mois au maximum. La date du transfert, la commission électorale et la prolongation se saisissent dans la section «\u00A0Mandat transitoire\u00A0». Le calcul du délai ne vérifie pas les conditions du mandat transitoire\u00A0; le cockpit les indique pour confirmation.',
+    },
+    posting: {
+      title: 'Publications de postes (§ 93 BetrVG)',
+      text: 'Pour les postes de la succursale de l’acquéreur ayant une capacité libre, le cockpit indique les cas obligatoires et affiche le courrier du comité d’entreprise demandant la publication interne. Une proposition d’affectation issue du transfert d’entreprise (§ 613a BGB) couvre le poste.',
+    },
+    documents: {
+      title: 'Modèles de décision 1 et 2',
+      text: 'Le modèle de décision 1 relève de Bank SE, le modèle de décision 2 de la succursale de l’acquéreur\u00A0; tous deux peuvent être consultés depuis le cockpit. Ils contiennent une section avec les évaluations du cockpit dès qu’il y a quelque chose à signaler (par exemple TSA, besoin minimal, triage ou date de transfert)\u00A0; un extrait (ciblage, XML partiel) ne la contient pas. Les modèles eux-mêmes restent en allemand.',
+    },
   },
 
   powerpoint: {

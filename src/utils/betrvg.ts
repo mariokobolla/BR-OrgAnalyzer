@@ -154,6 +154,41 @@ function isoFromDay(day: number): string {
   return new Date(day * MS_PER_DAY).toISOString().slice(0, 10)
 }
 
+/** Anzahl der Tage eines Monats (1 bis 12) im gregorianischen Kalender. */
+function daysInMonth(year: number, month: number): number {
+  if (month === 2) return (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0 ? 29 : 28
+  return month === 4 || month === 6 || month === 9 || month === 11 ? 30 : 31
+}
+
+/**
+ * ISO-Datum plus ganze Kalendermonate (negativ: zurück): derselbe Tag des Zielmonats; hat der Zielmonat diesen Tag nicht, der
+ * letzte Tag des Monats (§ 188 Abs. 3 BGB), also 31.08. + 6 Monate = 28.02. (im Schaltjahr 29.02.). Grundlage für Fristen nach
+ * Monaten, etwa das Übergangsmandat (§ 21a Abs. 1 BetrVG).
+ * @param iso Ausgangsdatum (JJJJ-MM-TT)
+ * @param months ganze Monate; eine Zahl mit Nachkommastellen ist ungültig
+ * @returns `null` bei ungültigem Datum, ungültiger Monatszahl oder einem Ergebnis außerhalb der Jahre 0100 bis 9999
+ */
+export function addMonthsIso(iso: string, months: number): string | null {
+  if (isoDay(iso) === undefined || !Number.isInteger(months)) return null
+  const [year, month, day] = iso.split('-').map(Number)
+  const index = year * 12 + (month - 1) + months
+  const targetYear = Math.floor(index / 12)
+  const targetMonth = index - targetYear * 12 + 1
+  const targetDay = Math.min(day, daysInMonth(targetYear, targetMonth))
+  const result = `${String(targetYear).padStart(4, '0')}-${String(targetMonth).padStart(2, '0')}-${String(targetDay).padStart(2, '0')}`
+  return isoDay(result) === undefined ? null : result
+}
+
+/**
+ * Kalendertage von `fromIso` bis `toIso`: positiv, wenn `toIso` später liegt, 0 am selben Tag, negativ davor.
+ * @returns `null` bei ungültigem Datum
+ */
+export function daysBetweenIso(fromIso: string, toIso: string): number | null {
+  const from = isoDay(fromIso)
+  const to = isoDay(toIso)
+  return from === undefined || to === undefined ? null : to - from
+}
+
 /** Wochentag eines Tageszählers: 0 = Sonntag bis 6 = Samstag (der 1.1.1970, Tag 0, war ein Donnerstag). */
 function weekdayOf(day: number): number {
   return (((day + 4) % 7) + 7) % 7

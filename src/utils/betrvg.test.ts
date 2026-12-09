@@ -3,10 +3,12 @@ import type { DiffFinding, OrgTree, PoolPerson, PositionOccupant } from '../type
 import {
   BR_LOCATIONS,
   CONTINUED_EMPLOYMENT_TITLE,
+  addMonthsIso,
   analyzeDiff,
   checkContinuedEmployment,
   continuedEmploymentTitle,
   countStaffReduction,
+  daysBetweenIso,
   displayName,
   findPersonPosition,
   groupFindingsByNode,
@@ -1002,5 +1004,50 @@ describe('analyzeDiff: mehrere Personen je Stelle (n:1, Teilzeit)', () => {
     expect(diff(team, [], team)).toEqual([
       expect.objectContaining({ kind: 'FUEHRUNGSSPANNE', nodeId: 'P001', directReports: 9, previousDirectReports: 9 }),
     ])
+  })
+})
+
+describe('Kalenderrechnung: addMonthsIso und daysBetweenIso', () => {
+  it('addiert Monate zum selben Tag des Zielmonats und überschreitet Jahresgrenzen', () => {
+    expect(addMonthsIso('2027-01-01', 6)).toBe('2027-07-01')
+    expect(addMonthsIso('2026-12-15', 6)).toBe('2027-06-15')
+    expect(addMonthsIso('2026-12-15', 12)).toBe('2027-12-15')
+    expect(addMonthsIso('2027-03-10', 0)).toBe('2027-03-10')
+  })
+
+  it('nimmt in kürzeren Monaten den letzten Tag (31.08. + 6 Monate = 28.02., im Schaltjahr 29.02.)', () => {
+    expect(addMonthsIso('2026-08-31', 6)).toBe('2027-02-28')
+    expect(addMonthsIso('2027-08-31', 6)).toBe('2028-02-29')
+    expect(addMonthsIso('2028-02-29', 12)).toBe('2029-02-28')
+    expect(addMonthsIso('2026-12-31', 6)).toBe('2027-06-30')
+    // Immer vom Ausgangsdatum aus gerechnet, nicht vom bereits gekürzten Zwischenergebnis
+    expect(addMonthsIso('2026-08-31', 12)).toBe('2027-08-31')
+  })
+
+  it('rechnet auch rückwärts', () => {
+    expect(addMonthsIso('2027-03-31', -1)).toBe('2027-02-28')
+    expect(addMonthsIso('2027-01-15', -2)).toBe('2026-11-15')
+  })
+
+  it('liefert null bei ungültigem Datum, ungültiger Monatszahl oder einem Ergebnis außerhalb von vier Jahresstellen', () => {
+    for (const value of ['2026-02-30', '2026-2-3', 'abc', '']) expect(addMonthsIso(value, 6)).toBeNull()
+    expect(addMonthsIso('2027-01-01', 1.5)).toBeNull()
+    expect(addMonthsIso('2027-01-01', Number.NaN)).toBeNull()
+    expect(addMonthsIso('9999-12-31', 1)).toBeNull()
+  })
+
+  it('zählt die Kalendertage zwischen zwei Daten mit Vorzeichen, auch über Schaltjahre', () => {
+    expect(daysBetweenIso('2027-02-09', '2027-07-01')).toBe(142)
+    expect(daysBetweenIso('2027-07-01', '2027-07-01')).toBe(0)
+    expect(daysBetweenIso('2027-07-02', '2027-07-01')).toBe(-1)
+    expect(daysBetweenIso('2027-02-28', '2027-03-01')).toBe(1)
+    expect(daysBetweenIso('2028-02-28', '2028-03-01')).toBe(2)
+    expect(daysBetweenIso('2027-01-01', '2028-01-01')).toBe(365)
+    expect(daysBetweenIso('2028-01-01', '2029-01-01')).toBe(366)
+  })
+
+  it('liefert null, wenn eines der Daten ungültig ist', () => {
+    expect(daysBetweenIso('2027-02-30', '2027-03-01')).toBeNull()
+    expect(daysBetweenIso('2027-03-01', 'bald')).toBeNull()
   })
 })

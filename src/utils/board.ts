@@ -1,5 +1,18 @@
-import type { OrgTree, PoolPerson, TomCapability, TransferConsent } from '../types.ts'
+import type {
+  Departure,
+  OrgTree,
+  PoolPerson,
+  RestructuringScenario,
+  ScenarioAuthor,
+  ScenarioParameters,
+  TomCapability,
+  TransferConsent,
+  UnitTags,
+} from '../types.ts'
+import type { Locale } from '../i18n/locale.ts'
+import { isSamePerson } from './betrvg.ts'
 import { NO_DECISIONS, hasDecisions, type DecisionMap } from './decisions.ts'
+import { normalizeFte } from './fte.ts'
 import {
   acceptSuggestedOccupant,
   assignPoolPerson,
@@ -14,11 +27,27 @@ import {
   type PlanState,
   type ReleaseMode,
 } from './pool.ts'
-import { sameOccupants } from './occupancy.ts'
+import { hasOccupantIdentity, sameOccupants } from './occupancy.ts'
+import { DEPARTURE_REASONS } from './personBalance.ts'
+import {
+  DEFAULT_SCENARIO_PARAMETERS,
+  activeScenario,
+  asScenarioTom,
+  copyTom,
+  isScenarioAuthor,
+  isValidTransferRatio,
+  isValidTsaMonths,
+  nextScenarioId,
+  scenarioDefaultName,
+} from './scenarios.ts'
 import { applyTomToSoll, type TomApplyOptions, type TomApplyResult } from './tom.ts'
 import { buildTree, clearAllSuggestions, toRecords, type BuildIssue, type BuildResult, type NodeRecord } from './treeEdit.ts'
 
-/** Ein Stand von IST, SOLL, Mitarbeiter-Pool, TOM und Beschlüssen, zu dem „Rückgängig“ zurückkehren kann. */
+/**
+ * Ein Stand von IST, SOLL, Mitarbeiter-Pool, TOM und Beschlüssen, zu dem „Rückgängig“ zurückkehren kann. Die Angaben des
+ * Restrukturierungs-Cockpits (Szenarien, Einheiten-Angaben, Ausscheiden) gehören dazu: Ihre Änderungen lassen sich ebenso
+ * rückgängig machen.
+ */
 export interface Snapshot {
   ist: OrgTree
   soll: OrgTree
@@ -28,10 +57,24 @@ export interface Snapshot {
   tom: readonly TomCapability[]
   /** Beschlüsse des Betriebsrats zu den § 99-Maßnahmen; fehlt, solange keine gefasst sind (siehe decisions.ts) */
   decisions?: DecisionMap
+  /**
+   * Restrukturierungsszenarien (TOM-Varianten, siehe scenarios.ts); fehlt, solange keines angelegt ist. Das aktive Szenario
+   * hat stets das TOM des Boards (`tom`): Jede Änderung des TOM führt es mit, an der einen Stelle `advance`.
+   */
+  scenarios?: readonly RestructuringScenario[]
+  /** Kennung des aktiven Szenarios; steht genau dann im Board, wenn `scenarios` steht */
+  activeScenarioId?: string
+  /**
+   * Perimeter-Triage und Reifegrad je Einheit (siehe perimeter.ts); fehlt, solange keine erfasst sind. Das Board bereinigt die
+   * Angaben nicht, wenn Einheiten entfallen: Wer sie liest, ruft `pruneUnitTags` (perimeter.ts) mit dem Baum auf.
+   */
+  unitTags?: UnitTags
+  /** Geordnet Ausscheidende (vierter Zustand des Erhaltungssatzes, siehe personBalance.ts); fehlt, solange keine erfasst sind */
+  departures?: readonly Departure[]
 }
 
 export interface Board extends Snapshot {
-  /** Frühere Stände von IST, SOLL, Pool, TOM und Beschlüssen für „Rückgängig“ */
+  /** Frühere Stände von IST, SOLL, Pool, TOM, Beschlüssen und den Angaben des Cockpits (Szenarien, Einheiten, Ausscheiden) für „Rückgängig“ */
   past: Snapshot[]
   /**
    * Rückgängig gemachte Stände für „Wiederholen“ (der zuletzt rückgängig gemachte steht hinten). Jede neue Änderung leert
@@ -39,8 +82,9 @@ export interface Board extends Snapshot {
    */
   future: Snapshot[]
   /**
-   * Letzte zusammengefasste Änderung am TOM: Mehrere Eingaben in dasselbe Feld (jede Ziffer ändert den Wert) bilden einen
-   * Schritt für „Rückgängig“. Gilt nur, solange `past` unverändert ist, d. h. keine andere Änderung dazwischenkam.
+   * Letzte zusammengefasste Änderung (am TOM, an den Beschlüssen, an Szenarien, Einheiten-Angaben oder am Ausscheiden): Mehrere
+   * Eingaben in dasselbe Feld (jede Ziffer ändert den Wert) bilden einen Schritt für „Rückgängig“. Gilt nur, solange `past`
+   * unverändert ist, d. h. keine andere Änderung dazwischenkam.
    */
   coalesce?: { key: string; past: Snapshot[] }
 }
@@ -74,26 +118,112 @@ const COMPARED_FIELDS = [
   'managerId',
 ] as const
 
+/** Die optionalen Angaben eines neuen Boards (`createBoard`); leere stehen nicht im Board. */
+export interface BoardExtras {
+  scenarios?: readonly RestructuringScenario[]
+  activeScenarioId?: string
+  unitTags?: UnitTags
+  departures?: readonly Departure[]
+}
+
+/**
+ * Die optionalen Angaben eines neuen Boards in der Form des Boards: nur nicht leere, und mit stimmigen Szenarien. Ist das aktive
+ * Szenario unbekannt oder nicht angegeben, gilt das mit dem TOM des Boards, sonst das erste. Das TOM des Boards ist maßgeblich:
+ * Das aktive Szenario übernimmt es.
+ */
+function initialExtras(extras: BoardExtras | undefined, tom: readonly TomCapability[]): BoardExtras {
+  if (extras === undefined) return {}
+  const { scenarios, activeScenarioId, unitTags, departures } = extras
+  const result: BoardExtras = {}
+  if (scenarios !== undefined && scenarios.length > 0) {
+    const active =
+      scenarios.find((scenario) => scenario.id === activeScenarioId) ??
+      scenarios.find((scenario) => sameData(scenario.tom, tom)) ??
+      scenarios[0]
+    result.scenarios =
+      active.tom === tom
+        ? scenarios
+        : scenarios.map((scenario) => (scenario === active ? { ...scenario, tom: asScenarioTom(tom) } : scenario))
+    result.activeScenarioId = active.id
+  }
+  if (unitTags !== undefined && Object.keys(unitTags).length > 0) result.unitTags = unitTags
+  if (departures !== undefined && departures.length > 0) result.departures = departures
+  return result
+}
+
+/**
+ * Ein neues Board. Szenarien, Einheiten-Angaben und Ausscheiden (`extras`) stehen nur im Board, wenn es welche gibt: Ein Board
+ * ohne sie bleibt so, wie es war. Mit Szenarien hat das aktive das übergebene `tom` (siehe `Snapshot.scenarios`).
+ */
 export function createBoard(
   ist: OrgTree,
   soll: OrgTree = ist,
   sollPool: readonly PoolPerson[] = [],
   tom: readonly TomCapability[] = [],
   decisions?: DecisionMap,
+  extras?: BoardExtras,
 ): Board {
-  return { ist, soll, sollPool, tom, ...(hasDecisions(decisions) ? { decisions } : {}), past: [], future: [] }
+  return {
+    ist,
+    soll,
+    sollPool,
+    tom,
+    ...(hasDecisions(decisions) ? { decisions } : {}),
+    ...initialExtras(extras, tom),
+    past: [],
+    future: [],
+  }
 }
 
-function snapshot({ ist, soll, sollPool, tom, decisions }: Board): Snapshot {
-  return { ist, soll, sollPool, tom, ...(decisions === undefined ? {} : { decisions }) }
+function snapshot({ ist, soll, sollPool, tom, decisions, scenarios, activeScenarioId, unitTags, departures }: Board): Snapshot {
+  return {
+    ist,
+    soll,
+    sollPool,
+    tom,
+    ...(decisions === undefined ? {} : { decisions }),
+    ...(scenarios === undefined ? {} : { scenarios }),
+    ...(activeScenarioId === undefined ? {} : { activeScenarioId }),
+    ...(unitTags === undefined ? {} : { unitTags }),
+    ...(departures === undefined ? {} : { departures }),
+  }
+}
+
+const OPTIONAL_KEYS = ['scenarios', 'activeScenarioId', 'unitTags', 'departures'] as const
+
+/**
+ * Stellt nach einer Änderung die Regeln des Boards her: Leere optionale Angaben stehen nicht im Board, und das aktive Szenario
+ * hat das TOM des Boards. So bleiben alle Aktionen stimmig, ohne dass jede das TOM ins Szenario schreiben muss.
+ */
+function settle(state: Board): Board {
+  const next: Board = { ...state }
+  for (const key of OPTIONAL_KEYS) if (next[key] === undefined) delete next[key]
+  const { scenarios, activeScenarioId } = next
+  const index = scenarios?.findIndex((scenario) => scenario.id === activeScenarioId) ?? -1
+  if (scenarios !== undefined && index >= 0 && scenarios[index].tom !== next.tom) {
+    next.scenarios = scenarios.map((scenario, position) =>
+      position === index ? { ...scenario, tom: asScenarioTom(next.tom) } : scenario,
+    )
+  }
+  return next
 }
 
 /**
  * Der Stand nach einer Änderung: der bisherige kommt auf `past` (oder `past` ist bereits fortgeschrieben, siehe `editTom`),
- * und `future` ist leer, denn eine neue Änderung beendet „Wiederholen“.
+ * und `future` ist leer, denn eine neue Änderung beendet „Wiederholen“. Hier gilt auch die Regel zu den Szenarien (`settle`).
  */
 function advance(board: Board, changes: Partial<Snapshot>, past: Snapshot[] = [...board.past, snapshot(board)]): Board {
-  return { ...board, ...changes, past, future: [] }
+  return { ...settle({ ...board, ...changes }), past, future: [] }
+}
+
+/**
+ * Wie `advance`, und mit `coalesceKey` bilden aufeinanderfolgende Änderungen mit demselben Schlüssel einen einzigen Schritt für
+ * „Rückgängig“, solange nichts anderes dazwischen geändert wurde (Eingabe in ein Feld, siehe `editTom`).
+ */
+function advanceCoalesced(board: Board, changes: Partial<Snapshot>, coalesceKey: string | undefined): Board {
+  const merge = coalesceKey !== undefined && board.coalesce?.key === coalesceKey && board.coalesce.past === board.past
+  const past = merge ? board.past : [...board.past, snapshot(board)]
+  return { ...advance(board, changes, past), coalesce: coalesceKey === undefined ? undefined : { key: coalesceKey, past } }
 }
 
 function sameField(a: NodeRecord, b: NodeRecord, field: (typeof COMPARED_FIELDS)[number]): boolean {
@@ -256,7 +386,8 @@ export function redoBoard(board: Board): Board {
 /**
  * „Teil-XML zusammenführen“: Übernimmt den zusammengeführten Stand (siehe `applyXmlMerge` in xmlMerge.ts) und merkt den
  * bisherigen für „Rückgängig“. Das ganze Zusammenführen ist ein einziger Schritt; ändert es inhaltlich nichts (auch wenn die
- * Bäume dafür neu aufgebaut wurden), bleibt das Board unverändert.
+ * Bäume dafür neu aufgebaut wurden), bleibt das Board unverändert. Mit Szenarien übernimmt das aktive das zusammengeführte TOM;
+ * Szenarien, Einheiten-Angaben und Ausscheiden des Boards bleiben, wie sie sind.
  */
 export function applyMerge(board: Board, merged: Snapshot): Board {
   if (
@@ -276,7 +407,8 @@ export function applyMerge(board: Board, merged: Snapshot): Board {
 /**
  * Ändert das TOM (die FTE-Planung) und merkt den bisherigen Stand für „Rückgängig“; ohne Änderung bleibt das Board
  * unverändert. Mit `coalesceKey` (z. B. `CAP02:sollCutFte`) bilden aufeinanderfolgende Änderungen mit demselben Schlüssel
- * einen einzigen Schritt für „Rückgängig“, solange nichts anderes dazwischen geändert wurde.
+ * einen einzigen Schritt für „Rückgängig“, solange nichts anderes dazwischen geändert wurde. Mit Szenarien führt die Änderung
+ * das aktive Szenario mit (siehe `Snapshot.scenarios`).
  */
 export function editTom(
   board: Board,
@@ -285,9 +417,7 @@ export function editTom(
 ): Board {
   const tom = update(board.tom)
   if (tom === board.tom) return board
-  const merge = coalesceKey !== undefined && board.coalesce?.key === coalesceKey && board.coalesce.past === board.past
-  const past = merge ? board.past : [...board.past, snapshot(board)]
-  return { ...advance(board, { tom }, past), coalesce: coalesceKey === undefined ? undefined : { key: coalesceKey, past } }
+  return advanceCoalesced(board, { tom }, coalesceKey)
 }
 
 /**
@@ -303,20 +433,22 @@ export function editDecisions(
   const current = board.decisions ?? NO_DECISIONS
   const next = update(current)
   if (next === current) return board
-  const merge = coalesceKey !== undefined && board.coalesce?.key === coalesceKey && board.coalesce.past === board.past
-  const past = merge ? board.past : [...board.past, snapshot(board)]
-  return {
-    ...advance(board, { decisions: hasDecisions(next) ? next : undefined }, past),
-    coalesce: coalesceKey === undefined ? undefined : { key: coalesceKey, past },
-  }
+  return advanceCoalesced(board, { decisions: hasDecisions(next) ? next : undefined }, coalesceKey)
 }
 
 /**
  * „In SOLL-Organisation & Pool überführen“: Das SOLL und der Mitarbeiter-Pool werden aus dem TOM abgeleitet und ersetzen
- * den bisherigen Stand (siehe `applyTomToSoll`); „Rückgängig“ stellt ihn wieder her. Das TOM selbst bleibt unverändert.
+ * den bisherigen Stand (siehe `applyTomToSoll`); „Rückgängig“ stellt ihn wieder her. Das TOM selbst bleibt unverändert. Mit
+ * Szenarien gilt für Funktionsblöcke ohne eigene Laufzeit die Standard-Laufzeit des aktiven Szenarios
+ * (`parameters.tsaMonths`), außer `options.tsaMonths` nennt eine andere.
  */
 export function applyTom(board: Board, options: TomApplyOptions): { board: Board; result: TomApplyResult } {
-  const result = applyTomToSoll(board.ist, board.tom, options)
+  const scenario = activeScenario(board)
+  const tomOptions =
+    scenario === undefined || options.tsaMonths !== undefined
+      ? options
+      : { ...options, tsaMonths: scenario.parameters.tsaMonths }
+  const result = applyTomToSoll(board.ist, board.tom, tomOptions)
   return { board: advance(board, { soll: result.soll, sollPool: result.sollPool }), result }
 }
 
@@ -381,9 +513,36 @@ export function assignFromPool(board: Board, poolIndex: number, targetId: string
   return applyPlan(board, assignPoolPerson(board, poolIndex, targetId))
 }
 
-/** Nimmt die Person `poolIndex` als ausgeschieden aus dem Pool. Siehe `dismissPoolPerson`. */
+/**
+ * Nimmt die Person `poolIndex` als ausgeschieden aus dem Pool. Siehe `dismissPoolPerson`. Hat die Person einen Namen oder eine
+ * Personalnummer, wird sie zugleich als Ausscheiden (Grund „Sonstiges“) erfasst, damit der Erhaltungssatz der Personenbilanz
+ * sie nicht als verloren führt; beides ist ein Schritt für „Rückgängig“. Nicht erfasst werden Fremdpersonal (der Erhaltungssatz
+ * zählt nur interne Köpfe) und wer dort schon steht (sein Grund bleibt).
+ */
 export function dismissFromPool(board: Board, poolIndex: number): Board {
-  return applyPlan(board, dismissPoolPerson(board, poolIndex))
+  const person = Number.isInteger(poolIndex) ? board.sollPool[poolIndex] : undefined
+  const next = dismissPoolPerson(board, poolIndex)
+  if (next.soll === board.soll && next.sollPool === board.sollPool) return board
+  const departures = person === undefined ? undefined : departuresWith(board.departures ?? [], person)
+  return advance(board, { soll: next.soll, sollPool: next.sollPool, ...(departures === undefined ? {} : { departures }) })
+}
+
+/** Die Ausscheidenden mit dem Pool-Eintrag; `undefined`, wenn nichts zu erfassen ist (siehe `dismissFromPool`). */
+function departuresWith(departures: readonly Departure[], person: PoolPerson): readonly Departure[] | undefined {
+  if (!person.isInternal || !hasOccupantIdentity(person)) return undefined
+  if (departures.some((departure) => isSamePerson(departure, person))) return undefined
+  const fte = normalizeFte(person.fte)
+  const personnelNumber = (person.personnelNumber ?? '').trim()
+  return [
+    ...departures,
+    {
+      oldNodeId: person.oldNodeId,
+      name: person.name.trim(),
+      ...(personnelNumber === '' ? {} : { personnelNumber }),
+      ...(fte === undefined ? {} : { fte }),
+      reason: 'other',
+    },
+  ]
 }
 
 /** Verschiebt die Person `poolIndex` zwischen Pool 1 (`toTransferPool` false) und Pool 2. Siehe `moveToTransferPool`. */
@@ -412,4 +571,263 @@ export function setPoolTarget(board: Board, poolIndex: number, targetId: string 
 /** Übernimmt den Besetzungsvorschlag `suggestionIndex` der Stelle `nodeId`. Siehe `acceptSuggestedOccupant`. */
 export function acceptSuggestion(board: Board, nodeId: string, suggestionIndex: number): Board {
   return applyPlan(board, acceptSuggestedOccupant(board, nodeId, suggestionIndex))
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Szenarien (siehe scenarios.ts): Jede Aktion ist ein Schritt für „Rückgängig“ und lässt das Board unverändert, wenn sie nichts
+// ändert oder nicht möglich ist. Das TOM des Boards ist stets das des aktiven Szenarios.
+
+/** Angaben eines neuen Szenarios (`addScenario`); alle sind optional. */
+export interface ScenarioInit {
+  /** Name; ohne Angabe der Vorschlag nach Urheber („Management-Plan“, „BR-Gegenentwurf“), bei Wiederholung mit angehängter Zahl */
+  name?: string
+  description?: string
+  /** Urheber; Standard `works_council` (das erste Szenario ist der Management-Plan) */
+  author?: ScenarioAuthor
+  /** Kennung des Szenarios, dessen TOM (tief kopiert) und Parameter übernommen werden; Standard: das aktive */
+  copyFromId?: string
+  /** Parameter statt der des kopierten Szenarios; ungültige Angaben zählen nicht */
+  parameters?: Partial<ScenarioParameters>
+}
+
+/** Änderung eines Szenarios (`updateScenario`); ein fehlendes Feld lässt den Wert, eine ungültige Angabe zählt nicht. */
+export interface ScenarioPatch {
+  name?: string
+  description?: string
+  author?: ScenarioAuthor
+  /** Laufzeit in ganzen Monaten von 1 bis 120, Zielquote von 0 bis 1 */
+  parameters?: Partial<ScenarioParameters>
+}
+
+/** Die gültigen Angaben: Laufzeit in ganzen Monaten von 1 bis 120, Zielquote von 0 bis 1. */
+function validParameters(parameters: Partial<ScenarioParameters> | undefined): Partial<ScenarioParameters> {
+  const tsaMonths = parameters?.tsaMonths
+  const targetTransferRatio = parameters?.targetTransferRatio
+  return {
+    ...(isValidTsaMonths(tsaMonths) ? { tsaMonths } : {}),
+    ...(isValidTransferRatio(targetTransferRatio) ? { targetTransferRatio } : {}),
+  }
+}
+
+/**
+ * Die Szenarien, wie sie nach `ensureScenarios` wären: Ohne Szenarien entsteht aus dem TOM des Boards der „Management-Plan“,
+ * aktiv und mit dem TOM des Boards selbst (nicht kopiert, denn das aktive Szenario teilt es mit dem Board). Fehlt bei vorhandenen
+ * Szenarien das aktive (Datenfehler), gilt das erste; keines geht verloren.
+ */
+function scenariosOf(
+  board: Board,
+  today: string,
+  locale: Locale,
+): { scenarios: readonly RestructuringScenario[]; activeScenarioId: string } {
+  if (board.scenarios !== undefined && board.scenarios.length > 0) {
+    const active = board.scenarios.find((scenario) => scenario.id === board.activeScenarioId) ?? board.scenarios[0]
+    return { scenarios: board.scenarios, activeScenarioId: active.id }
+  }
+  const first: RestructuringScenario = {
+    id: nextScenarioId([], 'management'),
+    name: scenarioDefaultName('management', locale),
+    description: '',
+    author: 'management',
+    tom: asScenarioTom(board.tom),
+    parameters: { ...DEFAULT_SCENARIO_PARAMETERS },
+    createdAt: today,
+  }
+  return { scenarios: [first], activeScenarioId: first.id }
+}
+
+/**
+ * Legt, wenn es noch keine Szenarien gibt, aus dem TOM des Boards den „Management-Plan“ als aktives Szenario an (Parameter
+ * 36 Monate TSA, keine Zielquote; `today` ist das Datum der Anlage, ISO). Gibt es schon Szenarien, bleibt das Board unverändert.
+ */
+export function ensureScenarios(board: Board, today: string, locale: Locale = 'de'): Board {
+  if (board.scenarios !== undefined && board.scenarios.length > 0) return board
+  return advance(board, scenariosOf(board, today, locale))
+}
+
+/** Der Vorschlagsname, mit angehängter Zahl (ab 2), wenn ein Szenario schon so heißt. */
+function uniqueName(base: string, scenarios: readonly RestructuringScenario[]): string {
+  const taken = new Set(scenarios.map((scenario) => scenario.name.trim()))
+  if (!taken.has(base)) return base
+  for (let number = 2; ; number++) {
+    const name = `${base} ${number}`
+    if (!taken.has(name)) return name
+  }
+}
+
+/**
+ * Legt ein neues Szenario an und macht es zum aktiven. Sein TOM ist eine tiefe Kopie des TOM von `init.copyFromId` (Standard:
+ * des aktiven Szenarios), ebenso seine Parameter, soweit `init.parameters` sie nicht ersetzt. Gibt es noch keine Szenarien,
+ * entsteht zuerst der „Management-Plan“ (siehe `ensureScenarios`); beides ist ein Schritt für „Rückgängig“. Die Kennung ist
+ * `mgmt_proposal` bzw. `br_alternative`, danach `_2`, `_3` … (siehe `nextScenarioId`). Das SOLL bleibt unberührt: Es folgt dem
+ * neuen TOM erst mit `applyTom`. Eine unbekannte `copyFromId` lässt das Board unverändert.
+ */
+export function addScenario(board: Board, init: ScenarioInit, today: string, locale: Locale = 'de'): Board {
+  const { scenarios, activeScenarioId } = scenariosOf(board, today, locale)
+  const source = scenarios.find((scenario) => scenario.id === (init.copyFromId ?? activeScenarioId))
+  if (source === undefined) return board
+  const author = isScenarioAuthor(init.author) ? init.author : 'works_council'
+  const name = init.name?.trim()
+  const created: RestructuringScenario = {
+    id: nextScenarioId(scenarios, author),
+    name: name ? name : uniqueName(scenarioDefaultName(author, locale), scenarios),
+    description: init.description ?? '',
+    author,
+    tom: copyTom(source.id === activeScenarioId ? board.tom : source.tom),
+    parameters: { ...source.parameters, ...validParameters(init.parameters) },
+    createdAt: today,
+  }
+  return advance(board, { scenarios: [...scenarios, created], activeScenarioId: created.id, tom: created.tom })
+}
+
+/**
+ * Wechselt zum Szenario `id`: Dessen TOM ist nun das TOM des Boards. Das SOLL bleibt unverändert. Ein unbekanntes oder bereits
+ * aktives Szenario lässt das Board unverändert.
+ */
+export function switchScenario(board: Board, id: string): Board {
+  const target = board.scenarios?.find((scenario) => scenario.id === id)
+  if (target === undefined || id === board.activeScenarioId) return board
+  return advance(board, { activeScenarioId: id, tom: target.tom })
+}
+
+function patchedScenario(current: RestructuringScenario, patch: ScenarioPatch): RestructuringScenario {
+  const parameters = validParameters(patch.parameters)
+  const name = typeof patch.name === 'string' ? patch.name : current.name
+  const description = typeof patch.description === 'string' ? patch.description : current.description
+  const author = isScenarioAuthor(patch.author) ? patch.author : current.author
+  const tsaMonths = parameters.tsaMonths ?? current.parameters.tsaMonths
+  const targetTransferRatio = parameters.targetTransferRatio ?? current.parameters.targetTransferRatio
+  const unchanged =
+    name === current.name &&
+    description === current.description &&
+    author === current.author &&
+    tsaMonths === current.parameters.tsaMonths &&
+    targetTransferRatio === current.parameters.targetTransferRatio
+  if (unchanged) return current
+  return { ...current, name, description, author, parameters: { ...current.parameters, tsaMonths, targetTransferRatio } }
+}
+
+/**
+ * Ändert Name, Beschreibung, Urheber und Parameter des Szenarios `id` (siehe `ScenarioPatch`); Kennung, TOM und Anlagedatum
+ * bleiben. Name und Beschreibung werden unverändert gespeichert (auch mit Leerzeichen am Rand, damit Tippen möglich bleibt).
+ * Mit `coalesceKey` (z. B. `<Kennung>:name`) bilden aufeinanderfolgende Änderungen mit demselben Schlüssel einen Schritt für
+ * „Rückgängig“. Ändert sich nichts oder ist das Szenario unbekannt, bleibt das Board unverändert.
+ */
+export function updateScenario(board: Board, id: string, patch: ScenarioPatch, coalesceKey?: string): Board {
+  const scenarios = board.scenarios
+  const index = scenarios?.findIndex((scenario) => scenario.id === id) ?? -1
+  if (scenarios === undefined || index < 0) return board
+  const updated = patchedScenario(scenarios[index], patch)
+  if (updated === scenarios[index]) return board
+  return advanceCoalesced(board, { scenarios: scenarios.map((scenario, position) => (position === index ? updated : scenario)) }, coalesceKey)
+}
+
+/**
+ * Löscht das Szenario `id`, nie das letzte. Löscht man das aktive, wird das erste verbleibende aktiv; dessen TOM ist dann das
+ * TOM des Boards (das SOLL bleibt unverändert). Ein unbekanntes Szenario lässt das Board unverändert.
+ */
+export function removeScenario(board: Board, id: string): Board {
+  const scenarios = board.scenarios
+  if (scenarios === undefined || scenarios.length < 2 || !scenarios.some((scenario) => scenario.id === id)) return board
+  const remaining = scenarios.filter((scenario) => scenario.id !== id)
+  if (id !== board.activeScenarioId) return advance(board, { scenarios: remaining })
+  return advance(board, { scenarios: remaining, activeScenarioId: remaining[0].id, tom: remaining[0].tom })
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Einheiten-Angaben (Perimeter-Triage, Reifegrad) und Ausscheiden
+
+const NO_UNIT_TAGS: UnitTags = Object.freeze({})
+
+/**
+ * Ändert die Angaben je Einheit (Triage und Reifegrad, siehe `setUnitTags` in perimeter.ts) und merkt den bisherigen Stand für
+ * „Rückgängig“; ohne Änderung bleibt das Board unverändert, und werden die Angaben leer, steht `unitTags` nicht mehr im Board.
+ * Mit `coalesceKey` bilden aufeinanderfolgende Änderungen mit demselben Schlüssel einen Schritt. Das Board bereinigt die
+ * Angaben nicht beim Ändern der Organisation: Wer sie liest, ruft `pruneUnitTags` auf (siehe `Snapshot.unitTags`).
+ */
+export function editUnitTags(board: Board, update: (tags: UnitTags) => UnitTags, coalesceKey?: string): Board {
+  const current = board.unitTags ?? NO_UNIT_TAGS
+  const next = update(current)
+  if (next === current || sameData(next, current)) return board
+  return advanceCoalesced(board, { unitTags: Object.keys(next).length > 0 ? next : undefined }, coalesceKey)
+}
+
+/**
+ * Das Ausscheiden in der gespeicherten Form (Namen, Personalnummer und Anmerkung ohne Leerzeichen am Rand, Stellenanteil nur
+ * bei Teilzeit); `undefined`, wenn es sich keiner Person zuordnen lässt (weder Name noch Personalnummer) oder der Grund unbekannt ist.
+ */
+function storedDeparture(departure: Departure): Departure | undefined {
+  const name = departure.name.trim()
+  const personnelNumber = (departure.personnelNumber ?? '').trim()
+  if ((name === '' && personnelNumber === '') || !DEPARTURE_REASONS.includes(departure.reason)) return undefined
+  const fte = normalizeFte(departure.fte)
+  const note = (departure.note ?? '').trim()
+  return {
+    oldNodeId: departure.oldNodeId,
+    name,
+    ...(personnelNumber === '' ? {} : { personnelNumber }),
+    ...(fte === undefined ? {} : { fte }),
+    reason: departure.reason,
+    ...(note === '' ? {} : { note }),
+  }
+}
+
+/**
+ * Erfasst, dass eine Person geordnet ausscheidet (Rente, Altersteilzeit, Aufhebungsvertrag …). Je Person gibt es einen Eintrag
+ * (Name bzw. Personalnummer, siehe `isSamePerson`): Wer schon erfasst ist, erhält den neuen Eintrag an seiner Stelle. Ohne Name
+ * und Personalnummer oder mit unbekanntem Grund bleibt das Board unverändert.
+ */
+export function recordDeparture(board: Board, departure: Departure): Board {
+  const stored = storedDeparture(departure)
+  if (stored === undefined) return board
+  const departures = board.departures ?? []
+  const index = departures.findIndex((entry) => isSamePerson(entry, stored))
+  if (index < 0) return advance(board, { departures: [...departures, stored] })
+  if (sameData(departures[index], stored)) return board
+  return advance(board, { departures: departures.map((entry, position) => (position === index ? stored : entry)) })
+}
+
+/**
+ * Das Ausscheiden nach der Änderung: Ein vorhandenes Feld mit `undefined` bzw. leerem Text entfernt die optionale Angabe
+ * (Personalnummer, Stellenanteil, Anmerkung); Name, Stelle und Grund behalten bei fehlender oder ungültiger Angabe ihren Wert.
+ * Die Person muss erkennbar bleiben (Name oder Personalnummer), sonst gilt die Änderung insgesamt nicht.
+ */
+function patchedDeparture(current: Departure, patch: Partial<Departure>): Departure {
+  const name = typeof patch.name === 'string' ? patch.name : current.name
+  const oldNodeId = typeof patch.oldNodeId === 'string' ? patch.oldNodeId : current.oldNodeId
+  const reason = patch.reason !== undefined && DEPARTURE_REASONS.includes(patch.reason) ? patch.reason : current.reason
+  const personnelNumber = 'personnelNumber' in patch ? patch.personnelNumber : current.personnelNumber
+  const fte = 'fte' in patch ? normalizeFte(patch.fte) : current.fte
+  const note = 'note' in patch ? patch.note : current.note
+  if (name.trim() === '' && (personnelNumber ?? '').trim() === '') return current
+  const next: Departure = {
+    oldNodeId,
+    name,
+    ...(personnelNumber === undefined || personnelNumber.trim() === '' ? {} : { personnelNumber }),
+    ...(fte === undefined ? {} : { fte }),
+    reason,
+    ...(note === undefined || note.trim() === '' ? {} : { note }),
+  }
+  return sameData(next, current) ? current : next
+}
+
+/**
+ * Ändert den Eintrag `index` des Ausscheidens (siehe `patchedDeparture`); Eingaben werden unverändert gespeichert, damit Tippen
+ * möglich bleibt. Mit `coalesceKey` (z. B. `<Index>:note`) bilden aufeinanderfolgende Änderungen mit demselben Schlüssel einen
+ * Schritt für „Rückgängig“. Ändert sich nichts oder gibt es den Eintrag nicht, bleibt das Board unverändert.
+ */
+export function updateDeparture(board: Board, index: number, patch: Partial<Departure>, coalesceKey?: string): Board {
+  const departures = board.departures
+  const current = departures !== undefined && Number.isInteger(index) ? departures[index] : undefined
+  if (departures === undefined || current === undefined) return board
+  const updated = patchedDeparture(current, patch)
+  if (updated === current) return board
+  return advanceCoalesced(board, { departures: departures.map((entry, position) => (position === index ? updated : entry)) }, coalesceKey)
+}
+
+/** Entfernt den Eintrag `index` des Ausscheidens; mit dem letzten steht `departures` nicht mehr im Board. */
+export function removeDeparture(board: Board, index: number): Board {
+  const departures = board.departures
+  if (departures === undefined || !Number.isInteger(index) || departures[index] === undefined) return board
+  const remaining = departures.filter((_, position) => position !== index)
+  return advance(board, { departures: remaining.length > 0 ? remaining : undefined })
 }

@@ -6,9 +6,9 @@ import { slideTextsFor, type SlideTexts } from '../i18n/pptx/index.ts'
 import { groupFindingsByNode } from './betrvg.ts'
 import { downloadBlob } from './download.ts'
 import { DOWNLOAD_GAP, DownloadFailure, pause } from './multiDownload.ts'
-import { buildMeetingDocument, todayIso, type MeetingDocument, type TomRow } from './meetingDocument.ts'
+import { buildMeetingDocument, todayIso, type MeetingDocument } from './meetingDocument.ts'
 import { layoutOrgSlides, type OrgLayoutSlide } from './orgLayout.ts'
-import { metaLine, subjectFor, summaryRows, tomSection, type PptxTomSection } from './pptxContent.ts'
+import { metaLine, subjectFor, summaryRows, tomSection, type PptxTomRow, type PptxTomSection } from './pptxContent.ts'
 import { orgChartFileName, type PowerPointScope } from './pptxFileName.ts'
 import { resolveStyle, type PageGeometry, type PptxStyle } from './pptxStyle.ts'
 import type { PptxDesignProfile } from './pptxTheme.ts'
@@ -634,6 +634,12 @@ function drawSummary(context: Context, doc: MeetingDocument, plan: SummaryPlan):
 
 /** Spaltenbreiten der TOM-Tabelle; die letzte (Begründung) nimmt den Rest der Breite. */
 const tomColumnWidths = (geo: PageGeometry) => [3.1, 1.2, 1.35, 1.35, 1.15, 0.95, geo.width - 9.1]
+/**
+ * Spaltenbreiten, wenn das TOM TSA-Kapazität enthält: Die Spalte „TSA“ steht hinter dem Verbleib. Die übrigen Zahlenspalten rücken
+ * so weit zusammen, wie ihre Kopfzeilen in allen Sprachen einzeilig bleiben, damit Funktionsblock und Begründung ihre Breite
+ * (fast) behalten.
+ */
+const tomColumnWidthsTsa = (geo: PageGeometry) => [3.1, 1.1, 1.35, 0.75, 1.15, 1.1, 0.75, geo.width - 9.3]
 
 interface TomPlan {
   table: PlannedTable
@@ -644,12 +650,16 @@ function planTom(tom: PptxTomSection | null, context: Context): TomPlan | null {
   if (!tom) return null
   const { style, t } = context
   const geo = style.geometry
-  const columns: Column[] = tomColumnWidths(geo).map((width, index) => ({
+  // Die Spalte „TSA“ gibt es nur, wenn das TOM TSA-Kapazität enthält; ohne sie bleibt die Tabelle, wie sie war.
+  const withTsa = tom.total.tsaFte !== undefined
+  const columns: Column[] = (withTsa ? tomColumnWidthsTsa(geo) : tomColumnWidths(geo)).map((width, index) => ({
     width,
-    align: index >= 1 && index <= 5 ? 'right' : 'left',
+    align: index >= 1 && index <= (withTsa ? 6 : 5) ? 'right' : 'left',
   }))
-  const cells = (row: TomRow, extra: Partial<Cell> = {}): Cell[] =>
-    [row.name, row.istFte, row.keepFte, row.transferFte, row.cutFte, row.newFte, row.rationale].map((text) => ({ text, ...extra }))
+  const cells = (row: PptxTomRow, extra: Partial<Cell> = {}): Cell[] =>
+    [row.name, row.istFte, row.keepFte, ...(withTsa ? [row.tsaFte ?? ''] : []), row.transferFte, row.cutFte, row.newFte, row.rationale].map(
+      (text) => ({ text, ...extra }),
+    )
   const alertText = [tom.alert?.detail ?? '', tom.unbalanced.length > 0 ? t.tom.unbalanced(tom.unbalanced.join(', ')) : '']
     .filter(Boolean)
     .join(' ')
@@ -662,7 +672,9 @@ function planTom(tom: PptxTomSection | null, context: Context): TomPlan | null {
     columns,
     9,
     4,
-    [header.block, header.istFte, header.keep, header.transfer, header.cut, header.build, header.rationale].map((text) => ({ text })),
+    [header.block, header.istFte, header.keep, ...(withTsa ? [t.tom.tsaColumn] : []), header.transfer, header.cut, header.build, header.rationale].map(
+      (text) => ({ text }),
+    ),
     [...tom.rows.map((row) => cells(row)), cells(tom.total, { bold: true, fill: style.palette.total })],
     geo.contentBottom - tomTableTop(geo) - (notice ? notice.height + 0.15 : 0),
     style.widthFactor,

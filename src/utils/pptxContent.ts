@@ -1,8 +1,10 @@
 import type { FindingKind, MeetingMeta, TomSummary } from '../types.ts'
 import { BR_LOCATIONS, CONSENT_KINDS, MAX_DIRECT_REPORTS, STAFF_REDUCTION_THRESHOLD, countStaffReduction, type ContinuedEmployment } from './betrvg.ts'
+import { sumFte } from './fte.ts'
 import { countSeverities } from './governanceCheck.ts'
 import { ISO_DATE, type LabeledValue, type MeetingDocument, type TomRow } from './meetingDocument.ts'
 import { capabilityHeads } from './tom.ts'
+import { tsaFteOf } from './tsa.ts'
 import { formatDateFor, formatFteFor } from '../i18n/format.ts'
 import type { Locale } from '../i18n/locale.ts'
 import { slideTextsFor } from '../i18n/pptx/index.ts'
@@ -12,6 +14,10 @@ import { slideTextsFor } from '../i18n/pptx/index.ts'
  * immer deutsch (`meetingDocument.ts`); die Folien bekommen hier dieselben Kennzahlen mit den Texten der Sprache. Für Deutsch
  * ergibt das Zeichen für Zeichen die Zeilen der Vorlage (Verweise auf Abschnitte der Vorlage mit „siehe Beschlussvorlage,
  * Abschnitt N“); die Tests vergleichen beide Wege.
+ *
+ * Enthält das TOM für das TSA gebundene Kapazität (`tsaFte`), kommt sie als eigener Teil hinzu, damit die Zahlen aufgehen
+ * (IST = Verbleib + TSA + Übergang + Abbau): in der Zeile der Management Summary, als Spalte der TOM-Tabelle und im Hinweis, der
+ * sie zum Verbleib in der Bank SE zählt. Ohne TSA bleibt alles unverändert.
  */
 
 /** Titel der Folien, wenn die Sitzungsdaten keinen nennen. */
@@ -156,8 +162,10 @@ function poolText(
 function tomText(summary: TomSummary, istHeads: number | undefined, locale: Locale): string {
   const text = slideTextsFor(locale).summary
   const fte = (value: number) => formatFteFor(value, locale)
+  const tsaFte = summary.tsaFte ?? 0
   const parts = [
     text.tomKeep(fte(summary.keepFte)),
+    ...(tsaFte > 0 ? [text.tomTsa(fte(tsaFte))] : []),
     text.tomTransfer(fte(summary.transferFte)),
     text.tomCut(fte(summary.cutFte)),
     ...(summary.newFte > 0 ? [text.tomBuild(fte(summary.newFte))] : []),
@@ -187,17 +195,27 @@ export function tomAlertFor(summary: TomSummary, locale: Locale): { title: strin
   ].filter(Boolean)
   // Köpfe statt FTE: Nur wenn wegen Teilzeit mehr Köpfe als FTE betroffen sind.
   const heads = summary.headsExceedFte === true ? text.tom.alertHeads(headsParts.join(text.tom.headsJoin)) : ''
+  // Der Verbleib in der Bank SE umfasst auch die für das TSA gebundene Kapazität; der Zusatz nennt ihren befristeten Anteil.
+  const tsaFte = summary.tsaFte ?? 0
+  const keepFte = tsaFte > 0 ? sumFte([summary.keepFte, tsaFte]) : summary.keepFte
+  const tsa = tsaFte > 0 ? text.tom.alertTsa(fte(tsaFte)) : ''
   const detail =
-    text.tom.alertDetail(fte(summary.istFte), fte(summary.keepFte), fte(summary.cutFte), fte(summary.transferFte)) + unassigned + heads
+    text.tom.alertDetail(fte(summary.istFte), fte(keepFte), fte(summary.cutFte), fte(summary.transferFte)) + tsa + unassigned + heads
   return { title: text.tom.alertTitle, detail }
+}
+
+/** Eine Zeile der TOM-Bilanz auf den Folien: wie in der Beschlussvorlage, dazu die TSA-Kapazität, wenn das TOM welche enthält. */
+export interface PptxTomRow extends TomRow {
+  /** Für das TSA gebundene Kapazität; nur gesetzt (in allen Zeilen), wenn das TOM TSA-Kapazität enthält */
+  tsaFte?: string
 }
 
 /** Abschnitt „TOM- und FTE-Bilanz“ für die Folien: Zeilen mit FTE in der Schreibweise der Sprache, Hinweis und Summenzeile. */
 export interface PptxTomSection {
-  rows: TomRow[]
-  total: TomRow
+  rows: PptxTomRow[]
+  total: PptxTomRow
   alert: { title: string; detail: string } | null
-  /** Funktionsblöcke, deren Verbleib, Übergang und Abbau nicht dem IST-Volumen entsprechen */
+  /** Funktionsblöcke, deren Verbleib, TSA, Übergang und Abbau nicht dem IST-Volumen entsprechen */
   unbalanced: string[]
 }
 
@@ -207,6 +225,8 @@ export function tomSection(doc: MeetingDocument, locale: Locale): PptxTomSection
   const text = slideTextsFor(locale)
   const fte = (value: number) => formatFteFor(value, locale)
   const heads = capabilityHeads(doc.oldTree, tom.capabilities)
+  // Die TSA-Spalte gibt es nur, wenn das TOM TSA-Kapazität enthält; sonst bleiben Zeilen und Tabelle wie bisher.
+  const tsaTotal = tom.summary.tsaFte ?? 0
   // Die Köpfe eines von Hand angelegten Funktionsblocks sind unbekannt (siehe `buildTomSection` der Beschlussvorlage).
   const istText = (value: number, count: number | undefined) =>
     count === undefined || count === value ? fte(value) : `${fte(value)}${text.summary.tomHeads(text.summary.count.head(count))}`
@@ -218,6 +238,7 @@ export function tomSection(doc: MeetingDocument, locale: Locale): PptxTomSection
         name: scope === '' ? capability.name : `${capability.name} (${scope})`,
         istFte: istText(capability.istFte, known?.istHeads),
         keepFte: fte(capability.sollKeepFte),
+        ...(tsaTotal > 0 ? { tsaFte: fte(tsaFteOf(capability)) } : {}),
         transferFte: fte(capability.sollTransferFte),
         cutFte: fte(capability.sollCutFte),
         newFte: fte(capability.sollNewFte),
@@ -228,6 +249,7 @@ export function tomSection(doc: MeetingDocument, locale: Locale): PptxTomSection
       name: text.tom.total,
       istFte: istText(tom.summary.istFte, tom.istHeads),
       keepFte: fte(tom.summary.keepFte),
+      ...(tsaTotal > 0 ? { tsaFte: fte(tsaTotal) } : {}),
       transferFte: fte(tom.summary.transferFte),
       cutFte: fte(tom.summary.cutFte),
       newFte: fte(tom.summary.newFte),

@@ -120,7 +120,7 @@ function createRenderer(mode: HtmlMode): RendererObject {
       return mode === 'email' ? `<span style="${EMAIL_BOX}">${symbol}</span> ` : `<span class="box">${symbol}</span> `
     },
     // Zitatblöcke sind Warnkästen und rot; nur die Prüfhinweise zur Weiterbeschäftigung und zu Betriebsänderung und
-    // Sozialplan (TOM) sind gelb.
+    // Sozialplan (TOM) sind gelb, ebenso die Kästen des Cockpit-Abschnitts (siehe `markCockpitNotices`).
     blockquote({ tokens }) {
       const body = this.parser.parse(tokens)
       const amber = [DOCUMENT_TEXT.continuedEmploymentTitle, TOM_ALERT_TITLE].some((title) =>
@@ -139,6 +139,31 @@ function createRenderer(mode: HtmlMode): RendererObject {
 const MARKED: Record<HtmlMode, Marked> = {
   email: new Marked({ gfm: true, renderer: createRenderer('email') }),
   document: new Marked({ gfm: true, renderer: createRenderer('document') }),
+}
+
+/** Überschriften des Cockpit-Abschnitts im HTML: Bank SE und Käufer-Niederlassung, mit und ohne TOM-Abschnitt davor. */
+const COCKPIT_HEADINGS: readonly string[] = [false, true].flatMap((withTom) =>
+  (['bank', 'buyer'] as const).map((role) => `<h2>${escapeHtml(sectionTitles(withTom, role).cockpit)}</h2>`),
+)
+
+/**
+ * Die Warnkästen des Cockpit-Abschnitts (Zitatblöcke bis zur nächsten Überschrift 2. Ebene) sind gelb: Sie geben die Aussagen der
+ * Auswertungen wieder; rot bleibt dem Warnkasten zur Konzern-Regelungsabrede vorbehalten. Ohne den Abschnitt bleibt das HTML unverändert.
+ */
+function markCockpitNotices(html: string): string {
+  for (const heading of COCKPIT_HEADINGS) {
+    const start = html.indexOf(heading)
+    if (start < 0) continue
+    const from = start + heading.length
+    const next = html.indexOf('<h2', from)
+    const to = next < 0 ? html.length : next
+    return (
+      html.slice(0, from) +
+      html.slice(from, to).replaceAll('<blockquote>', '<blockquote class="notice-amber">') +
+      html.slice(to)
+    )
+  }
+  return html
 }
 
 function applyEmailStyles(html: string): string {
@@ -167,6 +192,11 @@ const NOTES_PLACEHOLDER = /<ul>\s*<li>\s*<\/li>\s*<\/ul>/
 
 const NOTES_BLOCK = `<div class="notes">${'<div class="note-line"></div>'.repeat(NOTE_LINES)}</div>`
 
+/** Überschriften des Organigramms in jeder Nummerierung: ohne TOM- und Cockpit-Abschnitt 7, mit einem von beiden 8, mit beiden 9. */
+const TREE_TITLES: readonly string[] = [
+  ...new Set([false, true].flatMap((withTom) => [false, true].map((withCockpit) => sectionTitles(withTom, withCockpit).tree))),
+]
+
 /**
  * Aufbereitung für Vorschau und Druck: Große Abschnitte beginnen auf einer neuen Seite, ein breites
  * Organigramm wird kleiner gesetzt, und für Notizen stehen Schreiblinien bereit.
@@ -178,8 +208,8 @@ function decorateDocument(html: string): string {
       return longest > LONG_LINE ? block.replace('<pre>', '<pre class="long-lines">') : block
     })
     .replace(NOTES_PLACEHOLDER, NOTES_BLOCK)
-  // Mit TOM-Abschnitt trägt das Organigramm die Nummer 8.
-  for (const title of [SECTION_TITLES.consent, SECTION_TITLES.tree, sectionTitles(true).tree]) {
+  // Mit TOM- und Cockpit-Abschnitt trägt das Organigramm die Nummer 8 bzw. 9.
+  for (const title of [SECTION_TITLES.consent, ...TREE_TITLES]) {
     result = result.replace(`<h2>${escapeHtml(title)}</h2>`, `<h2 class="page-break">${escapeHtml(title)}</h2>`)
   }
   return result
@@ -187,7 +217,7 @@ function decorateDocument(html: string): string {
 
 /** Wandelt die Beschlussvorlage (Markdown, mit oder ohne Frontmatter) in HTML um. */
 export function renderMarkdownHtml(markdown: string, mode: HtmlMode): string {
-  const html = MARKED[mode].parse(stripFrontmatter(markdown), { async: false })
+  const html = markCockpitNotices(MARKED[mode].parse(stripFrontmatter(markdown), { async: false }))
   return mode === 'email' ? applyEmailStyles(html) : decorateDocument(html)
 }
 

@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useId, useRef, useState } from 'react'
+import { Fragment, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   ArrowRightLeft,
   Check,
@@ -14,6 +14,7 @@ import {
 import { formatFteFor, useI18n } from '../i18n/index.ts'
 import type { TomCapability, TomSummary } from '../types.ts'
 import { roundFte } from '../utils/fte.ts'
+import type { FunctionBalance, FunctionRow } from '../utils/reconciliation.ts'
 import {
   DEFAULT_TOM_APPLY_MODE,
   TOM_APPLY_MODE_LABELS,
@@ -26,6 +27,7 @@ import {
   type TomApplyMode,
   type TomCapabilityEdit,
 } from '../utils/tom.ts'
+import { DEFAULT_TSA_MONTHS, MAX_TSA_INPUT_MONTHS, tsaFteOf, type TsaOverview } from '../utils/tsa.ts'
 import { BUTTON_PRIMARY, BUTTON_SECONDARY, CARD, HINT_TEXT, INPUT, LABEL, RADIO_OPTION, TAG } from './ui.ts'
 
 /** Ergebnis von „In SOLL-Organisation & Pool überführen“ für die Meldung im TOM-Designer. */
@@ -70,6 +72,18 @@ interface TomDesignerProps {
   onApply: (mode: TomApplyMode, keepLeaders: boolean) => void
   onDismissApplied: () => void
   onShowOrg: () => void
+  /**
+   * Standard-Laufzeit des TSA in Monaten (Parameter des aktiven Szenarios). Mit Angabe zeigt jede SOLL-Karte die zweite Zeile
+   * „TSA und Mindestbedarf“; die Standard-Laufzeit steht als Platzhalter im Feld der Laufzeit. Ohne Angabe erscheint die Zeile
+   * nur bei Funktionsblöcken, die schon TSA- oder Bedarfswerte tragen.
+   */
+  defaultTsaMonths?: number
+  /** TSA-Lebenszyklus des TOM (`computeTsaOverview`): Laufzeit und Umfang im Tooltip des Chips „TSA-Kapazität“ */
+  tsaOverview?: TsaOverview
+  /** Funktionsbilanz des TOM (`calculateFunctionBalance`): Chips für Lücken gegenüber dem Mindestbedarf und Stand je Karte */
+  functionBalance?: FunctionBalance
+  /** Leiste der Szenarien (`ScenarioBar`): steht über der Überschrift des Reiters */
+  scenarioBar?: ReactNode
 }
 
 const CHIP = 'inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold ring-1 ring-inset'
@@ -96,6 +110,8 @@ interface AmountFieldProps {
   label: string
   value: number
   onChange: (value: number) => void
+  /** Erläuterung als Tooltip des Feldes */
+  title?: string
 }
 
 /**
@@ -103,7 +119,7 @@ interface AmountFieldProps {
  * springt nicht zurück) und gibt eine gültige Menge sofort ans TOM weiter; beim Verlassen zeigt es wieder den
  * gespeicherten Wert.
  */
-function AmountField({ label, value, onChange }: AmountFieldProps) {
+function AmountField({ label, value, onChange, title }: AmountFieldProps) {
   const id = useId()
   /** Getippter Text, solange das Feld bearbeitet wird; sonst null */
   const [draft, setDraft] = useState<string | null>(null)
@@ -120,6 +136,7 @@ function AmountField({ label, value, onChange }: AmountFieldProps) {
         inputMode="decimal"
         min={0}
         step={0.5}
+        title={title}
         className={`${INPUT} tabular-nums aria-invalid:border-red-600`}
         value={draft ?? String(value)}
         aria-invalid={invalid}
@@ -134,6 +151,77 @@ function AmountField({ label, value, onChange }: AmountFieldProps) {
   )
 }
 
+/** Ergebnis der Prüfung eines optionalen Feldes: gültig mit Wert (`undefined` = leer) oder ungültig. */
+type Parsed = { valid: true; value: number | undefined } | { valid: false }
+
+/** Optionale Menge in FTE (Mindestbedarf): leer = nicht erfasst; 0 ist eine gültige Angabe. */
+function parseOptionalAmount(text: string): Parsed {
+  if (text.trim() === '') return { valid: true, value: undefined }
+  const value = parseAmount(text)
+  return value === undefined ? { valid: false } : { valid: true, value }
+}
+
+/** Laufzeit des TSA: leer = Standard des Szenarios, sonst ganze Monate von 1 bis `MAX_TSA_INPUT_MONTHS`. */
+function parseMonths(text: string): Parsed {
+  const raw = text.trim()
+  if (raw === '') return { valid: true, value: undefined }
+  const months = Number(raw)
+  const valid = /^\d+$/.test(raw) && months >= 1 && months <= MAX_TSA_INPUT_MONTHS
+  return valid ? { valid: true, value: months } : { valid: false }
+}
+
+interface OptionalFieldProps {
+  label: string
+  title: string
+  placeholder: string
+  /** Gespeicherter Wert; `undefined` = leer */
+  value: number | undefined
+  parse: (text: string) => Parsed
+  inputMode: 'numeric' | 'decimal'
+  min: number
+  max?: number
+  step: number
+  /** Gültige Eingabe; `undefined`, wenn das Feld geleert wird (die Angabe entfällt) */
+  onChange: (value: number | undefined) => void
+}
+
+/**
+ * Zahlenfeld für eine optionale Angabe (TSA-Laufzeit, Mindestbedarf). Wie `AmountField` zeigt es beim Tippen den getippten Text
+ * und meldet nur gültige Werte; ein leeres Feld meldet `undefined`, ein ungültiger Text nichts und wird markiert.
+ */
+function OptionalField({ label, title, placeholder, value, parse, inputMode, min, max, step, onChange }: OptionalFieldProps) {
+  const id = useId()
+  const [draft, setDraft] = useState<string | null>(null)
+  const invalid = draft !== null && !parse(draft).valid
+
+  return (
+    <div>
+      <label htmlFor={id} className={LABEL}>
+        {label}
+      </label>
+      <input
+        id={id}
+        type="number"
+        inputMode={inputMode}
+        min={min}
+        max={max}
+        step={step}
+        title={title}
+        placeholder={placeholder}
+        className={`${INPUT} tabular-nums aria-invalid:border-red-600`}
+        value={draft ?? (value === undefined ? '' : String(value))}
+        aria-invalid={invalid}
+        onChange={(event) => {
+          setDraft(event.target.value)
+          const parsed = parse(event.target.value)
+          if (parsed.valid) onChange(parsed.value)
+        }}
+        onBlur={() => setDraft(null)}
+      />
+    </div>
+  )
+}
+
 function idList(ids: readonly string[]): string {
   const shown = ids.slice(0, 8).join(', ')
   return ids.length > 8 ? `${shown} … (+${ids.length - 8})` : shown
@@ -141,6 +229,18 @@ function idList(ids: readonly string[]): string {
 
 function gradeText(grade: number | null, none: string): string {
   return grade === null ? none : `G${grade}`
+}
+
+/** Hat der Funktionsblock schon Angaben zu TSA oder Mindestbedarf (auch 0)? Dann zeigt seine Karte die Zeile dafür. */
+function hasTsaData(capability: TomCapability): boolean {
+  return (
+    capability.tsaFte !== undefined || capability.tsaDurationMonths !== undefined || capability.operationalDemandFte !== undefined
+  )
+}
+
+/** Bezeichnung einer Funktion in der Funktionsbilanz: der Name, ohne Namen die Kennung (wie in `calculateFunctionBalance`). */
+function functionName(row: FunctionRow): string {
+  return row.name.trim() || row.id
 }
 
 export function TomDesigner({
@@ -164,6 +264,10 @@ export function TomDesigner({
   onApply,
   onDismissApplied,
   onShowOrg,
+  defaultTsaMonths,
+  tsaOverview,
+  functionBalance,
+  scenarioBar,
 }: TomDesignerProps) {
   const id = useId()
   const { locale, t } = useI18n()
@@ -173,6 +277,8 @@ export function TomDesigner({
   const [keepLeaders, setKeepLeaders] = useState(true)
   /** Kennung des gerade angelegten Funktionsblocks, dessen Namensfeld den Fokus bekommt, sobald er dasteht */
   const focusAfterAdd = useRef<string | null>(null)
+  /** Funktionen mit erfasstem Mindestbedarf nach Kennung des Funktionsblocks */
+  const functionRows = useMemo(() => new Map((functionBalance?.rows ?? []).map((row) => [row.id, row])), [functionBalance])
 
   useEffect(() => {
     const target = focusAfterAdd.current
@@ -189,6 +295,7 @@ export function TomDesigner({
   }
 
   const chipTexts = texts.balance.chips
+  const tsaFte = summary.tsaFte ?? 0
   const chips: { id: string; label: string; value: number; style: string; title: string }[] = [
     {
       id: 'ist',
@@ -202,6 +309,20 @@ export function TomDesigner({
       value: summary.keepFte,
       style: 'bg-emerald-50 text-emerald-900 ring-emerald-300',
     },
+    ...(tsaFte > 0
+      ? [
+          {
+            id: 'tsa',
+            label: chipTexts.tsa.label,
+            title:
+              tsaOverview && tsaOverview.rows.length > 0
+                ? `${chipTexts.tsa.title}. ${texts.balance.tsaTerm(tsaOverview.maxMonths, fteText(tsaOverview.fteMonths))}`
+                : chipTexts.tsa.title,
+            value: tsaFte,
+            style: 'bg-violet-50 text-violet-900 ring-violet-300',
+          },
+        ]
+      : []),
     {
       id: 'transfer',
       ...chipTexts.transfer,
@@ -222,8 +343,30 @@ export function TomDesigner({
     },
   ]
 
+  // Lücken gegenüber dem Mindestbedarf: Die Tooltips nennen die Funktionen im vorgegebenen Wortlaut der Funktionsbilanz.
+  const gaps = functionBalance?.gaps ?? []
+  const gapsAfterTsa = functionBalance?.gapsAfterTsa ?? []
+  const gapSentences = {
+    day1: gaps.map(({ row }) => t.balanceText.functions.gap(functionName(row), fteText(row.gapDay1Fte))).join('\n'),
+    afterTsa: gapsAfterTsa
+      .map(({ row }) => t.balanceText.functions.gapAfterTsa(functionName(row), fteText(row.gapAfterTsaFte)))
+      .join('\n'),
+  }
+  const demandCovered =
+    functionBalance !== undefined && functionBalance.recordedCount > 0 && gaps.length === 0 && gapsAfterTsa.length === 0
+  const defaultMonths = defaultTsaMonths ?? DEFAULT_TSA_MONTHS
+  const demandStatus = texts.soll.tsaDemand.status
+  /** Stand einer Funktion gegenüber dem Mindestbedarf: Lücke am Day 1, Lücke erst nach dem Ende des TSA oder gedeckt */
+  const demandNoteOf = (row: FunctionRow): { text: string; style: string } =>
+    row.gapDay1Fte > 0
+      ? { text: demandStatus.gap(fteText(row.gapDay1Fte)), style: 'bg-red-600 text-white ring-red-800' }
+      : row.gapAfterTsaFte > 0
+        ? { text: demandStatus.gapAfterTsa(fteText(row.gapAfterTsaFte)), style: 'bg-amber-100 text-amber-950 ring-amber-500' }
+        : { text: demandStatus.covered, style: 'bg-emerald-50 text-emerald-900 ring-emerald-300' }
+
   return (
     <div className="space-y-4">
+      {scenarioBar}
       <section aria-label={texts.header.region} className={`${CARD} space-y-3 px-4 py-3`}>
         <div>
           <h2 className="text-base font-bold">{texts.header.title}</h2>
@@ -386,10 +529,25 @@ export function TomDesigner({
           )}
           {unbalancedNames.length > 0 && (
             <li
-              title={texts.balance.unbalanced.title(unbalancedNames.join('; '))}
+              title={(tsaFte > 0 ? texts.balance.unbalanced.titleTsa : texts.balance.unbalanced.title)(unbalancedNames.join('; '))}
               className={`${CHIP} bg-red-600 text-white ring-red-800`}
             >
               {texts.balance.unbalanced.text(unbalancedNames.length)}
+            </li>
+          )}
+          {gaps.length > 0 && (
+            <li title={gapSentences.day1} className={`${CHIP} bg-red-600 text-white ring-red-800`}>
+              {texts.balance.gaps.day1(gaps.length)}
+            </li>
+          )}
+          {gapsAfterTsa.length > 0 && (
+            <li title={gapSentences.afterTsa} className={`${CHIP} bg-amber-100 text-amber-950 ring-amber-500`}>
+              {texts.balance.gaps.afterTsa(gapsAfterTsa.length)}
+            </li>
+          )}
+          {demandCovered && (
+            <li title={texts.balance.gaps.coveredTitle} className={`${CHIP} bg-emerald-50 text-emerald-900 ring-emerald-300`}>
+              {texts.balance.gaps.covered(functionBalance.recordedCount)}
             </li>
           )}
         </ul>
@@ -421,6 +579,10 @@ export function TomDesigner({
 
           {tom.map((capability) => {
             const balance = capabilityBalance(capability, locale)
+            const capabilityTsaFte = tsaFteOf(capability)
+            const showTsaRow = defaultTsaMonths !== undefined || hasTsaData(capability)
+            const functionRow = functionRows.get(capability.id)
+            const demandNote = functionRow === undefined ? undefined : demandNoteOf(functionRow)
             // Von Hand angelegte Funktionsblöcke haben keine Stellen im IST und damit keine Köpfe.
             const capabilityHeadcount = capability.sourceNodeIds.length === 0 ? undefined : heads.get(capability.id)
             const patch =
@@ -549,6 +711,40 @@ export function TomDesigner({
                     <AmountField label={texts.soll.amounts.build} value={capability.sollNewFte} onChange={patch('sollNewFte')} />
                   </div>
 
+                  {showTsaRow && (
+                    <div role="group" aria-label={texts.soll.tsaDemand.group} className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                      <AmountField
+                        label={texts.soll.tsaDemand.fte.label}
+                        title={texts.soll.tsaDemand.fte.title}
+                        value={capabilityTsaFte}
+                        onChange={patch('tsaFte')}
+                      />
+                      <OptionalField
+                        label={texts.soll.tsaDemand.months.label}
+                        title={texts.soll.tsaDemand.months.title(defaultMonths, MAX_TSA_INPUT_MONTHS)}
+                        placeholder={String(defaultMonths)}
+                        value={capability.tsaDurationMonths}
+                        parse={parseMonths}
+                        inputMode="numeric"
+                        min={1}
+                        max={MAX_TSA_INPUT_MONTHS}
+                        step={1}
+                        onChange={patch('tsaDurationMonths')}
+                      />
+                      <OptionalField
+                        label={texts.soll.tsaDemand.demand.label}
+                        title={texts.soll.tsaDemand.demand.title}
+                        placeholder={texts.soll.tsaDemand.demand.placeholder}
+                        value={capability.operationalDemandFte}
+                        parse={parseOptionalAmount}
+                        inputMode="decimal"
+                        min={0}
+                        step={0.5}
+                        onChange={patch('operationalDemandFte')}
+                      />
+                    </div>
+                  )}
+
                   {capabilityHeadcount && (capabilityHeadcount.cutHeads > 0 || capabilityHeadcount.transferHeads > 0) && (
                     <p
                       className={`${CHIP} w-fit ${capabilityHeadcount.headsExceedFte ? 'bg-amber-100 text-amber-950 ring-amber-500' : 'bg-slate-50 text-slate-700 ring-slate-300'}`}
@@ -556,6 +752,20 @@ export function TomDesigner({
                     >
                       {texts.soll.affected.text(capabilityHeadcount.cutHeads, capabilityHeadcount.transferHeads)}
                       {capabilityHeadcount.headsExceedFte ? texts.soll.affected.exceeds : ''}
+                    </p>
+                  )}
+
+                  {functionRow && demandNote && (
+                    <p
+                      role="status"
+                      title={demandStatus.title(
+                        fteText(functionRow.demandFte),
+                        fteText(functionRow.assignedDay1Fte),
+                        fteText(functionRow.assignedAfterTsaFte),
+                      )}
+                      className={`${CHIP} w-fit ${demandNote.style}`}
+                    >
+                      {demandNote.text}
                     </p>
                   )}
 
@@ -575,12 +785,22 @@ export function TomDesigner({
 
                   <p
                     role="status"
-                    title={texts.soll.balanceTitle(
-                      fteText(capability.istFte),
-                      fteText(capability.sollKeepFte),
-                      fteText(capability.sollTransferFte),
-                      fteText(capability.sollCutFte),
-                    )}
+                    title={
+                      capabilityTsaFte > 0
+                        ? texts.soll.balanceTitleTsa(
+                            fteText(capability.istFte),
+                            fteText(capability.sollKeepFte),
+                            fteText(capabilityTsaFte),
+                            fteText(capability.sollTransferFte),
+                            fteText(capability.sollCutFte),
+                          )
+                        : texts.soll.balanceTitle(
+                            fteText(capability.istFte),
+                            fteText(capability.sollKeepFte),
+                            fteText(capability.sollTransferFte),
+                            fteText(capability.sollCutFte),
+                          )
+                    }
                     className={`${CHIP} w-fit ${BALANCE_STYLES[balance.status]}`}
                   >
                     {balance.label}

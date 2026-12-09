@@ -391,6 +391,16 @@ export interface MeetingMeta {
    * Unterrichtung). Optional; fehlt die Angabe, gilt die Unterrichtung als vollständig.
    */
   hearingComplete?: boolean
+  /**
+   * Stichtag des Betriebsübergangs (Day 1, ISO-Datum JJJJ-MM-TT): Beginn der TSA-Laufzeit und der Frist des Übergangsmandats
+   * (§ 21a BetrVG: spätestens sechs Monate nach Wirksamwerden). Projektweite Angabe, gepflegt am Stand der Bank SE. Optional;
+   * fehlt sie, gibt es keinen Fristenzähler.
+   */
+  transferDate?: string
+  /** Der Wahlvorstand für die Betriebsratswahl bei der Käufer-Niederlassung ist bestellt (§ 21a Abs. 1 BetrVG). Optional; fehlt die Angabe, gilt „nein“. */
+  electionCommitteeAppointed?: boolean
+  /** Das Übergangsmandat wurde durch Vereinbarung um weitere sechs Monate verlängert (insgesamt höchstens zwölf). Optional; fehlt die Angabe, gilt „nein“. */
+  mandateExtended?: boolean
 }
 
 /** Stand der Beschlussfassung des Betriebsrats zu einer zustimmungspflichtigen Einzelmaßnahme (§ 99 BetrVG). */
@@ -436,6 +446,23 @@ export interface TomCapability {
   sollCutFte: number
   /** SOLL: geplanter Aufbau neuer FTE (neue Stellen, § 93 BetrVG) */
   sollNewFte: number
+  /**
+   * SOLL: Kapazität in der Bank SE, die für den Übergangsdienstleistungsvertrag (TSA, Transitional Service Agreement) zugunsten
+   * der Käufer-Niederlassung zeitlich befristet gebunden ist: Die Personen bleiben in der Bank SE und erbringen den Service.
+   * Optional; fehlt die Angabe, gilt 0. Am Tag 1 zählt sie wie der dauerhafte Verbleib zu den Stellen der Bank SE (IST =
+   * Verbleib + TSA + Übergang + Abbau, siehe `capabilityDifference` in utils/tom.ts); nach Ablauf des TSA entfällt der Bedarf.
+   */
+  tsaFte?: number
+  /**
+   * Laufzeit des TSA in Monaten ab Day 1. Optional; fehlt sie, gilt die Laufzeit des Szenarios (`ScenarioParameters.tsaMonths`),
+   * sonst 36 Monate (siehe utils/tsa.ts).
+   */
+  tsaDurationMonths?: number
+  /**
+   * Vom Betriebsrat ermittelter Mindest-Kapazitätsbedarf der Funktion in FTE zur Prozessabsicherung (Funktionsbilanz). Optional;
+   * fehlt die Angabe, ist der Bedarf nicht erfasst und die Funktionsbilanz trifft keine Aussage.
+   */
+  operationalDemandFte?: number
   /** Stellen des IST, aus denen der Funktionsblock besteht; leer bei einem von Hand angelegten Funktionsblock */
   sourceNodeIds: string[]
   /** Begründung bzw. Anmerkung zur Planung */
@@ -450,11 +477,11 @@ export interface TomSummary {
   transferFte: number
   cutFte: number
   newFte: number
-  /** Stellenvolumen der Bank SE im SOLL: Verbleib plus Aufbau */
+  /** Stellenvolumen der Bank SE im SOLL: Verbleib plus TSA-Kapazität plus Aufbau */
   sollFte: number
   /** IST-FTE ohne Zuordnung (> 0) bzw. mehr zugeordnet als vorhanden (< 0), summiert über alle Funktionsblöcke */
   differenceFte: number
-  /** Funktionsblöcke, deren Verbleib, Übergang und Abbau nicht dem IST-Volumen entsprechen */
+  /** Funktionsblöcke, deren Verbleib, TSA, Übergang und Abbau nicht dem IST-Volumen entsprechen */
   unbalancedIds: string[]
   /** Betriebsänderung bzw. Sozialplan prüfen: Abbau, Übergang oder weniger Stellenvolumen in der Bank SE als im IST */
   socialPlanAlert: boolean
@@ -469,4 +496,101 @@ export interface TomSummary {
   transferHeads?: number
   /** Von Abbau oder Übergang sind mehr Köpfe als FTE betroffen (Teilzeit) */
   headsExceedFte?: boolean
+  /** Für das TSA gebundene Kapazität (Summe der `tsaFte`); nur gesetzt, wenn sie größer als 0 ist. Sie zählt zu `sollFte`. */
+  tsaFte?: number
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Restrukturierungs-Cockpit 2.0: bilaterales Modell (Bank SE und Käufer-Niederlassung), Szenarien, TSA, Perimeter
+
+/**
+ * Perimeter-Triage einer Organisationseinheit (Teilbaum): `retained` = verbleibt in der Bank SE (Out-of-Scope), `carveout` =
+ * geht im Betriebsübergang (§ 613a BGB) an die Käufer-Niederlassung über, `hybrid` = hybride Einheit (Split, Reorganisation
+ * und TSA). Eine Einheit ohne Angabe ist noch nicht triagiert.
+ */
+export type PerimeterStatus = 'retained' | 'carveout' | 'hybrid'
+
+/**
+ * Reifegrad (Stage-Gate) einer Einheit: 1 Baseline erfasst, 2 in Bearbeitung / TOM-Entwurf, 3 BR-Ausschuss geprüft,
+ * 4 Beschluss gefasst (Frozen). Ohne Angabe gilt 1.
+ */
+export type StageGate = 1 | 2 | 3 | 4
+
+/** Triage und Reifegrad einer Einheit; Teilbäume erben die Angabe des nächsthöheren Vorfahren mit Angabe. */
+export interface UnitTag {
+  perimeter?: PerimeterStatus
+  stage?: StageGate
+}
+
+/** Angaben je Einheit; Schlüssel ist die Stellen-ID der Wurzel der Einheit (Führungsstelle des Teilbaums). */
+export type UnitTags = Readonly<Record<string, UnitTag>>
+
+/** Urheber eines Szenarios: die Arbeitgeberseite (Management-Plan) oder der Betriebsrat (Gegenentwurf). */
+export type ScenarioAuthor = 'management' | 'works_council'
+
+/** Planungsparameter eines Szenarios. */
+export interface ScenarioParameters {
+  /** Standard-Laufzeit des TSA in Monaten für Funktionsblöcke ohne eigene Laufzeit (`tsaDurationMonths`); Standard 36 */
+  tsaMonths: number
+  /** Ziel-Übergangsquote: Anteil des IST-Volumens (FTE), der im Betriebsübergang übergehen soll (0 bis 1) */
+  targetTransferRatio: number
+}
+
+/**
+ * Ein Restrukturierungsszenario: eine vollständige TOM-Planung (Funktionsblöcke mit Verbleib, TSA, Übergang, Abbau, Aufbau und
+ * Mindestbedarf) samt Parametern, z. B. der Management-Plan oder der Gegenentwurf des Betriebsrats. Das Board hält mehrere
+ * Szenarien parallel; das aktive Szenario ist zugleich das TOM des Boards (siehe utils/scenarios.ts und utils/board.ts).
+ */
+export interface RestructuringScenario {
+  /** Eindeutige Kennung, z. B. 'mgmt_proposal', 'br_alternative', 'tsa_optimized' oder eine erzeugte Kennung */
+  id: string
+  name: string
+  description: string
+  author: ScenarioAuthor
+  tom: TomCapability[]
+  parameters: ScenarioParameters
+  /** ISO-Datum (JJJJ-MM-TT) der Anlage */
+  createdAt: string
+}
+
+/** Grund eines tatsächlichen Ausscheidens (geordneter Austritt, kein Personalabbau durch Kündigung). */
+export type DepartureReason = 'retirement' | 'partial_retirement' | 'termination_agreement' | 'resignation' | 'other'
+
+/**
+ * Person, die geordnet aus dem Unternehmen ausscheidet (Rente, Altersteilzeit, Aufhebungsvertrag …): Sie ist der vierte
+ * Zustand des Erhaltungssatzes der Personenbilanz (utils/personBalance.ts) und damit keine „verlorene“ Person.
+ */
+export interface Departure {
+  /** Bisherige Stelle der Person im IST; leer, wenn unbekannt */
+  oldNodeId: string
+  /** Name; leer, wenn nur die Personalnummer bekannt ist */
+  name: string
+  /** Eindeutige Kennung der Person, siehe EmployeeNode.personnelNumber */
+  personnelNumber?: string
+  /** Stellenanteil der Person in FTE; fehlt er, gilt 1,0 */
+  fte?: number
+  reason: DepartureReason
+  /** Anmerkung, z. B. Austrittsdatum */
+  note?: string
+}
+
+/** Datenstand einer Gesellschaft (Entity) im bilateralen Modell: IST, SOLL, Mitarbeiter-Pool und TOM. */
+export interface EntityData {
+  ist: OrgTree
+  soll: OrgTree
+  sollPool: readonly PoolPerson[]
+  tom: readonly TomCapability[]
+}
+
+/**
+ * Eingabe der bilateralen Auswertung (utils/reconciliation.ts): die Bank SE (Alt-AG, abgebende Gesellschaft), die
+ * Käufer-Niederlassung (aufnehmender Arbeitgeber; `null` bzw. fehlend, solange sie noch nicht angelegt ist) und das
+ * Ausscheiden. Das TOM der Bank SE ist das des aktiven Szenarios.
+ */
+export interface BilateralInput {
+  bank: EntityData
+  buyer?: EntityData | null
+  departures?: readonly Departure[]
+  /** Parameter des aktiven Szenarios (TSA-Laufzeit, Zielquote); ohne Angabe gelten 36 Monate */
+  parameters?: ScenarioParameters
 }

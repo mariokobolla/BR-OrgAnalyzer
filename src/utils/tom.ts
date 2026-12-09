@@ -6,6 +6,7 @@ import { isVacant } from './betrvg.ts'
 import { formatFte, normalizeFte, roundFte, sumFte } from './fte.ts'
 import { getNodeOccupants, positionCapacityOf } from './occupancy.ts'
 import { structureRoleOf } from './structureRole.ts'
+import { MAX_TSA_INPUT_MONTHS, tsaFteOf, tsaMonthsOf } from './tsa.ts'
 import { effectiveDepartments, flattenTree, indexTree } from './tree.ts'
 import { buildTree, nextNodeId, toRecords, type NodeRecord } from './treeEdit.ts'
 
@@ -23,6 +24,11 @@ import { buildTree, nextNodeId, toRecords, type NodeRecord } from './treeEdit.ts
  *
  * Externe Stellen zählen nicht zum TOM: Sie stehen in keinem Arbeitsverhältnis zum Arbeitgeber (wie bei den
  * Verbleibsanfragen).
+ *
+ * TSA (Übergangsdienstleistungsvertrag, siehe tsa.ts): Kapazität, die die Bank SE für die Käufer-Niederlassung befristet
+ * bindet (`tsaFte`), bleibt im SOLL wie der Verbleib auf ihren Stellen und zählt am Tag 1 zum Stellenvolumen der Bank SE.
+ * Die Bilanz je Funktionsblock lautet daher IST = Verbleib + TSA + Übergang + Abbau; ein Aufbau kommt hinzu. Ohne TSA
+ * rechnet alles wie zuvor.
  */
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -163,13 +169,39 @@ export type TomCapabilityEdit = Partial<
     | 'sollTransferFte'
     | 'sollCutFte'
     | 'sollNewFte'
+    | 'tsaFte'
+    | 'tsaDurationMonths'
+    | 'operationalDemandFte'
     | 'rationale'
   >
 >
 
+/** Die optionalen Angaben zu TSA und Mindestbedarf: Sie fehlen im Funktionsblock, solange sie nicht erfasst sind. */
+type OptionalKey = 'tsaFte' | 'tsaDurationMonths' | 'operationalDemandFte'
+const OPTIONAL_KEYS: readonly OptionalKey[] = ['tsaFte', 'tsaDurationMonths', 'operationalDemandFte']
+
+/**
+ * Gespeicherte Form einer optionalen Angabe; `undefined` heißt: Die Angabe entfällt und der Schlüssel wird entfernt. TSA-FTE
+ * über 0 (auf Hundertstel gerundet), Laufzeit in ganzen Monaten von 1 bis `MAX_TSA_INPUT_MONTHS`, Mindestbedarf ab 0 (0 ist eine
+ * gültige Erfassung).
+ */
+function storedOptional(key: OptionalKey, value: unknown): number | undefined {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return undefined
+  switch (key) {
+    case 'tsaFte':
+      return roundFte(value) > 0 ? roundFte(value) : undefined
+    case 'tsaDurationMonths':
+      return Number.isInteger(value) && value >= 1 && value <= MAX_TSA_INPUT_MONTHS ? value : undefined
+    case 'operationalDemandFte':
+      return value >= 0 ? Math.abs(roundFte(value)) : undefined
+  }
+}
+
 /**
  * Ändert die Angaben eines Funktionsblocks. Ändert sich nichts (unbekannte Kennung oder gleiche Werte), bleibt die Liste
- * dieselbe, sodass keine leere Änderung in der Rückgängig-Liste landet.
+ * dieselbe, sodass keine leere Änderung in der Rückgängig-Liste landet. TSA-FTE, TSA-Laufzeit und Mindestbedarf werden
+ * normalisiert gespeichert (siehe `storedOptional`); eine ungültige oder geleerte Angabe entfernt den Schlüssel, und „fehlt“ und
+ * „geleert“ gelten als gleich.
  */
 export function updateCapability(
   capabilities: readonly TomCapability[],
@@ -179,8 +211,12 @@ export function updateCapability(
   const index = capabilities.findIndex((capability) => capability.id === id)
   if (index < 0) return capabilities
   const current = capabilities[index]
-  if (!(Object.keys(edit) as (keyof TomCapabilityEdit)[]).some((key) => edit[key] !== current[key])) return capabilities
-  return capabilities.map((capability, position) => (position === index ? { ...capability, ...edit } : capability))
+  const stored: TomCapabilityEdit = { ...edit }
+  for (const key of OPTIONAL_KEYS) if (key in stored) stored[key] = storedOptional(key, stored[key])
+  if (!(Object.keys(stored) as (keyof TomCapabilityEdit)[]).some((key) => stored[key] !== current[key])) return capabilities
+  const changed: TomCapability = { ...current, ...stored }
+  for (const key of OPTIONAL_KEYS) if (changed[key] === undefined) delete changed[key]
+  return capabilities.map((capability, position) => (position === index ? changed : capability))
 }
 
 /**
@@ -282,6 +318,15 @@ function positionsOf(
 }
 
 /**
+ * Stellenvolumen, das ein Funktionsblock in der Bank SE auf den bestehenden Stellen behält: der dauerhafte Verbleib und die
+ * für das TSA gebundene Kapazität (beide bleiben im SOLL auf ihren Stellen). Ohne TSA ist es der Verbleib selbst.
+ */
+function keepAndTsaFte(capability: TomCapability): number {
+  const tsaFte = tsaFteOf(capability)
+  return tsaFte > 0 ? sumFte([capability.sollKeepFte, tsaFte]) : capability.sollKeepFte
+}
+
+/**
  * IST-Köpfe je Funktionsblock sowie die Köpfe, die bei der Ableitung „Bestand vorläufig fortschreiben“ (`preserve`) von
  * Abbau und Übergang betroffen wären (dieselbe Zuordnung der Stellen nach der Listenreihenfolge wie in `applyTomToSoll`).
  * Das ist ein rechnerischer Anhaltswert, keine Auswahl von Personen. Schlüssel ist die Kennung des Funktionsblocks.
@@ -295,7 +340,7 @@ export function capabilityHeads(ist: OrgTree, capabilities: readonly TomCapabili
     sumFte(list.flatMap((node) => internalOccupants(node).map((occupant) => occupant.fte)))
   for (const capability of capabilities) {
     const positions = positionsOf(capability, nodes, claimed)
-    const { transfer, cut } = allocate(positions, capability.sollKeepFte, capability.sollTransferFte)
+    const { transfer, cut } = allocate(positions, keepAndTsaFte(capability), capability.sollTransferFte)
     result.set(capability.id, {
       istHeads: heads(positions),
       cutHeads: heads(cut),
@@ -308,8 +353,9 @@ export function capabilityHeads(ist: OrgTree, capabilities: readonly TomCapabili
 
 /**
  * Stellen des IST, die laut SOLL-TOM im Betriebsübergang (§ 613a BGB) übergehen bzw. netto wegfallen: dieselbe Zuordnung
- * der Stellen nach den Mengen Verbleib, Übergang und Abbau wie bei der Ableitung des SOLL (`applyTomToSoll`: besetzte vor
- * vakanten, dann die Reihenfolge im Organigramm). Das betrifft Stellen, nicht Personen. Schlüssel sind die Stellen-IDs.
+ * der Stellen nach den Mengen Verbleib (einschließlich der TSA-Kapazität), Übergang und Abbau wie bei der Ableitung des SOLL
+ * (`applyTomToSoll`: besetzte vor vakanten, dann die Reihenfolge im Organigramm). Das betrifft Stellen, nicht Personen.
+ * Schlüssel sind die Stellen-IDs.
  */
 export function capabilityPositionSets(
   ist: OrgTree,
@@ -321,7 +367,7 @@ export function capabilityPositionSets(
   const cutIds = new Set<string>()
   for (const capability of capabilities) {
     const positions = positionsOf(capability, nodes, claimed)
-    const { transfer, cut } = allocate(positions, capability.sollKeepFte, capability.sollTransferFte)
+    const { transfer, cut } = allocate(positions, keepAndTsaFte(capability), capability.sollTransferFte)
     for (const node of transfer) transferIds.add(node.id)
     for (const node of cut) cutIds.add(node.id)
   }
@@ -331,16 +377,25 @@ export function capabilityPositionSets(
 // ---------------------------------------------------------------------------------------------------------------------
 // FTE-Bilanz
 
-/** IST-FTE abzüglich Verbleib, Übergang und Abbau: 0 = vollständig zugeordnet, > 0 offen, < 0 mehr als vorhanden. */
+/**
+ * IST-FTE abzüglich Verbleib, TSA, Übergang und Abbau: 0 = vollständig zugeordnet, > 0 offen, < 0 mehr als vorhanden. Ein
+ * Aufbau (`sollNewFte`) ist neue Kapazität und gehört nicht zur Bilanz des IST.
+ */
 export function capabilityDifference(capability: TomCapability): number {
-  return sumFte([capability.istFte, -capability.sollKeepFte, -capability.sollTransferFte, -capability.sollCutFte])
+  return sumFte([
+    capability.istFte,
+    -capability.sollKeepFte,
+    -tsaFteOf(capability),
+    -capability.sollTransferFte,
+    -capability.sollCutFte,
+  ])
 }
 
 export type CapabilityStatus = 'balanced' | 'transfer' | 'cut' | 'mismatch'
 
 /**
- * Stand der Planung eines Funktionsblocks für die Anzeige: unstimmige Summe, Abbau, Übergang oder ausgeglichen; ein
- * geplanter Aufbau steht dahinter. Der Text steht in der Sprache `locale` der Oberfläche.
+ * Stand der Planung eines Funktionsblocks für die Anzeige: unstimmige Summe, Abbau, Übergang oder ausgeglichen; die für das
+ * TSA gebundene Kapazität und ein geplanter Aufbau stehen dahinter. Der Text steht in der Sprache `locale` der Oberfläche.
  */
 export function capabilityBalance(
   capability: TomCapability,
@@ -349,25 +404,29 @@ export function capabilityBalance(
   const texts = TEXTS[locale].balance
   const fteText = (value: number) => formatFteFor(value, locale)
   const difference = capabilityDifference(capability)
-  const withGrowth = (label: string) =>
-    capability.sollNewFte > 0 ? `${label} ${texts.growth(fteText(capability.sollNewFte))}` : label
+  const tsaFte = tsaFteOf(capability)
+  const withExtras = (label: string) => {
+    const withTsa = tsaFte > 0 ? `${label} ${texts.tsa(fteText(tsaFte))}` : label
+    return capability.sollNewFte > 0 ? `${withTsa} ${texts.growth(fteText(capability.sollNewFte))}` : withTsa
+  }
   if (difference !== 0) {
     const amount = fteText(Math.abs(difference))
     const label = difference > 0 ? texts.mismatchOpen(amount) : texts.mismatchExcess(amount)
-    return { status: 'mismatch', label: withGrowth(label) }
+    return { status: 'mismatch', label: withExtras(label) }
   }
   if (capability.sollCutFte > 0) {
-    return { status: 'cut', label: withGrowth(texts.cut(fteText(capability.sollCutFte))) }
+    return { status: 'cut', label: withExtras(texts.cut(fteText(capability.sollCutFte))) }
   }
   if (capability.sollTransferFte > 0) {
-    return { status: 'transfer', label: withGrowth(texts.transfer(fteText(capability.sollTransferFte))) }
+    return { status: 'transfer', label: withExtras(texts.transfer(fteText(capability.sollTransferFte))) }
   }
-  return { status: 'balanced', label: withGrowth(texts.balanced) }
+  return { status: 'balanced', label: withExtras(texts.balanced) }
 }
 
 /**
  * FTE-Bilanz über alle Funktionsblöcke, einschließlich des Alarms zu Betriebsänderung und Sozialplan. Mit `heads` (siehe
- * `capabilityHeads`) enthält sie auch die Köpfe, die das Arbeitsrecht zählt.
+ * `capabilityHeads`) enthält sie auch die Köpfe, die das Arbeitsrecht zählt. Das Stellenvolumen der Bank SE im SOLL
+ * (`sollFte`) umfasst Verbleib, die für das TSA gebundene Kapazität (`tsaFte`, nur gesetzt, wenn es TSA gibt) und den Aufbau.
  */
 export function summarizeTom(
   capabilities: readonly TomCapability[],
@@ -376,15 +435,17 @@ export function summarizeTom(
   const total = (pick: (capability: TomCapability) => number) => sumFte(capabilities.map(pick))
   const istFte = total((capability) => capability.istFte)
   const keepFte = total((capability) => capability.sollKeepFte)
+  const tsaFte = total(tsaFteOf)
   const transferFte = total((capability) => capability.sollTransferFte)
   const cutFte = total((capability) => capability.sollCutFte)
   const newFte = total((capability) => capability.sollNewFte)
-  const sollFte = sumFte([keepFte, newFte])
+  const sollFte = sumFte([keepFte, tsaFte, newFte])
   const headsOf = (pick: (heads: CapabilityHeads) => number) =>
     capabilities.reduce((sum, capability) => sum + (heads?.get(capability.id) ? pick(heads.get(capability.id)!) : 0), 0)
   return {
     istFte,
     keepFte,
+    ...(tsaFte > 0 ? { tsaFte } : {}),
     transferFte,
     cutFte,
     newFte,
@@ -435,14 +496,22 @@ export function tomAlert(
   if (!summary.socialPlanAlert) return null
   const texts = TEXTS[locale].alert
   const fteText = (value: number) => formatFteFor(value, locale)
+  const tsaFte = summary.tsaFte ?? 0
   const open =
     summary.differenceFte === 0
       ? ''
       : summary.differenceFte > 0
         ? texts.unassigned(fteText(summary.differenceFte))
         : texts.overAssigned(fteText(-summary.differenceFte))
+  // Der Verbleib in der Bank SE umfasst auch die für das TSA gebundene Kapazität; der Zusatz nennt ihren befristeten Anteil.
   const detail = [
-    texts.detail(fteText(summary.istFte), fteText(summary.keepFte), fteText(summary.cutFte), fteText(summary.transferFte)),
+    texts.detail(
+      fteText(summary.istFte),
+      fteText(sumFte([summary.keepFte, tsaFte])),
+      fteText(summary.cutFte),
+      fteText(summary.transferFte),
+    ),
+    tsaFte > 0 ? texts.tsa(fteText(tsaFte)) : '',
     open,
     headsNote(summary, locale),
   ]
@@ -496,13 +565,14 @@ export function tomPreserveWarning(locale: Locale = 'de'): string {
 /**
  * Verändert die Planung den Funktionsblock? Ja, sobald Abbau oder Übergang vorgesehen sind oder weniger Volumen in der
  * Bank SE verbleibt, als im IST vorhanden ist: Der Block wird verkleinert, geteilt oder geht über. Voller Verbleib lässt
- * die Personen des Blocks unberührt, auch bei zusätzlichem Aufbau (neue Stellen).
+ * die Personen des Blocks unberührt, auch bei zusätzlichem Aufbau (neue Stellen). Die für das TSA gebundene Kapazität zählt
+ * zum Verbleib: Ihre Personen bleiben auf ihren Stellen, ein Block aus Verbleib und TSA ohne Übergang und Abbau ist unverändert.
  */
 export function isCapabilityChanged(capability: TomCapability): boolean {
   return (
     capability.sollCutFte > 0 ||
     capability.sollTransferFte > 0 ||
-    roundFte(capability.sollKeepFte) < roundFte(capability.istFte)
+    roundFte(keepAndTsaFte(capability)) < roundFte(capability.istFte)
   )
 }
 
@@ -515,6 +585,8 @@ export interface TomApplyOptions {
    * gespeichert werden (die Hinweise der Personen im Pool), bleiben in jeder Sprache deutsch.
    */
   locale?: Locale
+  /** Standard-Laufzeit des TSA in Monaten für Funktionsblöcke ohne eigene Laufzeit (Parameter des Szenarios); Standard 36. Sie steht nur im Hinweis zum TSA. */
+  tsaMonths?: number
 }
 
 export interface TomApplyResult {
@@ -592,10 +664,12 @@ function idGenerator(ist: OrgTree): () => string {
   }
 }
 
-/** Planänderung eines Funktionsblocks in Worten, z. B. „Verbleib 3,0 von 4,0 FTE, Abbau 1,0 FTE“. */
+/** Planänderung eines Funktionsblocks in Worten, z. B. „Verbleib 3,0 von 4,0 FTE, Abbau 1,0 FTE“; ein TSA nur, wenn es eins gibt. */
 function describePlan(capability: TomCapability): string {
+  const tsaFte = tsaFteOf(capability)
   return [
     `Verbleib ${formatFte(capability.sollKeepFte)} von ${formatFte(capability.istFte)} FTE`,
+    tsaFte > 0 ? `TSA ${formatFte(tsaFte)} FTE` : '',
     capability.sollTransferFte > 0 ? `Übergang § 613a ${formatFte(capability.sollTransferFte)} FTE` : '',
     capability.sollCutFte > 0 ? `Abbau ${formatFte(capability.sollCutFte)} FTE` : '',
   ]
@@ -621,6 +695,10 @@ function describePlan(capability: TomCapability): string {
  * Personen, deren Stelle entfällt, kommen mit einem Hinweis in den Pool. Nur bei `preserve` ist, wer im
  * Betriebsübergang übergeht, als Übergang gekennzeichnet und zählt nicht als Verbleibsanfrage. Keine Person geht
  * verloren.
+ *
+ * Die für das TSA gebundene Kapazität (`tsaFte`) zählt bei allen Zuordnungen und Vakanzen wie der Verbleib. Ein Hinweis je
+ * Block nennt, dass sie nur bis zum Ende der TSA-Laufzeit gebunden ist (`TomApplyOptions.tsaMonths` ist die Standard-Laufzeit
+ * des Szenarios).
  */
 export function applyTomToSoll(
   ist: OrgTree,
@@ -670,7 +748,7 @@ export function applyTomToSoll(
     const rasa = neutral || (options.mode === 'tabulaRasa' && !(leaders && keepLeaders))
     const { keep, transfer, cut } = untouched
       ? { keep: positions, transfer: [], cut: [] }
-      : allocate(positions, capability.sollKeepFte, capability.sollTransferFte)
+      : allocate(positions, keepAndTsaFte(capability), capability.sollTransferFte)
     const pooledInBlock: PoolPerson[] = []
     const pool = (node: EmployeeNode, note: string, isTransfer = false) => {
       for (const occupant of getNodeOccupants(node)) {
@@ -722,12 +800,23 @@ export function applyTomToSoll(
     }
 
     const seats = sumFte(keep.map(positionCapacityOf))
-    const wanted = sumFte([capability.sollKeepFte, capability.sollNewFte])
+    const tsaFte = tsaFteOf(capability)
+    const keepTsa = keepAndTsaFte(capability)
+    const wanted = sumFte([keepTsa, capability.sollNewFte])
     // Ein unveränderter Block rundet nichts: Seine Stellen bleiben alle bestehen.
-    if (!untouched && roundFte(seats - capability.sollKeepFte) > 0) {
-      notes.push(texts.notes.rounded(capability.name, fteText(seats), fteText(capability.sollKeepFte)))
+    if (!untouched && roundFte(seats - keepTsa) > 0) {
+      notes.push(
+        tsaFte > 0
+          ? texts.notes.roundedTsa(capability.name, fteText(seats), fteText(keepTsa))
+          : texts.notes.rounded(capability.name, fteText(seats), fteText(capability.sollKeepFte)),
+      )
     }
     if (roundFte(wanted - seats) > 0) additions.push({ capability, fte: roundFte(wanted - seats) })
+    // Die für das TSA gebundene Kapazität ist nur bis zum Ende der Laufzeit gebunden.
+    if (tsaFte > 0) {
+      const months = tsaMonthsOf(capability, options.tsaMonths)
+      notes.push(texts.notes.tsaBound(capability.name, fteText(tsaFte), String(months)))
+    }
   }
 
   if (options.mode === 'affectedToPool' && capabilities.length > 0) {

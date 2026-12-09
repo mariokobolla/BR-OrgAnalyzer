@@ -182,6 +182,7 @@ export const fr: SlideTexts = {
     governance: (notes: string, warnings: string, seeSection: string) => `${notes}${warnings} – ${seeSection}`,
     governanceWarnings: (warnings: string) => ` (dont ${warnings})`,
     tomKeep: (fte: string) => `Maintien chez Bank SE ${fte}`,
+    tomTsa: (fte: string) => `ETP TSA ${fte}`,
     tomTransfer: (fte: string) => `Transfert § 613a ${fte}`,
     tomCut: (fte: string) => `Réduction ${fte}`,
     tomBuild: (fte: string) => `Création ${fte}`,
@@ -204,6 +205,7 @@ export const fr: SlideTexts = {
       rationale: 'Justification',
     },
     total: 'Total',
+    tsaColumn: 'ETP TSA',
     noticeTitle: 'Remarque sur le bilan',
     unbalanced: (names: string) => `Non équilibré\u00A0: ${names}.`,
     alertTitle:
@@ -212,6 +214,8 @@ export const fr: SlideTexts = {
       `Aux ${istFte} ETP actuels ne correspondent que ${keepFte} ETP maintenus chez Bank SE ` +
       `(${cutFte} réduction, ${transferFte} transfert § 613a). ` +
       'Une procédure de candidature imposée ne remplace pas la sélection sociale (§ 1 al. 3 KSchG).',
+    alertTsa: (fte: string) =>
+      ` Sur les ETP maintenus, ${fte} ETP ne sont mobilisés que temporairement pour le TSA\u00A0; à son terme, le besoin disparaît (capacité résiduelle, «\u00A0stranded capacity\u00A0»).`,
     alertUnassigned: (fte: string) => ` Non encore affectés à une cible\u00A0: ${fte} ETP.`,
     alertOverAssigned: (fte: string) => ` Plus d’ETP affectés qu’il n’en existe dans la situation actuelle\u00A0: ${fte} ETP.`,
     alertHeads: (parts: string) =>

@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import type { OrgTree, PoolPerson, TomCapability } from '../types.ts'
+import type { OrgTree, PoolPerson, RestructuringScenario, TomCapability } from '../types.ts'
 import { SAMPLE_HYBRID_BANK } from '../sampleData.ts'
 import { analyzeDiff, checkContinuedEmployment, countStaffReduction, isVacant } from './betrvg.ts'
 import {
   acceptSuggestion,
+  addScenario,
   adoptSollAsIst,
   applyMerge,
   applyTom,
@@ -15,20 +16,29 @@ import {
   editIst,
   editSoll,
   editTom,
+  editUnitTags,
+  ensureScenarios,
   mergeBaseline,
   movePoolPerson,
   objectTransfer,
+  recordDeparture,
   redoBoard,
   releaseSollPerson,
+  removeDeparture,
+  removeScenario,
   replaceSoll,
   sameTree,
   setPoolConsent,
   setPoolTarget,
+  switchScenario,
   undoBoard,
+  updateDeparture,
+  updateScenario,
   type Board,
 } from './board.ts'
 import { NO_DECISIONS, withDecision, type DecisionMap } from './decisions.ts'
 import { exportToMeetingMarkdown, importFromMeetingMarkdown } from './markdownExport.ts'
+import { setUnitTags } from './perimeter.ts'
 import { parseQuickInput } from './quickInput.ts'
 import { flattenTree } from './tree.ts'
 import { addNode, fillVacancy, moveNode, removeNode, updateNode, type NodeAttributes } from './treeEdit.ts'
@@ -913,5 +923,492 @@ describe('Beschlüsse zu den § 99-Maßnahmen im Board', () => {
       tom: decided.tom,
     })
     expect(merged.decisions).toEqual({ K1: { status: 'approved' } })
+  })
+})
+
+describe('Szenarien im Board: mehrere TOM-Varianten mit Rückgängig', () => {
+  const { ist, tom } = SAMPLE_HYBRID_BANK
+  const TODAY = '2026-12-08'
+  const withTom = () => createBoard(ist, ist, [], tom)
+  const setCut = (value: number, id = 'CAP02') => (list: readonly TomCapability[]) =>
+    list.map((capability) => (capability.id === id ? { ...capability, sollCutFte: value } : capability))
+  /** Management-Plan (angelegt) und Gegenentwurf (aktiv, Kopie) */
+  const withTwo = () => addScenario(withTom(), {}, TODAY)
+  const activeOf = (board: Board) => board.scenarios?.find((scenario) => scenario.id === board.activeScenarioId)
+  /** Die Regel: Das aktive Szenario hat das TOM des Boards (dieselbe Liste). */
+  const consistent = (board: Board) => activeOf(board)?.tom === board.tom
+  const named = (id: string, list: readonly TomCapability[]): RestructuringScenario => ({
+    id,
+    name: id,
+    description: '',
+    author: 'management',
+    tom: [...list],
+    parameters: { tsaMonths: 36, targetTransferRatio: 0 },
+    createdAt: TODAY,
+  })
+
+  it('lässt Boards ohne Szenarien, Einheiten-Angaben und Ausscheiden so, wie sie waren', () => {
+    const board = createBoard(IST)
+    expect(Object.keys(board).sort()).toEqual(['future', 'ist', 'past', 'soll', 'sollPool', 'tom'])
+    expect(createBoard(IST, IST, [], [], undefined, { scenarios: [], unitTags: {}, departures: [] })).toStrictEqual(board)
+
+    const edited = editTom(withTom(), setCut(2))
+    for (const key of ['scenarios', 'activeScenarioId', 'unitTags', 'departures']) {
+      expect(edited).not.toHaveProperty(key)
+      expect(undoBoard(edited)).not.toHaveProperty(key)
+    }
+  })
+
+  it('legt mit ensureScenarios aus dem TOM den Management-Plan an: ein Schritt, der TOM-Liste geteilt, danach unverändert', () => {
+    const board = ensureScenarios(withTom(), TODAY)
+    expect(board.scenarios).toEqual([
+      {
+        id: 'mgmt_proposal',
+        name: 'Management-Plan',
+        description: '',
+        author: 'management',
+        tom,
+        parameters: { tsaMonths: 36, targetTransferRatio: 0 },
+        createdAt: TODAY,
+      },
+    ])
+    expect(board.activeScenarioId).toBe('mgmt_proposal')
+    expect(board.tom).toBe(tom)
+    expect(consistent(board)).toBe(true)
+    expect(board.past).toHaveLength(1)
+    expect(ensureScenarios(board, TODAY)).toBe(board)
+    expect(ensureScenarios(withTom(), TODAY, 'en').scenarios?.[0].name).toBe('Management plan')
+
+    const undone = undoBoard(board)
+    expect(undone).not.toHaveProperty('scenarios')
+    expect(undone).not.toHaveProperty('activeScenarioId')
+    expect(redoBoard(undone).scenarios).toBe(board.scenarios)
+  })
+
+  it('legt mit addScenario eine Kopie des aktiven TOM an, macht sie aktiv und fasst das Anlegen zu einem Schritt zusammen', () => {
+    const board = withTwo()
+    expect(board.scenarios?.map((scenario) => [scenario.id, scenario.name, scenario.author])).toEqual([
+      ['mgmt_proposal', 'Management-Plan', 'management'],
+      ['br_alternative', 'BR-Gegenentwurf', 'works_council'],
+    ])
+    expect(board.activeScenarioId).toBe('br_alternative')
+    expect(board.scenarios?.[1]).toMatchObject({ description: '', createdAt: TODAY, parameters: { tsaMonths: 36, targetTransferRatio: 0 } })
+    // Anlegen mit dem Management-Plan: ein einziger Schritt, danach ist alles wie zu Beginn.
+    expect(board.past).toHaveLength(1)
+    expect(undoBoard(board)).not.toHaveProperty('scenarios')
+    expect(undoBoard(board).tom).toBe(tom)
+    // SOLL und Pool bleiben unberührt
+    expect(board.soll).toBe(ist)
+    expect(consistent(board)).toBe(true)
+    expect(board.scenarios?.[0].tom).toBe(tom)
+  })
+
+  it('kopiert das TOM tief: Kopie und Original sind unabhängig, auch bei Änderungen an den Funktionsblöcken selbst', () => {
+    const board = withTwo()
+    expect(board.tom).toEqual(tom)
+    expect(board.tom).not.toBe(tom)
+    expect(board.tom[0]).not.toBe(tom[0])
+    expect(board.tom[0].sourceNodeIds).not.toBe(tom[0].sourceNodeIds)
+
+    board.tom[0].sourceNodeIds.push('ZV99')
+    expect(tom[0].sourceNodeIds).not.toContain('ZV99')
+
+    // Eine Änderung am aktiven TOM lässt das des Management-Plans stehen und führt nur das aktive Szenario mit.
+    const edited = editTom(board, setCut(2))
+    expect(edited.scenarios?.[0].tom).toBe(tom)
+    expect(consistent(edited)).toBe(true)
+    expect(edited.scenarios?.[1].tom[1].sollCutFte).toBe(2)
+  })
+
+  it('vergibt Kennungen und Namen fortlaufend, übernimmt Angaben und kopiert wahlweise ein anderes Szenario', () => {
+    const edited = editTom(withTwo(), setCut(2))
+
+    // Kopie des Management-Plans statt des aktiven Szenarios, mit eigenen Angaben
+    const copy = addScenario(
+      edited,
+      { author: 'management', copyFromId: 'mgmt_proposal', name: '  Optimiert  ', description: 'Nach Ausschreibung', parameters: { tsaMonths: 24, targetTransferRatio: 0.3 } },
+      TODAY,
+    )
+    expect(copy.scenarios?.map((scenario) => scenario.id)).toEqual(['mgmt_proposal', 'br_alternative', 'mgmt_proposal_2'])
+    expect(copy.scenarios?.[2]).toMatchObject({
+      name: 'Optimiert',
+      description: 'Nach Ausschreibung',
+      author: 'management',
+      parameters: { tsaMonths: 24, targetTransferRatio: 0.3 },
+    })
+    expect(copy.tom).toEqual(tom)
+    expect(copy.past).toHaveLength(edited.past.length + 1)
+
+    // Ohne Namen: der Vorschlag, bei Wiederholung mit Zahl; ohne Angabe die Parameter des kopierten Szenarios, ungültige zählen nicht
+    const tuned = updateScenario(copy, 'mgmt_proposal_2', { parameters: { tsaMonths: 18 } })
+    const again = addScenario(tuned, { author: 'works_council', parameters: { tsaMonths: 0, targetTransferRatio: 2 } }, TODAY)
+    expect(again.scenarios?.at(-1)).toMatchObject({ id: 'br_alternative_2', name: 'BR-Gegenentwurf 2', parameters: { tsaMonths: 18, targetTransferRatio: 0.3 } })
+    expect(addScenario(again, { author: 'management' }, TODAY).scenarios?.at(-1)).toMatchObject({ id: 'mgmt_proposal_3', name: 'Management-Plan 2' })
+
+    // Sprache beim Anlegen; unbekannte Kopiervorlage: keine Änderung (auch kein Management-Plan als Nebenwirkung)
+    expect(addScenario(withTom(), {}, TODAY, 'fr').scenarios?.map((scenario) => scenario.name)).toEqual(['Plan de la direction', 'Contre-proposition du comité d’entreprise'])
+    const plain = withTom()
+    expect(addScenario(plain, { copyFromId: 'unbekannt' }, TODAY)).toBe(plain)
+    expect(addScenario(edited, { copyFromId: 'unbekannt' }, TODAY)).toBe(edited)
+  })
+
+  it('führt das aktive Szenario bei jeder Änderung des TOM mit: editTom (auch zusammengefasst), applyMerge und Rückgängig', () => {
+    let board = withTwo()
+    board = editTom(board, setCut(2))
+    expect(consistent(board)).toBe(true)
+    expect(board.scenarios?.[0].tom).toBe(tom)
+
+    for (const value of [1, 1.5, 1.25]) board = editTom(board, setCut(value), 'CAP02:sollCutFte')
+    expect(consistent(board)).toBe(true)
+    expect(activeOf(board)?.tom[1].sollCutFte).toBe(1.25)
+    // Drei Schritte: Anlegen des Gegenentwurfs, die einzelne Änderung und die zusammengefassten Eingaben.
+    expect(board.past).toHaveLength(3)
+
+    const merged = applyMerge(board, { ist: board.ist, soll: board.soll, sollPool: board.sollPool, tom: setCut(3)(board.tom) })
+    expect(merged.tom[1].sollCutFte).toBe(3)
+    expect(consistent(merged)).toBe(true)
+    expect(merged.scenarios?.[0].tom).toBe(tom)
+
+    // „Rückgängig“ und „Wiederholen“ stellen jeweils einen stimmigen Stand wieder her.
+    const undone = undoBoard(merged)
+    expect(undone.tom).toBe(board.tom)
+    expect(consistent(undone)).toBe(true)
+    expect(consistent(redoBoard(undone))).toBe(true)
+    expect(redoBoard(undone).tom[1].sollCutFte).toBe(3)
+
+    // Ableiten des SOLL ändert das TOM nicht: Die Szenarien bleiben, wie sie sind.
+    const applied = applyTom(board, { mode: 'preserve' }).board
+    expect(applied.scenarios).toBe(board.scenarios)
+    expect(applied.tom).toBe(board.tom)
+  })
+
+  it('wechselt mit switchScenario das TOM des Boards in einem Schritt; das SOLL bleibt, Rückgängig und Wiederholen kehren zurück', () => {
+    const edited = editTom(withTwo(), setCut(2))
+    const switched = switchScenario(edited, 'mgmt_proposal')
+    expect(switched.activeScenarioId).toBe('mgmt_proposal')
+    expect(switched.tom).toBe(tom)
+    expect(switched.soll).toBe(edited.soll)
+    expect(switched.past).toHaveLength(edited.past.length + 1)
+    expect(consistent(switched)).toBe(true)
+
+    const back = undoBoard(switched)
+    expect(back.activeScenarioId).toBe('br_alternative')
+    expect(back.tom).toBe(edited.tom)
+    const forward = redoBoard(back)
+    expect(forward.activeScenarioId).toBe('mgmt_proposal')
+    expect(forward.tom).toBe(tom)
+
+    // Nach dem Wechsel ändert eine Änderung am TOM nur das nun aktive Szenario.
+    const changed = editTom(switched, setCut(1))
+    expect(changed.scenarios?.[1].tom).toBe(edited.tom)
+    expect(changed.scenarios?.[0].tom).toBe(changed.tom)
+
+    expect(switchScenario(switched, 'mgmt_proposal')).toBe(switched)
+    expect(switchScenario(switched, 'unbekannt')).toBe(switched)
+    const plain = withTom()
+    expect(switchScenario(plain, 'mgmt_proposal')).toBe(plain)
+  })
+
+  it('ändert mit updateScenario Name, Beschreibung, Urheber und Parameter und prüft die Parameter', () => {
+    const board = withTwo()
+    const updated = updateScenario(board, 'br_alternative', {
+      name: 'Gegenentwurf V2',
+      description: 'Mit längerem TSA',
+      author: 'management',
+      parameters: { tsaMonths: 24, targetTransferRatio: 0.4 },
+    })
+    expect(updated.scenarios?.[1]).toMatchObject({
+      id: 'br_alternative',
+      name: 'Gegenentwurf V2',
+      description: 'Mit längerem TSA',
+      author: 'management',
+      parameters: { tsaMonths: 24, targetTransferRatio: 0.4 },
+      createdAt: TODAY,
+    })
+    expect(updated.tom).toBe(board.tom)
+    expect(updated.past).toHaveLength(board.past.length + 1)
+    expect(undoBoard(updated).scenarios).toBe(board.scenarios)
+
+    // Ungültige Angaben zählen nicht: ganze Monate von 1 bis 120, Zielquote von 0 bis 1
+    for (const parameters of [
+      { tsaMonths: 0 },
+      { tsaMonths: 121 },
+      { tsaMonths: 36.5 },
+      { tsaMonths: Number.NaN },
+      { tsaMonths: '24' as unknown as number },
+      { targetTransferRatio: -0.1 },
+      { targetTransferRatio: 1.1 },
+      { targetTransferRatio: Number.NaN },
+    ]) {
+      expect(updateScenario(board, 'br_alternative', { parameters })).toBe(board)
+    }
+    expect(updateScenario(board, 'br_alternative', { author: 'unbekannt' as unknown as 'management' })).toBe(board)
+    // Die Grenzen gelten, und eine gültige Angabe wird auch neben einer ungültigen übernommen.
+    expect(updateScenario(board, 'br_alternative', { parameters: { tsaMonths: 1, targetTransferRatio: 0 } })).not.toBe(board)
+    expect(updateScenario(board, 'br_alternative', { parameters: { tsaMonths: 120, targetTransferRatio: 1 } }).scenarios?.[1].parameters).toEqual({ tsaMonths: 120, targetTransferRatio: 1 })
+    expect(updateScenario(board, 'br_alternative', { name: 'Neu', parameters: { tsaMonths: 0 } }).scenarios?.[1]).toMatchObject({ name: 'Neu', parameters: { tsaMonths: 36 } })
+
+    // Keine Änderung, unbekanntes Szenario
+    expect(updateScenario(board, 'br_alternative', {})).toBe(board)
+    expect(updateScenario(board, 'br_alternative', { name: 'BR-Gegenentwurf', parameters: { tsaMonths: 36 } })).toBe(board)
+    expect(updateScenario(board, 'unbekannt', { name: 'X' })).toBe(board)
+    const plain = withTom()
+    expect(updateScenario(plain, 'mgmt_proposal', { name: 'X' })).toBe(plain)
+  })
+
+  it('fasst die Eingabe eines Namens (gleicher Schlüssel) zu einem Schritt zusammen und lässt Leerzeichen am Rand stehen', () => {
+    const board = withTwo()
+    let typed = board
+    for (const name of ['B', 'BR', 'BR ', 'BR Plan']) typed = updateScenario(typed, 'br_alternative', { name }, 'br_alternative:name')
+    expect(typed.scenarios?.[1].name).toBe('BR Plan')
+    expect(typed.past).toHaveLength(board.past.length + 1)
+    expect(undoBoard(typed).scenarios).toBe(board.scenarios)
+    expect(updateScenario(typed, 'br_alternative', { name: 'BR ' }, 'br_alternative:name').scenarios?.[1].name).toBe('BR ')
+
+    // Ein anderes Feld ist ein eigener Schritt.
+    expect(updateScenario(typed, 'br_alternative', { description: 'x' }, 'br_alternative:description').past).toHaveLength(typed.past.length + 1)
+  })
+
+  it('löscht mit removeScenario nie das letzte; beim Löschen des aktiven wird das erste verbleibende aktiv', () => {
+    const only = ensureScenarios(withTom(), TODAY)
+    expect(removeScenario(only, 'mgmt_proposal')).toBe(only)
+    const plain = withTom()
+    expect(removeScenario(plain, 'mgmt_proposal')).toBe(plain)
+
+    const three = addScenario(addScenario(withTom(), {}, TODAY), { author: 'management' }, TODAY)
+    expect(three.scenarios?.map((scenario) => scenario.id)).toEqual(['mgmt_proposal', 'br_alternative', 'mgmt_proposal_2'])
+    expect(removeScenario(three, 'unbekannt')).toBe(three)
+
+    // Ein nicht aktives Szenario: Das aktive und das TOM bleiben.
+    const withoutFirst = removeScenario(three, 'mgmt_proposal')
+    expect(withoutFirst.scenarios?.map((scenario) => scenario.id)).toEqual(['br_alternative', 'mgmt_proposal_2'])
+    expect(withoutFirst.activeScenarioId).toBe('mgmt_proposal_2')
+    expect(withoutFirst.tom).toBe(three.tom)
+
+    // Das aktive: Das erste verbleibende wird aktiv, sein TOM ist das des Boards; das SOLL bleibt.
+    const edited = editTom(three, setCut(2))
+    const removed = removeScenario(edited, 'mgmt_proposal_2')
+    expect(removed.scenarios?.map((scenario) => scenario.id)).toEqual(['mgmt_proposal', 'br_alternative'])
+    expect(removed.activeScenarioId).toBe('mgmt_proposal')
+    expect(removed.tom).toBe(tom)
+    expect(removed.soll).toBe(edited.soll)
+    expect(consistent(removed)).toBe(true)
+
+    const restored = undoBoard(removed)
+    expect(restored.scenarios).toBe(edited.scenarios)
+    expect(restored.activeScenarioId).toBe('mgmt_proposal_2')
+    expect(restored.tom).toBe(edited.tom)
+  })
+
+  it('gibt beim Ableiten des SOLL die Standard-Laufzeit des aktiven Szenarios an die Hinweise zum TSA weiter', () => {
+    const tsaTom = tom.map((capability) => (capability.id === 'CAP02' ? { ...capability, sollKeepFte: 2, tsaFte: 1 } : capability))
+    const bound = (board: Board, extra: { tsaMonths?: number } = {}) =>
+      applyTom(board, { mode: 'preserve', ...extra }).result.notes.find((note) => note.includes('bis Monat'))
+
+    const plain = createBoard(ist, ist, [], tsaTom)
+    expect(bound(plain)).toContain('(bis Monat 36)')
+
+    const scenario = updateScenario(ensureScenarios(plain, TODAY), 'mgmt_proposal', { parameters: { tsaMonths: 24 } })
+    expect(bound(scenario)).toContain('(bis Monat 24)')
+    // Eine ausdrückliche Angabe geht vor; eine eigene Laufzeit des Funktionsblocks gilt in jedem Fall.
+    expect(bound(scenario, { tsaMonths: 18 })).toContain('(bis Monat 18)')
+    const own = editTom(scenario, (list) => list.map((capability) => (capability.id === 'CAP02' ? { ...capability, tsaDurationMonths: 12 } : capability)))
+    expect(bound(own)).toContain('(bis Monat 12)')
+    // Das Board nach dem Ableiten hat dasselbe TOM und dieselben Szenarien.
+    const applied = applyTom(scenario, { mode: 'preserve' }).board
+    expect(applied.scenarios).toBe(scenario.scenarios)
+  })
+
+  it('legt ein Board mit Szenarien stimmig an: Das TOM des Boards gilt, das aktive Szenario wird bestimmt, leere Angaben entfallen', () => {
+    const first = named('mgmt_proposal', tom)
+    const second = named('br_alternative', tom.map((capability) => ({ ...capability, sollKeepFte: 0 })))
+    const create = (extras: Parameters<typeof createBoard>[5]) => createBoard(ist, ist, [], tom, undefined, extras)
+
+    // Bekanntes aktives Szenario: Es übernimmt das TOM des Boards, das andere bleibt dasselbe Objekt.
+    const known = create({ scenarios: [first, second], activeScenarioId: 'br_alternative' })
+    expect(known.activeScenarioId).toBe('br_alternative')
+    expect(known.tom).toBe(tom)
+    expect(known.scenarios?.[1].tom).toBe(tom)
+    expect(known.scenarios?.[0]).toBe(first)
+    expect(second.tom).not.toBe(tom)
+
+    // Fehlt die Angabe oder ist sie unbekannt: das Szenario mit dem TOM des Boards, sonst das erste.
+    expect(create({ scenarios: [second, first] }).activeScenarioId).toBe('mgmt_proposal')
+    expect(create({ scenarios: [second, first], activeScenarioId: 'unbekannt' }).activeScenarioId).toBe('mgmt_proposal')
+    const none = create({ scenarios: [second, { ...first, tom: [] }] })
+    expect(none.activeScenarioId).toBe('br_alternative')
+    expect(consistent(none)).toBe(true)
+
+    // Einheiten-Angaben und Ausscheiden stehen nur, wenn es welche gibt.
+    const tags = { P001: { perimeter: 'carveout' as const } }
+    const departure = { oldNodeId: 'P003', name: 'Carla', reason: 'retirement' as const }
+    const full = create({ unitTags: tags, departures: [departure] })
+    expect(full.unitTags).toBe(tags)
+    expect(full.departures).toEqual([departure])
+    expect(full).not.toHaveProperty('scenarios')
+    expect(create({ activeScenarioId: 'mgmt_proposal' })).not.toHaveProperty('activeScenarioId')
+  })
+})
+
+describe('Einheiten-Angaben und Ausscheiden im Board', () => {
+  const TAGS = (board: Board) => board.unitTags
+  const tag = (board: Board, ids: string[], patch: Parameters<typeof setUnitTags>[2], key?: string) =>
+    editUnitTags(board, (tags) => setUnitTags(tags, ids, patch), key)
+  const poolPerson = (change: Partial<PoolPerson> = {}): PoolPerson => ({
+    oldNodeId: 'P009',
+    name: 'Gerda Muster',
+    personnelNumber: 'b77',
+    oldTitle: 'Referent',
+    oldGrade: 9,
+    oldLocation: 'FRA',
+    oldDepartment: '',
+    isInternal: true,
+    ...change,
+  })
+
+  it('merkt Triage und Reifegrad als einen Schritt je Änderung und lässt das Board ohne Änderung stehen', () => {
+    const board = createBoard(IST)
+    const tagged = tag(board, ['P001'], { perimeter: 'carveout', stage: 2 })
+    expect(TAGS(tagged)).toEqual({ P001: { perimeter: 'carveout', stage: 2 } })
+    expect(tagged.past).toHaveLength(1)
+    expect(tagged.soll).toBe(IST)
+
+    // Gleicher Wert, gleiche Angaben in einer Kopie, leere Eingabe: kein Schritt für „Rückgängig“
+    expect(tag(tagged, ['P001'], { perimeter: 'carveout' })).toBe(tagged)
+    expect(editUnitTags(tagged, (tags) => ({ ...tags }))).toBe(tagged)
+    expect(editUnitTags(board, () => ({}))).toBe(board)
+    expect(tag(board, ['P001'], { perimeter: null })).toBe(board)
+
+    const undone = undoBoard(tagged)
+    expect(undone).not.toHaveProperty('unitTags')
+    expect(TAGS(redoBoard(undone))).toEqual({ P001: { perimeter: 'carveout', stage: 2 } })
+  })
+
+  it('entfernt den Schlüssel, wenn die letzte Angabe entfällt, und fasst gleiche Schlüssel zu einem Schritt zusammen', () => {
+    const tagged = tag(createBoard(IST), ['P001', 'P002'], { stage: 3 })
+    const cleared = tag(tagged, ['P001', 'P002'], { stage: null })
+    expect(cleared).not.toHaveProperty('unitTags')
+    expect(cleared.past).toHaveLength(2)
+    expect(TAGS(undoBoard(cleared))).toBe(TAGS(tagged))
+
+    let typed = createBoard(IST)
+    for (const stage of [1, 2, 3] as const) typed = tag(typed, ['P001'], { stage }, 'P001:stage')
+    expect(typed.past).toHaveLength(1)
+    expect(TAGS(typed)).toEqual({ P001: { stage: 3 } })
+  })
+
+  it('bereinigt die Angaben nicht von selbst: Sie überstehen Änderungen an IST und SOLL und gehören zum Rückgängig-Stand', () => {
+    const tagged = tag(createBoard(IST), ['P002'], { perimeter: 'hybrid' })
+    const withoutUnit = editIst(tagged, (current) => removeNode(current, 'P002')).board
+    expect(TAGS(withoutUnit)).toBe(TAGS(tagged))
+    expect(TAGS(editSoll(tagged, (soll) => updateNode(soll, 'P003', { grade: 10 })))).toBe(TAGS(tagged))
+    expect(TAGS(applyMerge(tagged, { ist: tagged.ist, soll: removeNode(tagged.soll, 'P005'), sollPool: [], tom: [] }))).toBe(TAGS(tagged))
+    expect(TAGS(undoBoard(withoutUnit))).toBe(TAGS(tagged))
+  })
+
+  const CARLA_RENTE = { oldNodeId: 'P003', name: 'Carla', personnelNumber: 'b3', fte: 0.6, reason: 'retirement' as const }
+
+  it('erfasst Ausscheiden je Person einmal: normalisiert, an gleicher Stelle ersetzt, ohne erkennbare Person oder mit unbekanntem Grund nicht', () => {
+    const board = createBoard(IST)
+    const recorded = recordDeparture(board, { ...CARLA_RENTE, name: '  Carla  ', personnelNumber: ' b3 ', fte: 1, note: '  zum 31.12.  ' })
+    expect(recorded.departures).toEqual([{ oldNodeId: 'P003', name: 'Carla', personnelNumber: 'b3', reason: 'retirement', note: 'zum 31.12.' }])
+    expect(recorded.past).toHaveLength(1)
+    expect(recorded.soll).toBe(IST)
+    expect(recordDeparture(recorded, { oldNodeId: 'P003', name: '  Carla  ', personnelNumber: 'b3', reason: 'retirement', note: 'zum 31.12.' })).toBe(recorded)
+
+    // Dieselbe Person (Personalnummer) erhält den neuen Eintrag an ihrer Stelle; eine andere kommt hinzu.
+    const replaced = recordDeparture(recorded, { ...CARLA_RENTE, name: 'Carla Neu', reason: 'termination_agreement' })
+    expect(replaced.departures).toEqual([{ oldNodeId: 'P003', name: 'Carla Neu', personnelNumber: 'b3', fte: 0.6, reason: 'termination_agreement' }])
+    expect(recordDeparture(replaced, { oldNodeId: 'P004', name: 'David', reason: 'resignation' }).departures).toHaveLength(2)
+
+    expect(recordDeparture(board, { oldNodeId: 'P003', name: '  ', reason: 'retirement' })).toBe(board)
+    expect(recordDeparture(board, { ...CARLA_RENTE, reason: 'unbekannt' as unknown as 'other' })).toBe(board)
+    // Nur die Personalnummer genügt.
+    expect(recordDeparture(board, { oldNodeId: '', name: '', personnelNumber: 'b9', reason: 'other' }).departures).toEqual([{ oldNodeId: '', name: '', personnelNumber: 'b9', reason: 'other' }])
+
+    expect(undoBoard(recorded)).not.toHaveProperty('departures')
+  })
+
+  it('ändert Einträge des Ausscheidens, fasst Eingaben zusammen, hält die Person erkennbar und entfernt Einträge', () => {
+    const board = recordDeparture(createBoard(IST), CARLA_RENTE)
+    const changed = updateDeparture(board, 0, { reason: 'partial_retirement', fte: 0.5, note: 'ab 01.03.' })
+    expect(changed.departures).toEqual([{ oldNodeId: 'P003', name: 'Carla', personnelNumber: 'b3', fte: 0.5, reason: 'partial_retirement', note: 'ab 01.03.' }])
+    expect(changed.past).toHaveLength(2)
+
+    // Optionale Angaben entfallen mit undefined bzw. leerem Text; Vollzeit ist keine Angabe
+    expect(updateDeparture(changed, 0, { fte: undefined, note: '' }).departures).toEqual([{ oldNodeId: 'P003', name: 'Carla', personnelNumber: 'b3', reason: 'partial_retirement' }])
+    expect(updateDeparture(changed, 0, { fte: 1 }).departures?.[0]).not.toHaveProperty('fte')
+
+    // Tippen: Eingaben mit demselben Schlüssel sind ein Schritt, Leerzeichen bleiben
+    let typed = board
+    for (const note of ['a', 'ab', 'ab ']) typed = updateDeparture(typed, 0, { note }, '0:note')
+    expect(typed.departures?.[0].note).toBe('ab ')
+    expect(typed.past).toHaveLength(2)
+
+    // Ohne Name und Personalnummer wäre die Person nicht mehr erkennbar: Die Änderung gilt insgesamt nicht.
+    expect(updateDeparture(board, 0, { name: '', personnelNumber: undefined, note: 'x' })).toBe(board)
+    expect(updateDeparture(board, 0, { name: '', note: 'x' }).departures?.[0]).toMatchObject({ name: '', personnelNumber: 'b3', note: 'x' })
+    expect(updateDeparture(board, 0, { reason: 'unbekannt' as unknown as 'other' })).toBe(board)
+    expect(updateDeparture(board, 0, { reason: 'retirement' })).toBe(board)
+    expect(updateDeparture(board, 1, { note: 'x' })).toBe(board)
+    expect(updateDeparture(board, -1, { note: 'x' })).toBe(board)
+    expect(updateDeparture(createBoard(IST), 0, { note: 'x' }).past).toHaveLength(0)
+
+    const two = recordDeparture(board, { oldNodeId: 'P004', name: 'David', reason: 'resignation' })
+    const removed = removeDeparture(two, 0)
+    expect(removed.departures).toEqual([{ oldNodeId: 'P004', name: 'David', reason: 'resignation' }])
+    expect(removeDeparture(removed, 0)).not.toHaveProperty('departures')
+    expect(removeDeparture(removed, 1)).toBe(removed)
+    expect(removeDeparture(createBoard(IST), 0).past).toHaveLength(0)
+    expect(undoBoard(removeDeparture(removed, 0)).departures).toEqual(removed.departures)
+  })
+
+  it('erfasst beim Entfernen aus dem Pool das Ausscheiden: ein Schritt für beides, mit Stelle, Name, Personalnummer und Stellenanteil', () => {
+    const base = editIst(createBoard(IST), (ist) =>
+      updateNode(ist, 'P003', {
+        occupants: [
+          { name: 'Carla', personnelNumber: 'b3', fte: 0.6, isInternal: true },
+          { name: 'Jonas Richter', personnelNumber: 'b11', fte: 0.4, isInternal: true },
+        ],
+      }),
+    ).board
+    const pooled = releaseSollPerson(base, 'P003', 'VACATE', 0)
+    expect(pooled.sollPool.map((person) => person.name)).toEqual(['Carla'])
+
+    const dismissed = dismissFromPool(pooled, 0)
+    expect(dismissed.sollPool).toEqual([])
+    expect(dismissed.departures).toEqual([{ oldNodeId: 'P003', name: 'Carla', personnelNumber: 'b3', fte: 0.6, reason: 'other' }])
+    expect(dismissed.past).toHaveLength(pooled.past.length + 1)
+
+    const undone = undoBoard(dismissed)
+    expect(undone.sollPool.map((person) => person.name)).toEqual(['Carla'])
+    expect(undone).not.toHaveProperty('departures')
+    expect(redoBoard(undone).departures).toBe(dismissed.departures)
+
+    // Ohne Namen der Stelle: nur der Name der Person, ohne Personalnummer und Teilzeit
+    const simple = dismissFromPool(releaseSollPerson(createBoard(IST), 'P004', 'VACATE'), 0)
+    expect(simple.departures).toEqual([{ oldNodeId: 'P004', name: 'David', reason: 'other' }])
+  })
+
+  it('erfasst kein Ausscheiden für Pool-Einträge ohne erkennbare Person, für Fremdpersonal und für bereits Erfasste', () => {
+    const dismiss = (person: PoolPerson, departures: Parameters<typeof recordDeparture>[1][] = []) => {
+      let board = createBoard(IST, IST, [person])
+      for (const departure of departures) board = recordDeparture(board, departure)
+      return dismissFromPool(board, 0)
+    }
+    expect(dismiss(poolPerson()).departures).toEqual([{ oldNodeId: 'P009', name: 'Gerda Muster', personnelNumber: 'b77', reason: 'other' }])
+
+    for (const person of [poolPerson({ name: '', personnelNumber: undefined }), poolPerson({ name: '  ', personnelNumber: '' }), poolPerson({ isInternal: false })]) {
+      const result = dismiss(person)
+      expect(result.sollPool).toEqual([])
+      expect(result).not.toHaveProperty('departures')
+    }
+
+    // Wer schon erfasst ist, behält seinen Grund (kein zweiter Eintrag).
+    const known = dismiss(poolPerson(), [{ oldNodeId: 'P009', name: 'Gerda Muster', personnelNumber: 'b77', reason: 'retirement' }])
+    expect(known.departures).toEqual([{ oldNodeId: 'P009', name: 'Gerda Muster', personnelNumber: 'b77', reason: 'retirement' }])
+
+    // Zählt die Personalnummer allein: Name und Personalnummer sind je eine erkennbare Angabe.
+    expect(dismiss(poolPerson({ name: '' })).departures).toEqual([{ oldNodeId: 'P009', name: '', personnelNumber: 'b77', reason: 'other' }])
   })
 })

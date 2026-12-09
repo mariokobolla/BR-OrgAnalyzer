@@ -12,7 +12,13 @@ Köpfe, die Planung in FTE das Stellenvolumen. Wer im SOLL ohne Stelle ist, lieg
 Betriebsübergang erzeugt der [Übergangs-Export](#übergang-zum-neuen-arbeitgeber-besetzungsvorschläge-und-carve-out-export)
 den Datenstand des neuen Arbeitgebers, und [CSV (Excel)](#csv-für-human-resources-excel) bereitet die Daten für Human
 Resources auf; die von HR bearbeitete Datei lässt sich als
-[Rücklauf](#hr-rücklauf-bearbeitete-csv-als-neuer-soll-stand) wieder einlesen. Für die Sitzung gibt es den
+[Rücklauf](#hr-rücklauf-bearbeitete-csv-als-neuer-soll-stand) wieder einlesen. Das
+[Restrukturierungs-Cockpit](#restrukturierungs-cockpit-bilateral-bank-se-und-käufer-niederlassung), der dritte Reiter, bildet den
+Teilbetriebsübergang bilateral ab: Bank SE und Käufer-Niederlassung in einem Projekt, drei Bilanzen (Köpfe, Kapazität, Funktionen),
+das [TSA](#tsa-im-tom-kapazität-laufzeit-und-lebenszyklus) mit Auslaufwarnung,
+[Szenarien](#szenario-manager-management-plan-und-br-gegenentwurf) (Management-Plan und BR-Gegenentwurf), der
+[Organisations-Explorer](#organisations-explorer-einheiten-perimeter-triage-und-reifegrad) mit Triage der Einheiten und der
+[Fristenwächter des Übergangsmandats](#fristenwächter-des-übergangsmandats) nach § 21a BetrVG. Für die Sitzung gibt es den
 [Fristenwächter nach § 99 Abs. 3 BetrVG und die Beschlussfassung je Maßnahme](#fristenwächter-und-beschlussfassung)
 direkt in der App; [Menüs, Tastenkürzel, Rückgängig und Wiederholen](#bedienung-menüs-tastenkürzel-rückgängig-und-wiederholen)
 fassen die Bedienung zusammen. Die Oberfläche gibt es auf
@@ -112,10 +118,12 @@ sobald der lokale gesetzt ist.
    Stellen ergänzen, bearbeiten oder entfernen und vakante Stellen mit einer vorhandenen Person
    [besetzen](#vakante-stelle-mit-einer-vorhandenen-person-besetzen). Wird eine besetzte Stelle entfernt, lässt sich die
    Person im [Mitarbeiter-Pool](#stelle-und-person-trennen-mitarbeiter-pool) parken. Jede Änderung wird sofort markiert.
-   „Rückgängig“ (Strg+Z) und „Wiederholen“ (Strg+Y) gelten für IST, SOLL, Pool, TOM und Beschlüsse.
+   „Rückgängig“ (Strg+Z) und „Wiederholen“ (Strg+Y) gelten für IST, SOLL, Pool, TOM und Beschlüsse, ebenso für Szenarien, die
+   Triage der Einheiten und das Ausscheiden (je Gesellschaft, siehe [Restrukturierungs-Cockpit](#zwei-gesellschaften-ein-projekt-bank-se-und-käufer-niederlassung)).
 4. **Sichern:** Im Menü **Datei / Projekt** lädt „Markdown (.md) sichern“ die Beschlussvorlage samt Datenstand herunter
    (Download-Ordner des Browsers); „XML speichern (.xml)“ sichert denselben Datenstand ohne Vorlagentext als
-   [XML-Datei](#aufbau-der-xml-datei). Große Organisationen lassen sich über die Einträge „Teil-XML: …“ desselben Menüs in
+   [XML-Datei](#aufbau-der-xml-datei), bei einem Projekt mit Käufer-Niederlassung und Cockpit-Angaben das ganze Projekt. Große
+   Organisationen lassen sich über die Einträge „Teil-XML: …“ desselben Menüs in
    Teilbäume [zerlegen und wieder zusammenführen](#große-organisationen-1000-stellen-und-mehr-suche-fokus-teil-xml). Für die
    revisionssichere Ablage die Datei in ein eigenes, nicht öffentliches Git-Repository legen und committen – nicht in dieses.
 5. **Weitergeben:** Das Menü **Export / Weitergeben** gibt die Vorlage als Word-Datei oder Outlook-Entwurf aus und das
@@ -124,11 +132,15 @@ sobald der lokale gesetzt ist.
    [CSV für Excel](#csv-für-human-resources-excel) hinaus, die bearbeitete Datei kommt als
    [Rücklauf](#hr-rücklauf-bearbeitete-csv-als-neuer-soll-stand) zurück.
 6. **Wieder öffnen:** „Vorlage öffnen (.md)“ oder „XML öffnen (.xml)“ (Menü **Datei / Projekt**) stellt IST, SOLL, Pool, TOM,
-   Beschlüsse und Sitzungsdaten aus der Datei wieder her.
+   Beschlüsse und Sitzungsdaten aus der Datei wieder her; die XML-Datei auch Szenarien, Triage der Einheiten, Ausscheiden und
+   die Käufer-Niederlassung, soweit sie darin stehen.
 7. **Folgesitzung:** „SOLL als neues IST übernehmen“ macht den beschlossenen Stand zur Ausgangslage. Die Befunde
    beginnen von vorn, und Fälle aus der vorigen Sitzung tauchen nicht erneut auf. Eine Ausnahme ist der
    Mitarbeiter-Pool: Wer ohne Planstelle ist, bleibt ein ungeklärter Fall und im Pool, bis er eine Stelle erhält oder als
    ausgeschieden entfernt wird.
+8. **Teilbetriebsübergang bilateral planen:** Bei einem Betriebsübergang mit TSA bündelt das
+   [Restrukturierungs-Cockpit](#restrukturierungs-cockpit-bilateral-bank-se-und-käufer-niederlassung) die Bank SE und die
+   Käufer-Niederlassung in einem Projekt: Bilanzen, TSA, Szenarien, Triage der Einheiten und die Frist des Übergangsmandats.
 
 ### Bedienung: Menüs, Tastenkürzel, Rückgängig und Wiederholen
 
@@ -136,18 +148,25 @@ Die Kopfzeile bündelt die Aktionen in zwei Menüs, einer Druckvorschau und der 
 
 | Element                 | Inhalt                                                                                                                                                                 |
 | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Datei / Projekt**     | Vorlage öffnen (.md), XML öffnen (.xml), Markdown (.md) sichern, XML speichern (.xml) bzw. „XML speichern: Fokus-Ausschnitt“, „Teil-XML: Fokus-Teilbaum speichern“, „Teil-XML: Nach Bereichen/Abteilungen zerlegen …“, „Teil-XML: Zusammenführen (Merge) …“ und „Übergangs-Export: Gestrichene / Übergangs-Stellen (Neuer AG) …“ |
+| **Datei / Projekt**     | Vorlage öffnen (.md), XML öffnen (.xml), Markdown (.md) sichern, XML speichern (.xml) (das ganze Projekt, auch mit der Käufer-Niederlassung) bzw. „XML speichern: Fokus-Ausschnitt“, „Teil-XML: Fokus-Teilbaum speichern“, „Teil-XML: Nach Bereichen/Abteilungen zerlegen …“, „Teil-XML: Zusammenführen (Merge) …“ und „Übergangs-Export: Gestrichene / Übergangs-Stellen (Neuer AG) …“ |
 | **Export / Weitergeben**| Word-Beschlussvorlage (.docx; während der Erzeugung dreht sich ein Symbol am Menü), Outlook-Entwurf (.eml), „Als Mail kopieren (Strg+V)“, „PowerPoint: IST & SOLL (.pptx)“, „PowerPoint: Nur SOLL-Organigramm (.pptx)“, „PowerPoint: Nur IST-Organigramm (.pptx)“ (jeder öffnet den Dialog „PowerPoint-Export“ zur Wahl von Umfang und Sprachen; während der Erzeugung dreht sich ein Symbol am Menü), „PowerPoint-Design aus Vorlage laden …“ (bei aktivem Design „PowerPoint-Design: aktiv (ändern …)“, siehe [PowerPoint im Design Ihrer Vorlage](#powerpoint-im-design-ihrer-vorlage)), „CSV: Alle Daten für HR (.csv)“ und „CSV: TOM-Bilanz (.csv)“ |
 | **Druckvorschau / PDF** | Vorschau mit „Drucken / Als PDF speichern“ (blau hervorgehoben)                                                                                                         |
-| **?** (Hilfe)           | „Kurzanleitung & Farblegende“: der Ablauf in drei Schritten, die Bedeutung der Farben (Gelb, Grün, Lila, Rot, Blau und weitere Kennzeichnungen), die Tastenkürzel, ein Hinweis zu PowerPoint im Firmendesign und der Hinweis auf die lokale Verarbeitung; unten steht die Version samt Kopierknopf |
+| **?** (Hilfe)           | „Kurzanleitung & Farblegende“: der Ablauf in drei Schritten, die Bedeutung der Farben (Gelb, Grün, Lila, Rot, Blau und weitere Kennzeichnungen), die Tastenkürzel, der Abschnitt „Restrukturierungs-Cockpit & TSA“, ein Hinweis zu PowerPoint im Firmendesign und der Hinweis auf die lokale Verarbeitung; unten steht die Version samt Kopierknopf |
 | **DE \| EN \| FR**      | Umschalter für die Sprache der Oberfläche, siehe [Mehrsprachigkeit](#mehrsprachigkeit-deutsch-englisch-französisch) |
 | **Version** (neben dem Titel) | Dezentes Etikett wie `v1.0.3 · 07.12.2026 12:15`; der Knopf daneben kopiert `BR-OrgBoard v1.0.3 (07.12.2026 12:15)` in die Zwischenablage, etwa für eine Fehlermeldung. Siehe [Versionsanzeige](#versionsanzeige-und-automatische-versionierung) |
 
 Die Menüs lassen sich mit der Maus und der Tastatur bedienen (Pfeiltasten, Pos1/Ende, Esc schließt und gibt den Fokus zurück).
 Einträge, die gerade nicht möglich sind (z. B. „Teil-XML: Fokus-Teilbaum speichern“ ohne Fokus), sind abgeblendet.
 
+**Reiter und Gesellschaft:** Unter der Kopfzeile stehen die Leiste „Gesellschaft“ (Umschalter „Bank SE“ | „Käufer-Niederlassung“ und
+Fristen-Chip des Übergangsmandats, siehe [Zwei Gesellschaften, ein Projekt](#zwei-gesellschaften-ein-projekt-bank-se-und-käufer-niederlassung))
+und drei Reiter: **Organigramm (IST / SOLL)**, **TOM-Designer (FTE-Planung)** und **Restrukturierungs-Cockpit**. Die Pfeiltasten, Pos1
+und Ende wechseln zwischen den Reitern.
+
 **Rückgängig und Wiederholen:** Beide Schaltflächen stehen im Organigramm-Reiter und im TOM-Designer. „Rückgängig“ nimmt die
-letzte Änderung an IST, SOLL, Pool, TOM oder an den Beschlüssen zurück, „Wiederholen“ stellt sie wieder her. Jede neue Änderung
+letzte Änderung an IST, SOLL, Pool, TOM, Szenarien, Triage der Einheiten, Ausscheiden oder an den Beschlüssen der aktiven
+Gesellschaft zurück, „Wiederholen“ stellt sie wieder her. Im Restrukturierungs-Cockpit gibt es nur die Tastenkürzel, und sie wirken
+dort auf die Bank SE, deren Datenstand die Eingaben des Cockpits ändern. Jede neue Änderung
 beendet das Wiederholen (das Verworfene lässt sich dann nicht mehr zurückholen). Zusammengehörige Eingaben (die Ziffern eines
 Zahlenfelds, die Anmerkung zu einem Beschluss) bilden einen Schritt.
 
@@ -169,13 +188,15 @@ die Wahl (nur das Kürzel, siehe [Datenschutz](#datenschutz)); Seitensprache (`<
 - **Übersetzt ist die ganze Oberfläche:** Kopfzeile, Reiter und Menüs, die Sitzungsdaten, Schnelleingabe und Hilfe, Organigramm
   mit Kacheln, Suche, Filter und Fokus, Mitarbeiter-Pool und seine Dialoge, der Bearbeiten-Dialog, die Dialoge zum Besetzen,
   Teil-XML, Zusammenführen und Übergangs-Export, der Dialog „PowerPoint-Export“ und das PowerPoint-Design, Zusammenfassung,
-  Governance- und OBS-Hinweise, Fristenwächter und Beschlussfassung, der TOM-Designer, die Kurzanleitung samt Farblegende,
+  Governance- und OBS-Hinweise, Fristenwächter und Beschlussfassung, der TOM-Designer mit Szenario-Leiste, das
+  Restrukturierungs-Cockpit mit Organisations-Explorer, die Kurzanleitung samt Farblegende,
   die Versionsanzeige, alle Meldungen und Rückfragen sowie der Rahmen der Druckvorschau. Auch die Texte der Prüfpunkte
-  (Kachel-Tooltips, Pool, Beschlusskarten, Governance, TOM-Hinweise) erscheinen in der gewählten Sprache. Namen,
+  (Kachel-Tooltips, Pool, Beschlusskarten, Governance, TOM-Hinweise, Bilanzen und Fristen des Cockpits) erscheinen in der gewählten Sprache. Namen,
   Stellenbezeichnungen, Abteilungen, Begründungen und Hinweise sind Eingaben und bleiben in jeder Sprache, wie sie erfasst sind.
 - **Beschlussvorlagen und Dateien bleiben deutsch.** Druckvorschau / PDF, Word, Markdown und Outlook-Entwurf entstehen unabhängig
-  von der Sprache der Oberfläche immer auf Deutsch, denn die Gremiensprache nach BetrVG ist Deutsch. Ebenso bleiben die
-  Dateien deutsch, die HR und der neue Arbeitgeber weiterverarbeiten: XML (Gesamtstand, Teil-XML, Übergangs-Export) und die
+  von der Sprache der Oberfläche immer auf Deutsch, denn die Gremiensprache nach BetrVG ist Deutsch; ebenso das Aufforderungsschreiben
+  zur internen Ausschreibung nach § 93 BetrVG. Ebenso bleiben die
+  Dateien deutsch, die HR und der neue Arbeitgeber weiterverarbeiten: XML (Gesamtstand, Teil-XML, Übergangs-Export, Käufer-XML) und die
   CSV-Dateien „Alle Daten für HR“ und „TOM-Bilanz“ mit Spaltennamen und Zustandswerten, ebenso alle Dateinamen. Bei englischer
   oder französischer Oberfläche steht das in den Tooltips der Einträge und in der Druckvorschau.
 - **Einlesen in mehreren Sprachen:** Schnelleingabe, Excel-Kopie und HR-Rücklauf erkennen auch englische und französische
@@ -198,20 +219,24 @@ die Wahl (nur das Kürzel, siehe [Datenschutz](#datenschutz)); Seitensprache (`<
   Lesern auf Deutsch; bei englischer oder französischer Oberfläche steht davor ein Satz in der Sprache, danach die deutsche
   Originalmeldung. Meldungen, die schon auf dem Bildschirm stehen (Hinweise nach einer Aktion, Warnungen beim Einlesen, die
   Hinweise im Ergebnis der Überführung im TOM-Designer), behalten beim Umschalten die Sprache, in der sie entstanden sind. Neue
-  Funktionsblöcke im TOM-Designer erhalten den Standardnamen der aktuellen Sprache, danach sind ihre Namen Eingaben. Hinweise
+  Funktionsblöcke im TOM-Designer erhalten den Standardnamen der aktuellen Sprache, danach sind ihre Namen Eingaben; ebenso die
+  vorgeschlagenen Namen neuer Szenarien („Management-Plan“, „BR-Gegenentwurf“). Hinweise
   an Personen im Pool, die die TOM-Planung erzeugt, und Begründungen sind gespeicherte Eingaben und bleiben deutsch.
 - **Übersetzungen prüfen:** Die englischen und französischen Texte, vor allem die arbeitsrechtlichen Begriffe, sind sinngemäß
   gewählt und auf einheitliche Begriffe und Typografie geprüft, aber weder von Muttersprachlern noch rechtlich. Vor dem
   offiziellen Gebrauch sollten Muttersprachler bzw. die Rechtsabteilung sie lesen.
 - **Texte ändern oder eine Sprache ergänzen:** Die Wörterbücher stehen in [src/i18n/](./src/i18n). Die Oberfläche besteht aus
   Bereichen in [src/i18n/areas/](./src/i18n/areas) (`edit.ts`, `pool.ts`, `tree.ts`, `findings.ts`, `governance.ts`, `app.ts` …);
+  zum Restrukturierungs-Cockpit gehören `cockpit.ts`, `explorer.ts` und `scenarioUi.ts` (Oberfläche) sowie `balanceText.ts`,
+  `personText.ts`, `scenarioText.ts`, `mandateText.ts` und `perimeterText.ts` (Texte der Auswertungen);
   jede Datei enthält Deutsch, Englisch und Französisch nebeneinander, `de.ts`, `en.ts` und `fr.ts` setzen sie zusammen (dazu
   Kopfzeile, Reiter und Menüs). Die Folientexte stehen in [pptx/](./src/i18n/pptx). Englisch und Französisch haben den Typ des
   Deutschen: Fehlt ein Schlüssel, scheitert `tsc -b`. Die Tests prüfen zusätzlich, dass nichts unübersetzt oder unfertig bleibt
   (Ausnahmen stehen im jeweiligen Bereich unter `exemptions`), dass jede Übersetzung die übergebenen Angaben (Namen, Zahlen,
   Datum) nennt, dass das Französische geschützte Leerzeichen vor `:`, `;`, `!`, `?` und `%` setzt, dass das Deutsche den Texten
   der Beschlussvorlage entspricht und dass in den englischen und französischen Oberflächen und Folien kein deutscher Text
-  steht ([testDom.ts](./src/i18n/testDom.ts)). Funktionen, die Text erzeugen (Prüfhinweise, Governance, TOM, Import-Meldungen),
+  steht ([testDom.ts](./src/i18n/testDom.ts)). Funktionen, die Text erzeugen (Prüfhinweise, Governance, TOM, Bilanzen,
+  Fristenwächter, Import-Meldungen),
   nehmen als letzten Parameter die Sprache (`locale = 'de'`); ohne Angabe entsteht der deutsche Text der Beschlussvorlage.
 
 ### Fristenwächter und Beschlussfassung
@@ -237,6 +262,8 @@ nach der Unterrichtung; verweigert er nicht fristgerecht schriftlich unter Angab
   Beschlussvorlage nennt Eingang und Fristende im Kopf („Unterrichtung / Frist (§ 99 Abs. 3 BetrVG)“, ohne Datum entfällt die
   Zeile). Die Frist gehört zum Verfahren beim Alt-Arbeitgeber: Der [Übergangs-Export](#übergang-zum-neuen-arbeitgeber-besetzungsvorschläge-und-carve-out-export) übernimmt sie nicht.
 - Die Fristberechnung ist eine Hilfe und keine Rechtsberatung.
+- Die Frist des Übergangsmandats (§ 21a BetrVG) überwacht ein eigener
+  [Fristenwächter im Restrukturierungs-Cockpit](#fristenwächter-des-übergangsmandats).
 
 **Beschlussfassung (§ 99 BetrVG):** Im Organigramm-Reiter steht unter den Befunden die einklappbare Karte **„Beschlussfassung
 (§ 99 BetrVG)“** (nur wenn es zustimmungspflichtige Maßnahmen im Zuständigkeitsbereich gibt; [decisions.ts](./src/utils/decisions.ts)).
@@ -331,7 +358,9 @@ Stellenanteil dabei. Jede Person lässt sich
 - per **„Stelle zuweisen“** einer Vakanz zuweisen (Liste mit Suche; die bisherige Stelle steht vorn) – auch per Tastatur
   oder Touch,
 - aus dem Pool nehmen: **„Als ausgeschieden entfernen“** (Pool 1) bzw. **„Entfernen“** (Pool 2); das ist dann ein
-  gewöhnlicher Wegfall.
+  gewöhnlicher Wegfall. Eine intern geführte Person mit Namen oder Personalnummer erfasst die App dabei zugleich als
+  [Reales Ausscheiden](#reales-ausscheiden) (Grund „Sonstiges“), damit die Personenbilanz sie nicht als verlorenen Kopf führt;
+  beides ist ein Schritt für „Rückgängig“.
 
 Die Kachel in **Pool 1** bietet außerdem **„In Übergangs-Pool (§ 613a) verschieben“**. Die Kachel in **Pool 2** trägt das
 Kennzeichen „Übergang § 613a“ und zeigt den **Stand der Unterrichtung** (*Unterrichtung / Zustimmung offen*, *Kein
@@ -382,8 +411,11 @@ nicht und meldet einen Zugang (§ 99): Einstellung oder Versetzung aus einem nic
 ### Übergang zum neuen Arbeitgeber: Besetzungsvorschläge und Carve-out-Export
 
 Bei einem Betriebsübergang (§ 613a BGB) beginnt der neue Arbeitgeber ohne bestehendes IST; der Betriebsrat führt die
-Geschäfte für die übergegangenen Betriebsteile bis zu sechs Monate weiter (**Übergangsmandat, § 21a BetrVG**). Dafür gibt es
-Besetzungsvorschläge an den Stellen und einen eigenen Export.
+Geschäfte für die übergegangenen Betriebsteile höchstens sechs Monate weiter, durch Vereinbarung um bis zu sechs weitere Monate
+verlängerbar (**Übergangsmandat, § 21a BetrVG**, siehe [Fristenwächter](#fristenwächter-des-übergangsmandats)). Dafür gibt es
+Besetzungsvorschläge an den Stellen und einen eigenen Export. Im
+[Restrukturierungs-Cockpit](#zwei-gesellschaften-ein-projekt-bank-se-und-käufer-niederlassung) leiten dieselben Einstellungen die
+Käufer-Niederlassung als zweiten Datenstand des Projekts ab.
 
 **Besetzungsvorschläge (`suggestedOccupants`):** Eine vakante oder teilvakante SOLL-Kachel kann Personen *vorschlagen*, ohne
 sie zu besetzen: „💡 Vorschlag (§ 613a): Name [Personalnummer] · Anteil %“. Die Stelle bleibt formal vakant (Ausschreibung
@@ -418,11 +450,18 @@ auf (n:1 bleibt erhalten). Wer keiner Stelle eindeutig zugeordnet ist, liegt im 
 im Dialog nennen es. **Personen mit Widerspruch (§ 613a Abs. 6 BGB) bleiben immer beim Alt-Arbeitgeber** und werden nie
 übernommen.
 
+**Als Käufer-Niederlassung im Projekt:** Dieselbe Auswahl bietet der Dialog „Käufer-Niederlassung aus dem Plan der Bank SE
+ableiten“ (Schaltfläche „Käufer-Niederlassung ableiten“), den das Cockpit öffnet. Er legt statt einer Datei die
+Käufer-Niederlassung als zweiten Datenstand im Projekt an; der Titel ihrer Sitzungsdaten erhält den Zusatz „ – Käufer-Niederlassung“.
+Siehe [Zwei Gesellschaften, ein Projekt](#zwei-gesellschaften-ein-projekt-bank-se-und-käufer-niederlassung).
+
 **Laden beim neuen Arbeitgeber:** „XML öffnen“ erkennt `<scope type="carveout">` und öffnet die Datei als **neues Projekt**
 mit leerem IST, den übertragenen Stellen im SOLL, Pool 2 und Ziel-TOM; die Statusmeldung nennt die Zahlen. Mit leerem IST
 sind alle besetzten Stellen Zugänge (§ 99), alle vakanten neue Stellen (§ 93); Pool-Personen zählen dort nicht als
 Personalabbau. Das Ankreuzfeld **„Übergangsmandat (§ 21a BetrVG, bis 6 Monate)“** in den Sitzungsdaten setzt einen Vermerk in
-der Kopfzeile der Vorlage. Eine Carve-out-Datei lässt sich nicht in einen Gesamtstand zusammenführen (kein Teilstand).
+der Kopfzeile der Vorlage. Stichtag, „Wahlvorstand bestellt“ und „Übergangsmandat verlängert“ gehen aus den Sitzungsdaten in die
+Datei des Menüeintrags mit, die Frist nach § 99 Abs. 3 BetrVG nicht. Eine Carve-out-Datei lässt sich nicht in einen Gesamtstand
+zusammenführen (kein Teilstand).
 
 ### Teilzeit und Job-Sharing: mehrere Personen je Stelle (n:1)
 
@@ -489,7 +528,7 @@ einzelne 60-%-Kraft auf einer 1,0-Stelle entsteht daher über den Bearbeiten-Dia
 
 Bei einem Verkauf oder Teilbetriebsübergang geht es zuerst um Stellenvolumen, nicht um einzelne Kacheln. Der zweite
 Reiter **TOM-Designer (FTE-Planung)** (Target Operating Model) verdichtet das IST zu **Funktionsblöcken** und plant je
-Block in FTE; die Zahl am Reiter nennt die Funktionsblöcke. Beide Reiter arbeiten auf demselben Datenstand, und
+block in FTE; die Zahl am Reiter nennt die Funktionsblöcke. Organigramm und TOM-Designer arbeiten auf demselben Datenstand, und
 „Rückgängig“ gilt für beide.
 
 **Stellenanteil (FTE):** Jede Stelle hat optional einen Stellenanteil von 0,1 bis 1,0 (Spalte `FTE` der Schnelleingabe,
@@ -518,23 +557,30 @@ nicht, weil sie in keinem Arbeitsverhältnis zum Arbeitgeber stehen. Zunächst b
 
 **SOLL-TOM planen:** Rechts steht je Funktionsblock die Planung in Schritten von 0,5 FTE: *Verbleib Bank SE*, *Übergang
 § 613a* (Betriebsübergang an die Käufer-Gesellschaft), *Wegfall / Abbau* und *Neuaufbau* (neue Stellen, Ausschreibung nach
-§ 93), dazu Abteilung, Standort, Grade neuer Stellen und eine Begründung. Links bleibt das IST des Blocks als Referenz
-stehen. Ein Badge zeigt, ob die Planung aufgeht: „✓ Ausgeglichen“, „⚠ −2,0 FTE Abbau“, „⇄ 2,0 FTE Übergang § 613a“ oder
-„⚡ Unstimmige Summe (1,0 FTE offen)“, wenn Verbleib, Übergang und Abbau zusammen nicht dem IST-FTE entsprechen. Der
-Neuaufbau gehört nicht zu dieser Summe.
+§ 93), dazu Abteilung, Standort, Grade neuer Stellen und eine Begründung. Eine zweite Zeile „TSA und Mindestbedarf“ nimmt die
+[TSA-Kapazität, die TSA-Laufzeit und den operativen Mindestbedarf](#tsa-im-tom-kapazität-laufzeit-und-lebenszyklus) auf. Links
+bleibt das IST des Blocks als Referenz stehen. Ein Badge zeigt, ob die Planung aufgeht: „✓ Ausgeglichen“, „⚠ −2,0 FTE Abbau“,
+„⇄ 2,0 FTE Übergang § 613a“ oder „⚡ Unstimmige Summe (1,0 FTE offen)“, wenn Verbleib, TSA, Übergang und Abbau zusammen nicht
+dem IST-FTE entsprechen: **IST = Verbleib + TSA + Übergang + Abbau** (ohne TSA entfällt der Summand). Der Neuaufbau gehört
+nicht zu dieser Summe; Kapazität für das TSA steht als „· TSA 2,0 FTE“ hinter dem Stand. Über der Überschrift des Reiters steht
+die Leiste „Szenarien“ für die [Varianten der Planung](#szenario-manager-management-plan-und-br-gegenentwurf).
 
-**Bilanz und Hinweis:** Die Leiste über den Blöcken zeigt IST-FTE, Verbleib Bank SE, Übergang § 613a, Netto-Abbau und
-Aufbau. Sieht das TOM Abbau, Übergang oder weniger Stellenvolumen in der Bank SE als im IST vor, erscheint der gelbe
+**Bilanz und Hinweis:** Die Leiste über den Blöcken zeigt IST-FTE, Verbleib Bank SE, bei TSA-Planung „TSA-Kapazität (FTE)“,
+Übergang § 613a, Netto-Abbau und Aufbau, bei erfasstem Mindestbedarf den Stand der
+[Funktionsbilanz](#funktionsbilanz-operativer-mindestbedarf-und-prozessrisiko). Sieht das TOM Abbau, Übergang oder weniger
+Stellenvolumen in der Bank SE als im IST vor (der Verbleib zählt einschließlich TSA), erscheint der gelbe
 Hinweis „Betriebsänderung / Sozialplan prüfen (§§ 111, 112 BetrVG, § 95 Auswahlrichtlinien)“ mit den Zahlen und dem
-Satz, dass ein erzwungenes Bewerbungsverfahren keine Sozialauswahl (§ 1 Abs. 3 KSchG) ersetzt. Dieselbe Bilanz steht als
-Abschnitt 7 in der Vorlage, sobald ein TOM vorhanden ist (siehe [Aufbau der Markdown-Datei](#aufbau-der-markdown-datei)).
+Satz, dass ein erzwungenes Bewerbungsverfahren keine Sozialauswahl (§ 1 Abs. 3 KSchG) ersetzt; bindet das TOM Kapazität für das
+TSA, nennt er auch deren befristeten Anteil am Verbleib (Stranded Capacity). Dieselbe Bilanz steht als
+Abschnitt 7 in der Vorlage, sobald ein TOM vorhanden ist, mit TSA-Kapazität um die Spalte „TSA-FTE“ ergänzt (siehe
+[Aufbau der Markdown-Datei](#aufbau-der-markdown-datei)).
 
 **In SOLL-Organisation & Pool überführen** erzeugt aus dem IST und dem SOLL-TOM das SOLL samt Mitarbeiter-Pool und ersetzt
 den bisherigen Stand (Rückfrage, wenn das SOLL vom IST abweicht; „Rückgängig“ stellt ihn wieder her). Drei Modi:
 
 - *Betroffene Blöcke neutral in den Pool (empfohlen, Voreinstellung):* Die Software wählt niemanden aus. Ein Funktionsblock
   gilt als **verändert**, sobald das TOM Abbau oder Übergang vorsieht oder weniger Volumen in der Bank SE verbleibt, als das
-  IST hat (Abbau > 0, Übergang > 0 oder Verbleib < IST). **Unveränderte Blöcke**, auch bei zusätzlichem Aufbau, behalten alle
+  IST hat (Abbau > 0, Übergang > 0 oder Verbleib + TSA < IST). **Unveränderte Blöcke**, auch bei zusätzlichem Aufbau, behalten alle
   Personen auf ihren Stellen; unbeteiligte Teams werden nicht geleert. Bei einem **veränderten Block** kommen *alle* seine
   Personen neutral in den Pool: ohne Kennzeichen „Übergang § 613a“ und mit dem Hinweis, dass die Zuordnung noch aussteht
   (§ 95 BetrVG, § 1 Abs. 3 KSchG). Im SOLL entstehen so viele Vakanzen (§ 93), wie das TOM an Verbleib und Aufbau vorsieht:
@@ -560,10 +606,13 @@ Auswahlrichtlinien (§ 95 BetrVG) noch die Sozialauswahl (§ 1 Abs. 3 KSchG) noc
 vorgesehenem Übergang (nur in diesem Modus, Pool 2) zählen nicht als Verbleibsanfragen (§ 111) und nicht für den Hinweis zur
 Weiterbeschäftigung, weil sie nicht in der Bank SE bleiben sollen. In den beiden anderen
 Modi zählt jede Person im Pool als offene Verbleibsanfrage; wer später einem Übergang vorgesehen wird, wird in Pool 2
-verschoben, und ein Widerspruch führt sie zurück in Pool 1.
+verschoben, und ein Widerspruch führt sie zurück in Pool 1. Die für das TSA gebundene Kapazität zählt in allen drei Modi wie der
+Verbleib: Ihre Personen bleiben auf ihren Stellen, und die Überführung weist je Block darauf hin, dass sie nur bis zum Ende der
+TSA-Laufzeit gebunden ist (Stranded Capacity).
 
 Ändert sich das IST nach dem Ableiten, weist der Reiter die betroffenen Funktionsblöcke aus („IST seit der Ableitung
-geändert“); erneutes Ableiten ersetzt die Planung nach Rückfrage. Das TOM steht in der Markdown- und in der XML-Datei.
+geändert“); erneutes Ableiten ersetzt die Planung nach Rückfrage. Das TOM, auch mit TSA und Mindestbedarf, steht in der Markdown-
+und in der XML-Datei.
 
 **Musterfall:** Unter „IST-Zustand laden“ lädt **Beispiel laden** mit der Auswahl „Musterfall: Teilbetriebsübergang
 § 613a (Zahlungsverkehr 10 FTE)“ eine frei erfundene Abteilung mit 10 Stellen und 10,0 FTE samt vorbereitetem TOM:
@@ -578,10 +627,15 @@ aber mit zwei geteilten Stellen: `ZV04` (60 % + 40 %) und `ZV08` (80 % + 20 %). 
 Im Standardmodus liegen die 9 Köpfe der beiden betroffenen Blöcke im Pool, gegenüber 3 Vakanzen; bei „Bestand vorläufig
 fortschreiben“ wären nach der Listenreihenfolge von den 2,0 FTE Abbau 3 Personen betroffen, von den 2,0 FTE Übergang 2.
 
+Den Musterfall für das Restrukturierungs-Cockpit, mit TSA, Mindestbedarf, Szenarien und Triage der Einheiten, beschreibt
+[Musterfall: Teilbetriebsübergang & 36M-TSA](#musterfall-teilbetriebsübergang--36m-tsa).
+
 ### Große Organisationen (1.000 Stellen und mehr): Suche, Fokus, Teil-XML
 
 Bei vielen Stellen helfen die Leiste über den Bäumen, der Fokus auf einen Teilbaum und das Zerlegen des Datenstands in
-Teil-XML-Dateien, die sich später wieder zusammenführen lassen.
+Teil-XML-Dateien, die sich später wieder zusammenführen lassen. Einen Überblick mit FTE und Köpfen je Einheit, kaskadiert über
+alle Ebenen, bietet zusätzlich der
+[Organisations-Explorer](#organisations-explorer-einheiten-perimeter-triage-und-reifegrad) des Restrukturierungs-Cockpits.
 
 **Erste Anzeige:** Ab 250 Stellen klappen die Bäume beim Laden nur zum Teil auf. Es erscheinen die obersten Ebenen, höchstens
 etwa 150 Kacheln je Baum (bei 1.010 Stellen in drei Ebenen die Bereiche und Abteilungen); die Meldung nach dem Laden weist
@@ -612,7 +666,10 @@ auf die gesamte Organisation**; ein Hinweis über Live-Erkennung und TOM-Designe
 die Exporte enthalten: *Gesamtstand* (Voreinstellung) oder *Fokus-Ausschnitt*. Im Ausschnitt enthalten Druckvorschau, Word, PowerPoint,
 Outlook, Markdown und XML nur den Teilbaum samt zugehörigen Funktionsblöcken und Pool-Personen; die Prüfpunkte und Schwellenwerte
 rechnen dann nur über den Teilbaum, und Titel und Dateiname tragen den Zusatz „Ausschnitt“. Das Speichern eines Ausschnitts gilt
-nicht als Sicherung des Gesamtstands. Hebt man den Fokus auf, gilt wieder der Gesamtstand.
+nicht als Sicherung des Gesamtstands. Die Auswertungen des Restrukturierungs-Cockpits gelten für den ganzen Datenstand: Ein
+Ausschnitt enthält weder ihren Abschnitt der Vorlage noch Szenarien, Triage der Einheiten, Ausscheiden oder die
+Käufer-Niederlassung, und bei einem geöffneten Teilstand entfällt der Abschnitt der Vorlage ebenfalls. Hebt man den Fokus auf, gilt
+wieder der Gesamtstand.
 
 **Teil-XML:** Das Menü **Datei / Projekt** in der Kopfzeile bietet drei Einträge „Teil-XML: …“:
 
@@ -650,9 +707,583 @@ für den Ausschnitt. „XML speichern“ behält den Umfang.
   weiter, so dass zweimal `P011` entsteht. Sie werden standardmäßig automatisch neu vergeben (Hinweis im Dialog; Unterstellungen,
   Pool und TOM-Quellen ziehen mit). Die Stellen im eigenen Teilbaum behalten ihre Kennung.
 
+## Restrukturierungs-Cockpit (bilateral: Bank SE und Käufer-Niederlassung)
+
+Bei einem Teilbetriebsübergang (§ 613a BGB) geht ein Teil der Bank SE (Alt-AG, abgebende Gesellschaft) auf eine neu gegründete
+deutsche Niederlassung des Käufers über, die **Käufer-Niederlassung**. Die Bank SE erbringt für sie häufig noch befristet Services
+(IT, Backoffice): ein **TSA** (Transitional Service Agreement, Übergangsdienstleistungsvertrag; Standardlaufzeit 36 Monate). Der
+Betriebsrat führt die Geschäfte für den übergegangenen Betriebsteil im **Übergangsmandat** (§ 21a BetrVG) weiter, und die
+Käufer-Niederlassung besetzt einen Teil ihrer Stellen neu. Das Restrukturierungs-Cockpit, der dritte Reiter neben Organigramm und
+TOM-Designer, bildet diese Lage in **einem Projekt** ab: mit zwei Datenständen, drei Bilanzen (Köpfe, Kapazität, Funktionen), dem
+Lebenszyklus des TSA, Szenarien, der Triage der Einheiten und der Frist des Übergangsmandats. Den Aufbau des Reiters beschreibt
+[Der Reiter „Restrukturierungs-Cockpit“](#der-reiter-restrukturierungs-cockpit).
+
+Alles ist optional: Ohne die neuen Angaben (TSA, Mindestbedarf, Szenarien, Triage, Stichtag, Käufer-Niederlassung) bleiben
+Prüfpunkte, Beschlussvorlagen und Dateien unverändert. Felder, Spalten und Abschnitte erscheinen nur, wenn es die Daten dazu gibt,
+und ältere Dateien lassen sich weiter öffnen. Die Auswertungen sind Prüfhinweise für die Vorbereitung des Betriebsrats und keine
+Rechtsberatung; die Beschlussvorlagen und Dateien bleiben deutsch, die Oberfläche gibt es auch auf Englisch und Französisch.
+
+**Der Ablauf im Überblick:**
+
+1. **Plan der Bank SE erfassen:** IST laden, im [TOM-Designer](#größere-vorhaben-planen-tom-designer-fte) die Funktionsblöcke ableiten
+   und je Block Verbleib, [TSA](#tsa-im-tom-kapazität-laufzeit-und-lebenszyklus), Übergang, Abbau und Aufbau planen, dazu den
+   operativen Mindestbedarf. Im [Explorer](#organisations-explorer-einheiten-perimeter-triage-und-reifegrad) lassen sich die Einheiten
+   triagieren; „In SOLL-Organisation & Pool überführen“ erzeugt das SOLL samt Pools.
+2. **Käufer-Niederlassung anlegen:** im Cockpit „Aus dem Plan der Bank SE anlegen …“, siehe
+   [Zwei Gesellschaften, ein Projekt](#zwei-gesellschaften-ein-projekt-bank-se-und-käufer-niederlassung).
+3. **Stichtag eintragen:** Der Day 1 im Abschnitt „Übergangsmandat“ startet den Monatszähler des TSA und den
+   [Fristenwächter](#fristenwächter-des-übergangsmandats).
+4. **Bilanzen prüfen:** [Personen](#personenbilanz-köpfe-erhaltungssatz-und-zuordnungsmatrix),
+   [Kapazität](#kapazitätsbilanz-fte-day-1-nach-tsa-ende-und-stranded-capacity) und
+   [Funktionen](#funktionsbilanz-operativer-mindestbedarf-und-prozessrisiko) zeigen auf den Karten, wo etwas fehlt; verlorene und
+   doppelt zugeordnete Köpfe klärt die Zuordnungsmatrix, ein [geordnetes Ausscheiden](#reales-ausscheiden) wird erfasst.
+5. **Käufer-Niederlassung begleiten:**
+   [Aufbau, Ausschreibung und Besitzstand](#aufbau-ausschreibung-und-besitzstand-bei-der-käufer-niederlassung): Day 1 und Day 100,
+   Pflichtfälle der internen Ausschreibung (§ 93 BetrVG) und Besitzstand (§ 613a Abs. 1 BGB).
+6. **Szenarien vergleichen:** [Management-Plan und BR-Gegenentwurf](#szenario-manager-management-plan-und-br-gegenentwurf)
+   nebeneinander.
+7. **Beschließen und weitergeben:** Beschlussvorlage 1 (Bank SE) und 2 (Käufer-Niederlassung) mit ihrem Cockpit-Abschnitt, siehe
+   [Exporte und Dateien](#exporte-und-dateien-des-cockpits). Ein vollständiges Beispiel lädt der
+   [Musterfall](#musterfall-teilbetriebsübergang--36m-tsa); was das Cockpit nicht leistet, nennen die
+   [Grenzen](#grenzen-des-cockpits).
+
+### Zwei Gesellschaften, ein Projekt: Bank SE und Käufer-Niederlassung
+
+Die App hält zwei vollständige Datenstände: die **Bank SE** und die **Käufer-Niederlassung**. Jeder hat sein eigenes IST und SOLL,
+seinen eigenen Mitarbeiter-Pool, sein TOM, seine Beschlüsse und sein eigenes Rückgängig. Über den Reitern steht die Leiste
+**„Gesellschaft“** mit dem Umschalter **„Bank SE“ | „Käufer-Niederlassung“**. Er gilt für die Reiter Organigramm und TOM-Designer und
+für alle Exporte; das Cockpit zeigt beide Gesellschaften. Solange es die Käufer-Niederlassung nicht gibt, ist ihre Option gesperrt,
+und „Im Cockpit anlegen“ führt zum Cockpit. Rechts in der Leiste steht der Fristen-Chip des Übergangsmandats (z. B. „§ 21a BetrVG:
+noch 142 Tage“ in der Farbe der Ampel); ein Klick öffnet das Cockpit. Mit dem Wechsel der Gesellschaft beginnt die Ansicht neu
+(Filter, Fokus, Auf- und Zuklappen); „Rückgängig“, „Wiederholen“ und die Tastenkürzel gelten für die aktive Gesellschaft (im Cockpit
+für die Bank SE).
+
+Die **Gelenkstelle** ist der Plan der Bank SE: Die Käufer-Niederlassung wird aus ihm abgeleitet und danach eigenständig bearbeitet.
+Die Aktionen stehen im Abschnitt „Käufer-Niederlassung: Aufbau, § 93 BetrVG und Besitzstand“ des Cockpits:
+
+- **„Aus dem Plan der Bank SE anlegen …“** öffnet den Dialog „Käufer-Niederlassung aus dem Plan der Bank SE ableiten“ mit den
+  Einstellungen des [Übergangs-Exports](#übergang-zum-neuen-arbeitgeber-besetzungsvorschläge-und-carve-out-export) und legt die
+  Käufer-Niederlassung als eigenen Datenstand an: leeres IST, die im SOLL der Bank SE entfallenen, übergehenden Stellen als SOLL
+  (Standard: als Vakanz mit Besetzungsvorschlag), Pool 2 und Ziel-TOM. Der Titel ihrer Sitzungsdaten erhält den Zusatz
+  „ – Käufer-Niederlassung“ und den Vermerk „Übergangsmandat“; die Bank SE bleibt unverändert. Es gibt nur etwas zu übertragen,
+  wenn der Plan der Bank SE Stellen enthält, die im SOLL entfallen und übergehen (etwa nach „In SOLL-Organisation & Pool
+  überführen“); sonst nennt die Vorschau im Dialog die Gründe.
+- Danach ist die Käufer-Niederlassung **frei bearbeitbar** wie jeder Datenstand: Organigramm, Pool, TOM und Beschlüsse. Mit leerem
+  IST gelten die Prüfpunkte wie beim
+  [Laden beim neuen Arbeitgeber](#übergang-zum-neuen-arbeitgeber-besetzungsvorschläge-und-carve-out-export) (besetzte Stellen sind
+  Zugänge nach § 99, Vakanzen neue Stellen nach § 93 BetrVG). Ein Abgleich mit der Bank SE in Echtzeit findet nicht statt (siehe
+  [Grenzen](#grenzen-des-cockpits)); die Bilanzen vergleichen aber stets den aktuellen Stand beider Gesellschaften.
+- **„Aus dem Plan der Bank SE neu ableiten …“** (so heißt die Schaltfläche, sobald es die Käufer-Niederlassung gibt) ersetzt sie nach
+  Rückfrage durch einen neuen Auszug: Ihre Eingaben (IST, SOLL, Pool, TOM, Beschlüsse) gehen verloren, und „Rückgängig“ stellt sie
+  nicht wieder her.
+- **„Käufer-XML exportieren“** sichert die Käufer-Niederlassung als eigene Datei `BR-OrgBoard_Uebergang_<Titel>_<Datum>.xml` im
+  Format des Übergangs-Exports; sie lässt sich als eigenes Projekt öffnen und gilt danach als gesichert.
+- **„Käufer-XML laden …“** liest eine solche Datei (Käufer-XML oder Übergangs-Export) als Käufer-Niederlassung ein und ersetzt eine
+  vorhandene nach Rückfrage. Aus einer Projektdatei übernimmt es nur den Hauptdatenstand und sagt das in der Meldung; ein ganzes
+  Projekt lädt „XML öffnen“.
+- Das **ganze Projekt** sichert „XML speichern“ in einer Datei: die Bank SE samt Szenarien, Triage und Ausscheiden und die
+  Käufer-Niederlassung als eigenen Abschnitt (siehe [Aufbau der XML-Datei](#aufbau-der-xml-datei), Version 3); „XML öffnen“ stellt
+  beides wieder her und beginnt mit der Bank SE. Eine neu angelegte oder geladene Käufer-Niederlassung gilt als ungesichert, bis eine
+  dieser Dateien sie sichert (der Browser warnt beim Schließen der Seite). Die Markdown-Datei enthält dagegen den Datenstand der
+  aktiven Gesellschaft.
+
+**Beschlussvorlage 1 und 2:** Jede Gesellschaft hat ihre eigene Beschlussvorlage mit den Prüfpunkten nach § 99 und § 93 BetrVG, der
+Governance-Prüfung usw. *Beschlussvorlage 1* gehört zur Bank SE, *Beschlussvorlage 2* zur Käufer-Niederlassung; das Cockpit zeigt
+beide im selben Abschnitt über „Beschlussvorlage 1 ansehen (Bank SE)“ und „Beschlussvorlage 2 ansehen (Käufer-Niederlassung)“ (die
+zweite erst, wenn es die Käufer-Niederlassung gibt): Sie öffnen die Druckvorschau der jeweiligen Vorlage, ohne die aktive Gesellschaft
+zu wechseln. Druckvorschau, Word, Markdown, Outlook, CSV und PowerPoint gelten sonst immer für die
+aktive Gesellschaft; die Dateinamen tragen den Titel ihrer Sitzungsdaten. Jede Vorlage enthält ihren
+[eigenen Cockpit-Abschnitt](#exporte-und-dateien-des-cockpits).
+
+### Der Reiter „Restrukturierungs-Cockpit“
+
+Der Reiter gilt für das ganze Projekt und rechnet nur, solange er aktiv ist. Alle Zahlen beziehen sich auf das aktive Szenario der
+Bank SE. Von oben nach unten:
+
+- **Kopf:** der Titel, das aktive Szenario und Statuschips: Bank SE („n Köpfe · x FTE im IST“), Käufer-Niederlassung („n Stellen · x
+  FTE im SOLL“ bzw. „noch nicht angelegt“), „Stichtag (Day 1)“ (solange er fehlt, mit dem Knopf „Festlegen“, der zum Feld springt),
+  der Fristen-Chip und „Die drei Bilanzen sind ohne Auffälligkeit“ bzw. „n Hinweise in den Bilanzen“. Darunter steht, falls nötig,
+  der Dringlichkeitshinweis des Fristenwächters.
+- **Die drei Bilanzen** als Karten mit ✓/⚠, den vorgeschriebenen Warnungen und Sprungmarken zu den Einzelheiten:
+  [Personenbilanz](#personenbilanz-köpfe-erhaltungssatz-und-zuordnungsmatrix),
+  [Kapazitätsbilanz](#kapazitätsbilanz-fte-day-1-nach-tsa-ende-und-stranded-capacity) und
+  [Funktionsbilanz](#funktionsbilanz-operativer-mindestbedarf-und-prozessrisiko).
+- **Einklappbare Abschnitte** in dieser Reihenfolge, jeder mit einer Kennzahl in der Titelzeile, auch wenn er zugeklappt ist:
+  „TSA-Lebenszyklus (Übergangsdienstleistungsvertrag)“, „Organisationsexplorer: Perimeter-Triage und Reifegrad“, „Szenario-Vergleich:
+  Management-Plan und BR-Gegenentwurf“, „Zuordnungsmatrix (Bank SE ↔ Käufer-Niederlassung)“, „Reales Ausscheiden (Rente,
+  Altersteilzeit, Aufhebungsvertrag)“, „Übergangsmandat (§ 21a BetrVG)“ und „Käufer-Niederlassung: Aufbau, § 93 BetrVG und
+  Besitzstand“. Anfangs offen sind TSA, Explorer, Übergangsmandat und Käufer-Niederlassung.
+
+### Personenbilanz (Köpfe): Erhaltungssatz und Zuordnungsmatrix
+
+Arbeitsrechtlich zählen Köpfe, nicht FTE (§ 111 BetrVG, § 17 KSchG). Die Personenbilanz stellt deshalb sicher, dass beim
+Teilbetriebsübergang niemand „verloren geht“. Nach dem **Erhaltungssatz** hat jeder interne Kopf des IST der Bank SE genau einen
+Zustand:
+
+```text
+IST-Köpfe = Verbleib + Übergang + Pool 1 + Pool 2 + Ausscheiden (+ Doppelzuordnung + verloren)
+```
+
+Bei einer Stelle mit mehreren Besetzungen ([n:1](#teilzeit-und-job-sharing-mehrere-personen-je-stelle-n1)) zählt jede Person;
+Fremdpersonal und Vakanzen zählen nie. Dieselbe Person erkennt die App wie im Vergleich von IST und SOLL: an der Personalnummer,
+sonst – wenn eine fehlt – am Namen; zwei verschiedene Personalnummern sind nie dieselbe Person. Die Bilanz gilt als erfüllt
+(„Erhaltungssatz erfüllt“), wenn kein Kopf verloren und keiner doppelt zugeordnet ist. Sonst zeigt die Karte „Erhaltungssatz
+verletzt: 1 verloren · 0 doppelt zugeordnet“ und nennt bis zu fünf Namen („⚠ Erhaltungssatz verletzt: 1 Kopf des IST ist weder einer
+SOLL-Stelle noch einem Pool noch einem Ausscheiden zugeordnet (verlorener Kopf: …). Pool oder Ausscheiden erfassen.“).
+
+| Zustand                                | Bedeutung                                                    | Rechtsgrundlage / BR-Verfahren (letzte Spalte der Matrix) |
+| -------------------------------------- | ------------------------------------------------------------ | --------------------------------------------------------- |
+| **Verbleib Bank SE**                   | Stelle im SOLL der Bank SE                                   | § 99 BetrVG bei Versetzung oder Umgruppierung |
+| **Übergang Käufer-Niederlassung**      | Stelle im SOLL der Käufer-Niederlassung                      | Übergang (§ 613a BGB) → § 99 BetrVG Eingruppierung bei der Käufer-Niederlassung, Besitzstand wahren |
+| **Pool 1 (Bank SE): Verbleib ungeklärt** | Person ohne Stelle bei der Bank SE                         | Weiterbeschäftigung und Sozialplan prüfen (§§ 102, 111, 112 BetrVG); mit Widerspruch: „Widerspruch (§ 613a Abs. 6 BGB): bleibt bei der Bank SE, Kündigungsschutz, Pool 1“ |
+| **Pool 2: Übergang ohne Day-1-Stelle** | Übergang vorgesehen, noch keine Stelle bei der Käufer-Niederlassung | „Stelle zuordnen“, bei vorhandenem Besetzungsvorschlag „Vorschlag übernehmen“ |
+| **Reales Ausscheiden**                 | als [Ausscheiden](#reales-ausscheiden) erfasst               | mit dem Grund, z. B. „Rente: geordnetes Ausscheiden“ |
+| **Doppelt zugeordnet**                 | Stelle im SOLL beider Gesellschaften                         | Doppelzuordnung: klären, wo die Person arbeitet |
+| **Nicht zugeordnet (verloren)**        | kein anderer Zustand trifft zu                               | Keine Zuordnung: Pool oder Ausscheiden erfassen |
+
+**Rangfolge:** Trifft mehr als ein Zustand zu, gilt der erste in dieser Reihenfolge:
+
+1. *Doppelt zugeordnet:* Die Person steht im SOLL der Bank SE *und* im SOLL der Käufer-Niederlassung auf einer Stelle.
+2. *Pool 1 mit Widerspruch:* Die Person liegt in Pool 1 der Bank SE mit dem Kennzeichen „Widerspruch § 613a Abs. 6“.
+3. *Übergang:* Sie steht auf einer Stelle im SOLL der Käufer-Niederlassung.
+4. *Verbleib:* Sie steht auf einer Stelle im SOLL der Bank SE.
+5. *Pool 2:* Sie liegt in Pool 2 der Bank SE oder im Pool der Käufer-Niederlassung (dort geht jede Person über).
+6. *Pool 1:* Sie liegt in Pool 1 der Bank SE.
+7. *Reales Ausscheiden:* Sie ist unter den Ausscheidenden erfasst.
+8. *Nicht zugeordnet:* kein Fall trifft zu. Das ist der Fehler, den der Erhaltungssatz aufdecken soll.
+
+**Widerspruch (§ 613a Abs. 6 BGB):** Der Widerspruch ist eine Erklärung der Person und geht veralteten Angaben der
+Käufer-Niederlassung vor: Die Person gilt sofort als Pool 1 der Bank SE (die Karte nennt sie unter „davon n mit Widerspruch
+(§ 613a Abs. 6 BGB)“), auch wenn die Käufer-Niederlassung sie noch als Stelleninhaber, Besetzungsvorschlag oder Pool-Eintrag führt.
+Dann fordert ein Hinweis, die Käufer-Niederlassung zu bereinigen; zwischen den Gesellschaften verschiebt sich niemand. Nur eine
+Doppelzuordnung geht dem Widerspruch vor.
+
+**Besetzungsvorschläge sind keine Besetzung:** Wer an einer Stelle der Käufer-Niederlassung nur vorgeschlagen ist, bleibt in Pool 2
+(wenn er dort liegt) oder gilt als verloren; die Matrix nennt die Stelle des Vorschlags („Vorschlag: K02“). Erst „Vorschlag
+übernehmen“ besetzt die Stelle.
+
+**Zugänge und Hinweise:** Köpfe im SOLL, die im IST der Bank SE nicht stehen (Einstellungen u. Ä.), sind Zugänge und nicht Teil der
+Bilanz; die Karte nennt sie gesondert („Zugänge im SOLL (nicht Teil der Bilanz): n bei der Bank SE, m bei der
+Käufer-Niederlassung“). Personen aus Pool 2, die bei der Käufer-Niederlassung nirgends vorkommen (weder als Stelle noch als
+Besetzungsvorschlag noch im Pool), weist ein Hinweis aus; das ist kein Fehler des Erhaltungssatzes.
+
+**Zuordnungsmatrix:** Im Abschnitt „Zuordnungsmatrix (Bank SE ↔ Käufer-Niederlassung)“ steht je Kopf eine Zeile mit Person, Stelle
+im IST, SOLL Bank SE, SOLL Käufer-Niederlassung, Zustand und Rechtsgrundlage / BR-Verfahren. Die Suche („Personen suchen“) findet
+Name, Personalnummer, Stelle oder Abteilung; die Chips „Alle“, „Verbleib“, „Übergang“, „Pool 1“, „Pool 2“, „Ausgeschieden“,
+„Doppelt“ und „Verloren“ filtern nach Zustand und nennen die Zahl. Die Liste erscheint seitenweise (100 Zeilen, dann „… weitere
+anzeigen“). Auf der Karte der Personenbilanz führen „Nicht zugeordnete Köpfe in der Zuordnungsmatrix anzeigen“ und „Doppelt
+zugeordnete Köpfe in der Zuordnungsmatrix anzeigen“ zu den Fehlern. Ein verlorener Kopf ist behoben, sobald die Person eine Stelle
+erhält, in einen Pool kommt oder als [Ausscheiden](#reales-ausscheiden) erfasst ist.
+
+### Kapazitätsbilanz (FTE): Day 1, nach TSA-Ende und Stranded Capacity
+
+Die Kapazitätsbilanz rechnet in FTE auf der Ebene des TOM, für das aktive Szenario. Je Funktionsblock gilt **IST = Verbleib + TSA +
+Übergang + Abbau**; ein geplanter **Aufbau** (neue Stellen, Ausschreibung nach § 93 BetrVG) kommt in der Bank SE obendrauf. Die Karte
+„Kapazitätsbilanz (FTE)“ zeigt:
+
+| Zeile                       | Bedeutung                                                                                                         |
+| --------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| IST Bank SE                 | Summe des IST-Volumens aller Funktionsblöcke                                                                      |
+| Verbleib Bank SE            | dauerhaft in der Bank SE bleibende Kapazität                                                                      |
+| TSA (befristet gebunden)    | für das TSA zugunsten der Käufer-Niederlassung gebundene Kapazität (nur mit TSA)                                  |
+| Übergang § 613a             | an die Käufer-Niederlassung übergehende Kapazität                                                                 |
+| Netto-Abbau                 | wegfallende Kapazität                                                                                             |
+| Aufbau in der Bank SE (neu) | geplante neue Kapazität                                                                                           |
+| **Bank SE am Day 1**        | Verbleib + TSA + Aufbau                                                                                           |
+| **Bank SE nach TSA-Ende**   | Verbleib + Aufbau                                                                                                 |
+| **Stranded Capacity**       | TSA-Kapazität ohne Folgegeschäft nach dem Ende des TSA, z. B. „nach Monat 36: 3,0 FTE“; enden Laufzeiten in verschiedenen Monaten, steht jedes Ende gesondert |
+| Käufer-Niederlassung        | Übergang aus der Bank SE, „Zielvolumen laut TOM“ der Käufer-Niederlassung („kein TOM“, solange sie keines hat) und „Aufbau über den Übergang hinaus“ (Zielvolumen − Übergang, mindestens 0) |
+
+Der Status der Karte lautet „Bilanz ausgeglichen“, „x FTE nicht zugeordnet“ oder „x FTE zu viel zugeordnet“. Die Hinweise nennen
+auch die Stranded Capacity („Stranded Capacity: Nach 36 Monaten (Ende des TSA) bleiben 3,0 FTE ohne Folgegeschäft in der Bank SE.“)
+und, wenn die Käufer-Niederlassung ein TOM hat, ob deren Zielvolumen die übergehenden FTE übersteigt (Aufbau mit neuen Planstellen,
+für die die interne Ausschreibung vor externer Besetzung verlangt werden kann, § 93 BetrVG) oder nicht abdeckt (es fehlen Zielstellen).
+Die Stranded Capacity ist ein Planungsrisiko-Indikator und keine rechtliche Schlussfolgerung; die
+[TSA-Auslaufwarnung](#tsa-im-tom-kapazität-laufzeit-und-lebenszyklus) verweist auf die frühzeitige Regelung im Sozialplan.
+
+### Funktionsbilanz: operativer Mindestbedarf und Prozessrisiko
+
+Der Betriebsrat kann je Funktionsblock den **Mindestbedarf (FTE)** erfassen: den operativ nötigen Kapazitätsbedarf der Funktion zur
+Prozessabsicherung (im TOM-Designer in der Zeile „TSA und Mindestbedarf“; leer = nicht erfasst, 0 ist eine gültige Angabe). Die
+Funktionsbilanz vergleicht ihn mit der geplanten Kapazität:
+
+- **Besetzt am Day 1:** Verbleib + TSA + Übergang + Aufbau,
+- **Besetzt nach TSA-Ende:** Verbleib + Übergang + Aufbau (die Funktion wird auch von den Personen erbracht, die im
+  Betriebsübergang übergehen),
+- **Lücke:** Bedarf − Besetzung; über 0 ist eine Unterdeckung.
+
+Blöcke ohne erfassten Mindestbedarf bleiben außen vor. Für jede Unterdeckung am Day 1 erscheint der vorgeschriebene Wortlaut, mit
+Verweis auf § 87 Abs. 1 Nr. 7 BetrVG (Gesundheitsschutz):
+
+```text
+⚠ Prozessrisiko / Überlastungsgefahr (§ 87 Abs. 1 Nr. 7 BetrVG): In Funktion Kreditabwicklung fehlen 1,5 FTE zur operativen Mindestabdeckung.
+```
+
+Ist die Funktion am Day 1 gedeckt und fällt erst nach dem Ende des TSA unter den Mindestbedarf, lautet der Hinweis „⚠ Prozessrisiko
+nach TSA-Ende (§ 87 Abs. 1 Nr. 7 BetrVG): In Funktion … fehlen nach Ablauf des TSA … FTE zur operativen Mindestabdeckung.“ Die Karte
+„Funktionsbilanz (operativer Mindestbedarf)“ führt die Funktionsblöcke mit erfasstem Mindestbedarf tabellarisch auf (Mindestbedarf,
+besetzt und Lücke am Day 1 und nach TSA-Ende). Im TOM-Designer zeigen Chips den Stand („⚠ Mindestbedarf unterschritten: n
+Funktionen“, „⚠ Nach TSA-Ende unter Mindestbedarf: n Funktionen“, „✓ Mindestbedarf gedeckt: n Funktionen erfasst“), und jede Karte
+nennt ihren eigenen („⚠ Am Day 1 fehlen x FTE zum Mindestbedarf“).
+
+### TSA im TOM: Kapazität, Laufzeit und Lebenszyklus
+
+Das **TSA** (Transitional Service Agreement, Übergangsdienstleistungsvertrag) bindet nach dem Betriebsübergang Personen der Bank SE
+befristet für die Käufer-Niederlassung (IT, Backoffice …). Sie bleiben auf ihren Stellen in der Bank SE; nach dem Ende der Laufzeit
+entfällt der Bedarf. Das TOM nimmt es je Funktionsblock in der zweiten Zeile **„TSA und Mindestbedarf“** der SOLL-Karte auf:
+
+| Feld                      | Bedeutung                                                                                                                  |
+| ------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| **TSA-Kapazität (FTE)**   | Kapazität in der Bank SE, die befristet für das TSA gebunden ist (Schritte von 0,5 FTE); sie zählt am Day 1 zum Stellenvolumen der Bank SE |
+| **TSA-Laufzeit (Monate)** | ganze Monate von 1 bis 120; leer = Standard des Szenarios (Vorgabe 36 Monate, im Feld als Platzhalter sichtbar)             |
+| **Mindestbedarf (FTE)**   | operativer Mindestbedarf der Funktion, siehe [Funktionsbilanz](#funktionsbilanz-operativer-mindestbedarf-und-prozessrisiko); leer = nicht erfasst |
+
+Die Bilanz je Block lautet damit **IST = Verbleib + TSA + Übergang + Abbau**; der Aufbau (neue Stellen) steht darüber hinaus. Der
+TOM-Designer zeigt die TSA-Kapazität als eigenen Chip zwischen Verbleib und Übergang („TSA-Kapazität (FTE)“; der Tooltip nennt die
+längste Laufzeit und den Umfang in FTE-Monaten) und hinter dem Stand des Blocks („· TSA 2,0 FTE“); „⚡ Unstimmige Summe“ rechnet das
+TSA mit. Die Standard-Laufzeit ist ein Parameter des [Szenarios](#szenario-manager-management-plan-und-br-gegenentwurf) („Standard-Laufzeit
+TSA (Monate)“, Vorgabe 36). Bei „In SOLL-Organisation & Pool überführen“ zählt die TSA-Kapazität wie der Verbleib.
+
+**Lebenszyklus:** Der Abschnitt „TSA-Lebenszyklus (Übergangsdienstleistungsvertrag)“ des Cockpits zeigt, wie sich die Bindung über
+die Zeit entwickelt:
+
+- *Monatszähler:* Er beginnt mit dem **Stichtag** (Day 1, siehe [Fristenwächter](#fristenwächter-des-übergangsmandats)). Monat 1 ist
+  der erste Kalendermonat danach, am Tag der Wiederkehr des Stichtags beginnt der nächste (Stichtag 01.01.2027: Monat 1 bis zum
+  31.01., Monat 2 ab dem 01.02.). Kapazität mit der Laufzeit n ist bis zum Ende von Monat n gebunden und ab Monat n + 1 frei. Ohne
+  Stichtag gibt es keinen Zähler; die ganze Kapazität gilt dann als gebunden.
+- *Stand:* „Nicht terminiert“ (kein Stichtag oder kein TSA), „Geplant“ (der Stichtag liegt in der Zukunft), „Läuft: Monat 7 von 36“
+  und „Beendet“.
+- *Kennzahlen:* „Heute gebunden“ („x von y FTE“), „Längste Laufzeit“, „FTE-Monate“ (Summe aus FTE × Monaten, ein Kostenindikator des
+  TSA) und „Stranded Capacity“.
+- *Phasen:* „Phase 1: TSA läuft“ (Day 1 bis zum Ende der längsten Laufzeit: die gebundenen FTE) und „Phase 2: nach dem TSA“ (ab dem
+  Folgemonat: die FTE ohne Folgegeschäft); die aktuelle Phase ist gekennzeichnet.
+- *Tabellen:* „Verlauf der gebundenen Kapazität“ (ab Monat 1 und ab jedem Monat nach dem Ende einer Laufzeit: gebunden und frei
+  geworden) und die Funktionsblöcke mit TSA (Laufzeit, FTE-Monate, „Frei ab Monat“).
+
+**TSA-Auslaufwarnung:** Mit TSA-Kapazität erscheint der vorgeschriebene Hinweis (im Abschnitt mit dem Knopf „Warnung kopieren“, in
+den Hinweisen der Bilanzen und in der Beschlussvorlage):
+
+```text
+TSA-Auslaufwarnung: Nach 36 Monaten entfällt der TSA-Bedarf von 3,0 FTE in IT/Infrastruktur. Frühzeitige Qualifizierungs- und Re-Allokationsvereinbarung im Sozialplan (§ 112 BetrVG) verhandeln!
+```
+
+Der Bereich ist die Abteilung der Funktionsblöcke mit TSA, ersatzweise der Name des Blocks. Enden Laufzeiten in verschiedenen Monaten,
+steht je Ende eine Aussage („… in IT/Infrastruktur; nach 24 Monaten entfällt der TSA-Bedarf von … FTE in …“), der Schlusssatz nur
+einmal.
+
+### Szenario-Manager: Management-Plan und BR-Gegenentwurf
+
+Ein **Szenario** ist eine vollständige TOM-Planung (Funktionsblöcke mit Verbleib, TSA, Übergang, Abbau, Aufbau und Mindestbedarf)
+samt Parametern, z. B. der **Management-Plan** der Arbeitgeberseite und der **BR-Gegenentwurf** des Betriebsrats. Sie liegen
+nebeneinander im selben Projekt; das **aktive Szenario** ist das TOM, das der TOM-Designer bearbeitet und auf das sich alle Zahlen
+des Cockpits beziehen. Szenarien betreffen nur das TOM: Die SOLL-Organisation und die Pools gehören nicht dazu. Die Leiste
+**„Szenarien“** steht über der Überschrift des TOM-Designers der Bank SE; die Käufer-Niederlassung hat keine Szenarien:
+
+- *Anlegen:* Solange noch kein Szenario angelegt ist, gilt das TOM als Management-Plan („nicht angelegt“). Szenarien entstehen nur
+  auf ausdrückliche Handlung; bis dahin bleiben Dateien, wie sie waren. „Szenario anlegen“ (später „Neues Szenario“) fragt nach Name
+  und Urheber („Management“ oder „Betriebsrat“; Vorgabe Betriebsrat mit dem Namensvorschlag „BR-Gegenentwurf“, für Management
+  „Management-Plan“), kopiert das TOM und die Parameter des aktiven Szenarios und macht die Kopie zum aktiven Szenario. Beim ersten
+  Anlegen bleibt das heutige TOM als „Management-Plan“ erhalten. In den Dateien heißen die Kennungen `mgmt_proposal` und
+  `br_alternative`, danach `_2`, `_3` …
+- *Bearbeiten* (Stift): Name, Beschreibung, Urheber, „Standard-Laufzeit TSA (Monate)“ (1 bis 120; sie gilt für alle Funktionsblöcke
+  ohne eigene TSA-Laufzeit) und „Ziel-Übergangsquote (%)“ (Anteil des IST-Volumens, der übergehen soll; 0 = keine Zielquote). Jede
+  Eingabe wirkt sofort; aufeinanderfolgende Eingaben in einem Feld sind ein Schritt für „Rückgängig“.
+- *Wechseln:* Das TOM des gewählten Szenarios wird das TOM des Datenstands. Die SOLL-Organisation bleibt unverändert und folgt dem
+  TOM erst mit „In SOLL-Organisation & Pool überführen“.
+- *Löschen:* nach Rückfrage das aktive Szenario samt TOM, nie das letzte; danach wird das erste verbleibende aktiv.
+- Anlegen, Wechseln, Bearbeiten und Löschen sind je ein Schritt für „Rückgängig“.
+
+**Vergleichen:** Ab zwei Szenarien öffnet „Vergleichen“ die Ansicht unter der Leiste; dieselbe Ansicht steht im Cockpit im Abschnitt
+„Szenario-Vergleich: Management-Plan und BR-Gegenentwurf“. Szenario A (Vorgabe: das aktive) und Szenario B (Vorgabe: das erste andere)
+lassen sich wählen und mit „Tauschen“ vertauschen; alle Differenzen sind **B − A**. Verglichen wird das TOM, nicht die
+SOLL-Organisation. Die Ansicht zeigt:
+
+- die *Zusammenfassung* in wenigen Sätzen („BR-Gegenentwurf“ weicht von „Management-Plan“ in 3 von 8 Funktionsblöcken ab; abweichende
+  Kennzahlen; betroffene Abteilungen),
+- die *Kennzahlen der Bank SE* in A, B und Differenz: IST-Volumen, Verbleib Bank SE, TSA-Kapazität, Übergang § 613a BGB, Abbau, Aufbau,
+  Stellenvolumen Bank SE am Tag 1 und nach TSA-Ende, Stranded Capacity nach TSA-Ende, TSA-Umfang (FTE-Monate, Kostenindikator),
+  Funktionen unter dem Mindestbedarf, fehlende FTE gegenüber dem Mindestbedarf, nicht ausgeglichene Funktionsblöcke, Übergangsquote
+  (Übergang / IST), Ziel-Übergangsquote und die Abweichung davon,
+- die *Köpfe* im IST, im Abbau und im Übergang (Schätzung: Anhaltswerte nach „Bestand vorläufig fortschreiben“, keine Auswahl von
+  Personen),
+- die *Funktionsblöcke* Zelle für Zelle (Verbleib, TSA, Übergang, Abbau, Aufbau, Mindestbedarf, TSA-Laufzeit; Unterschiede als
+  „A → B“, Blöcke nur in einem Szenario markiert; „Nur Unterschiede zeigen“ blendet gleiche Blöcke aus) und
+- die *betroffenen Abteilungen* mit ihren FTE-Differenzen.
+
+Die Beschlussvorlage enthält denselben Vergleich, siehe [Exporte und Dateien](#exporte-und-dateien-des-cockpits).
+
+### Organisations-Explorer: Einheiten, Perimeter-Triage und Reifegrad
+
+Der Abschnitt „Organisationsexplorer: Perimeter-Triage und Reifegrad“ zeigt die Organisation als Baumgitter nach **Einheiten**. Eine
+Einheit ist ein Teilbaum; ihre Wurzel ist die Führungsstelle, also eine Stelle mit Unterstellten. Das Gitter zeichnet nur die
+sichtbaren Zeilen und bleibt deshalb auch bei 1.000 Stellen und mehr flüssig.
+
+- *Spalten:* „Einheit“ (Einrückung, Auf-/Zuklappen, Stellenbezeichnung und Name), „Eigene FTE“ und „Eigene Köpfe“ (die
+  Führungsstelle und ihre unmittelbar unterstellten Einzelstellen, ohne Untereinheiten), „FTE kaskadiert“ und „Köpfe kaskadiert“
+  (**Roll-up** des ganzen Teilbaums), „Triage“, „Reifegrad“ und „Aktionen“. Gezählt werden interne Personen: Eine Vakanz zählt als
+  Stelle, aber mit 0 Köpfen und 0 FTE, Externe zählen nicht, auf einer n:1-Stelle zählt jede Person als Kopf. „Einzelstellen anzeigen“
+  blendet auch die Stellen ohne Unterstellte als eigene Zeilen ein.
+- *Teilzeitüberhang:* Übersteigen die Köpfe eines Teilbaums seine FTE, steht ein Warnsymbol an der Zeile („Teilzeitüberhang“): Das
+  Arbeitsrecht zählt Köpfe (§ 111 BetrVG, § 17 KSchG).
+- *Suche und Aufklappen:* „Einheiten suchen“ findet Name, Personalnummer, Stellen-ID, Jobtitel oder Abteilung; mehrere Wörter müssen
+  alle vorkommen, Groß-/Kleinschreibung und Umlaute spielen keine Rolle. Beim Suchen stehen alle Treffer aufgeklappt, die Einheiten
+  darüber bleiben gedimmt sichtbar. „Alles aufklappen“ und „Alles zuklappen“ wirken auf alle Einheiten.
+- *Seite:* Der Schalter „IST“ | „SOLL“ wählt, welche Organisation das Gitter zeigt. Triage und Reifegrad lassen sich nur im IST der
+  Bank SE pflegen; das SOLL ist nur zur Ansicht.
+- *Fokus:* Ein Klick auf eine Einheit, „Auf Teilbaum fokussieren“ in der Spalte „Aktionen“ oder Enter bei einer Einheit ohne
+  Unterstellte wechselt zur Bank SE, fokussiert den Teilbaum und öffnet den Organigramm-Reiter, siehe
+  [Auf Teilbaum fokussieren](#große-organisationen-1000-stellen-und-mehr-suche-fokus-teil-xml).
+- *Übersicht:* Chips nennen je Triage „Stellen · FTE · Köpfe“ und die Einheiten mit eigener bzw. ohne Triage sowie die Zahl der
+  Einheiten je Reifegrad.
+
+**Perimeter-Triage:** Jede Einheit lässt sich einem der drei Stände zuordnen oder bleibt „Nicht triagiert“. Die Oberfläche markiert
+sie mit einem farbigen Punkt, Vorlage und Dateien nennen die Wörter:
+
+| Triage (Wortlaut)                        | Punkt | Bedeutung                                                                      |
+| ---------------------------------------- | ----- | ------------------------------------------------------------------------------ |
+| `Bank SE (Retained / Out-of-Scope)`      | grün  | Die Einheit verbleibt in der Bank SE                                           |
+| `Käufer § 613a (Carve-Out)`              | rot   | Die Einheit geht im Betriebsübergang an die Käufer-Niederlassung über          |
+| `Hybride Einheit (Split / Reorg & TSA)`  | gelb  | Die Einheit wird geteilt oder reorganisiert, gegebenenfalls mit TSA            |
+
+Triage und Reifegrad gelten für die ganze Einheit, **bis eine Untereinheit eine eigene Angabe trägt**: Wirksam ist die eigene
+Angabe, sonst die der nächsthöheren Einheit mit Angabe (beides erbt getrennt). Geerbte Werte und der Standard stehen abgeblendet;
+„Nicht triagiert“ bzw. „Triage entfernen (erbt)“ löscht nur die eigene Angabe.
+
+**Reifegrad (Stage-Gate):** „1. Baseline erfasst“ (Standard, grau), „2. In Bearbeitung / TOM-Entwurf“ (gelb), „3. BR-Ausschuss
+geprüft“ (blau) und „4. Beschluss gefasst / Frozen“ (grün). Stufe 4 trägt den Hinweis „Eingefroren“: Änderungen bleiben möglich,
+sollten aber mit dem BR-Ausschuss abgestimmt werden.
+
+**Sammelauswahl:** Das Kontrollkästchen je Einheit wählt mehrere aus („Alle sichtbaren auswählen“, Strg+A: unter einer Suche nur die
+Treffer; „Auswahl aufheben“, Esc). „Triage setzen“ und „Reifegrad setzen“ (jeweils mit „Unverändert“ und „… entfernen (erbt)“) wirken
+mit „Auf Auswahl anwenden“ auf alle ausgewählten Einheiten in einem Schritt für „Rückgängig“.
+
+**Perimeter in das TOM übernehmen:** „Perimeter in TOM übernehmen“ belegt Verbleib und Übergang der Funktionsblöcke aus der Triage
+vor (nach Rückfrage, ein Schritt für „Rückgängig“): Stellen von Einheiten „Käufer § 613a (Carve-Out)“ gehen über (nach ihrer
+Stellenkapazität), alle übrigen Stellen (auch hybride und nicht triagierte) bleiben in der Bank SE, der Abbau wird 0, und gebundene
+TSA-FTE bleiben erhalten und werden vom Verbleib abgezogen. Betroffen sind nur Funktionsblöcke mit mindestens einer Stelle in einer
+Einheit „Bank SE (Retained / Out-of-Scope)“ oder „Käufer § 613a (Carve-Out)“; Aufbau, TSA, Mindestbedarf und Begründung bleiben
+unberührt. Blöcke, die nicht mehr zum IST passen oder deren TSA den Verbleib übersteigt, bleiben unverändert; die Meldung nennt
+ihre Zahl. Die Schaltfläche ist nur in der Ansicht „IST“ möglich und nur, wenn das TOM aus dem IST abgeleitete Funktionsblöcke hat.
+
+**Tastatur:** ↑ und ↓ bewegen die Markierung, Pos1 und Ende springen zur ersten und letzten Zeile, Bild ↑ und Bild ↓ blättern; →
+klappt auf (bei aufgeklappter Einheit wechselt es zur ersten Zeile darunter), ← klappt zu (sonst wechselt es zur übergeordneten
+Einheit); Enter klappt um (bei einer Einheit ohne Unterstellte fokussiert es sie), die Leertaste wählt aus (in der schreibgeschützten
+Ansicht klappt sie um), `*` klappt alle Geschwister auf, Strg+A wählt alle sichtbaren Einheiten aus, Esc hebt die Auswahl auf.
+
+### Fristenwächter des Übergangsmandats
+
+**Die Regel (§ 21a Abs. 1 BetrVG):** Wird ein Betrieb gespalten, bleibt der Betriebsrat für den abgespaltenen Betriebsteil im Amt und
+führt dessen Geschäfte weiter; er hat unverzüglich Wahlvorstände zu bestellen. Das Übergangsmandat endet, sobald ein neuer
+Betriebsrat gewählt und das Wahlergebnis bekannt gegeben ist, **spätestens sechs Monate nach Wirksamwerden der Spaltung**
+(Stichtag). Durch Betriebsvereinbarung oder Tarifvertrag lässt es sich um **weitere sechs Monate verlängern**, insgesamt also auf
+**höchstens zwölf Monate**. Die Frist ist eine Höchstfrist, keine Mindestdauer: Mit der Wahl eines neuen Betriebsrats und der
+Bekanntgabe des Wahlergebnisses endet das Übergangsmandat früher.
+
+**Eingaben** im Abschnitt „Übergangsmandat (§ 21a BetrVG)“:
+
+- **„Stichtag (Day 1)“:** das Wirksamwerden der Spaltung. Er startet den Monatszähler des [TSA](#tsa-im-tom-kapazität-laufzeit-und-lebenszyklus)
+  und die Frist des Übergangsmandats und gilt für das ganze Projekt: Er steht in den Sitzungsdaten der Bank SE (auch wenn man die
+  Käufer-Niederlassung bearbeitet), ebenso die beiden Vermerke. Wie alle Sitzungsdaten gehören sie nicht zum Verlauf von „Rückgängig“.
+  Ohne gültigen Stichtag gibt es keinen Fristenzähler.
+- **„Wahlvorstand bestellt“:** Die Ampel behält ihre Farbe, aber der Dringlichkeitshinweis entfällt zugunsten des neutralen Vermerks
+  „Wahlvorstand bestellt“.
+- **„Übergangsmandat um sechs Monate verlängert“:** nur durch Betriebsvereinbarung oder Tarifvertrag und vor Fristablauf möglich;
+  insgesamt höchstens zwölf Monate.
+
+**Berechnung:** Fristende = Stichtag + 6 Kalendermonate (derselbe Tag des Monats; hat der Zielmonat weniger Tage, der letzte Tag:
+31.08.2026 → 28.02.2027), bei Verlängerung + 12. Verbleibende Tage = Fristende − heute; am Fristtag selbst läuft das Mandat noch („endet
+heute“). Die Ampel richtet sich nach den verbleibenden Tagen und steht zusätzlich in Worten („Ampel gelb“), damit die Farbe nicht
+allein trägt:
+
+| Ampel        | Verbleibende Tage | Hinweis                                                                                    |
+| ------------ | ----------------- | ------------------------------------------------------------------------------------------ |
+| grün         | mehr als 90       | kein Hinweis                                                                               |
+| gelb         | 61 bis 90         | „Dringend: Wahlvorstand bestellen.“ (§ 21a Abs. 1 BetrVG)                                  |
+| rot          | höchstens 60      | „Gefahr eines betriebsratslosen Zustands“; ohne Verlängerung mit dem Hinweis, dass sie nur durch Betriebsvereinbarung oder Tarifvertrag und vor Fristablauf möglich ist |
+| abgelaufen   | unter 0           | Das Mandat endete; ohne Wahlergebnis eines neu gewählten Betriebsrats besteht bei der Käufer-Niederlassung kein Betriebsrat mehr |
+
+Die Statuszeile lautet z. B. „Übergangsmandat: noch 142 Tage (bis 01.07.2027)“, mit Zusätzen „· verlängert um sechs Monate“ und
+„· Wahlvorstand bestellt“; vor dem Stichtag „Übergangsmandat: Stichtag 03.01.2027 in 30 Tagen (Frist bis 03.07.2027)“. Dazu zeigt der
+Abschnitt einen Fortschrittsbalken und die Daten (Stichtag, spätestes Ende nach sechs Monaten, spätestes Ende bei Verlängerung,
+geltende Frist, verbleibende Tage). Als Chip steht die Frist im Kopf des Cockpits und in der Leiste „Gesellschaft“ („§ 21a BetrVG:
+noch 142 Tage“).
+
+**Voraussetzungen als Hinweise:** Ob die Voraussetzungen des § 21a BetrVG vorliegen, berechnet die App nicht. Der Abschnitt führt sie
+als Hinweise zum Bestätigen auf („bitte bestätigen; die Fristberechnung prüft sie nicht“): Der abgespaltene Betriebsteil erfüllt
+§ 1 Abs. 1 Satz 1 BetrVG (in der Regel mindestens fünf ständige wahlberechtigte Arbeitnehmer, von denen drei wählbar sind), und er wird
+nicht in einen Betrieb eingegliedert, in dem bereits ein Betriebsrat besteht. In der Beschlussvorlage stehen sie als Ankreuzfelder.
+
+### Aufbau, Ausschreibung und Besitzstand bei der Käufer-Niederlassung
+
+Sobald es die Käufer-Niederlassung gibt, zeigt der Abschnitt „Käufer-Niederlassung: Aufbau, § 93 BetrVG und Besitzstand“ vier
+Auswertungen ihres SOLL und der Personen, die aus der Bank SE kommen: den Aufbau, den Ausschreibungs-Monitor, das Besitzstands-Radar und
+den Stand der Beschlüsse nach § 99 BetrVG.
+
+**Aufbau am Day 1 und Day 100:** *Day 1* sind die Stellen mit Stelleninhabern oder Besetzungsvorschlägen aus dem Betriebsübergang
+(mit Köpfen und Vorschlägen), *Day 100* die verbleibenden Vakanzen, die über die interne Ausschreibung zu besetzen sind. Eine
+teilbesetzte Stelle zählt zu Day 1 und mit ihrem freien Teil zu Day 100; beide Teile ergeben die Gesamtkapazität („Gesamt: n Stellen
+mit x FTE im SOLL der Käufer-Niederlassung“).
+
+**Ausschreibungs-Monitor (§ 93 BetrVG):** Der Betriebsrat kann verlangen, dass zu besetzende Arbeitsplätze vor der Besetzung
+innerhalb des Betriebs ausgeschrieben werden. Erfasst werden alle Stellen im SOLL der Käufer-Niederlassung mit freier Kapazität
+(vakant oder teilvakant). Deckt ein Besetzungsvorschlag aus dem Betriebsübergang (§ 613a BGB) die ganze freie Kapazität, ist die
+Stelle „Durch Vorschlag gedeckt“; sonst ist sie ein **Pflichtfall**, bei teilweiser Deckung für den Rest. Die Tabelle nennt Stelle,
+Bezeichnung, Abteilung, Grade, Standort, freie und zu besetzende FTE und den Status („Pflichtfall“, „Durch Vorschlag gedeckt“,
+„Teilvakanz“, dazu die Vorgeschlagenen). Für die Pflichtfälle gilt der vorgeschriebene Satz (bei einer Stelle „… für 1 neu geschaffene
+Planstelle …“):
+
+```text
+Aufforderung zur internen Stellenausschreibung gem. § 93 BetrVG für 5 neu geschaffene Planstellen bei der Käufer-Niederlassung vor externer Besetzung.
+```
+
+„Aufforderungsschreiben anzeigen“ (nur mit Pflichtfällen) öffnet das Schreiben des Betriebsrats an den Arbeitgeber in der
+Druckvorschau („Drucken / Als PDF speichern“, „In Zwischenablage kopieren“). Es ist wie die Beschlussvorlage immer deutsch und
+enthält den Satz als Betreff, den Bezug (Titel und Fachbereich der Sitzungsdaten), die Aufforderung nach § 93 BetrVG, den Hinweis, dass
+der Betriebsrat einer Einstellung die Zustimmung verweigern kann, wenn eine erforderliche Ausschreibung unterbleibt
+(§ 99 Abs. 2 Nr. 5 BetrVG), den Hinweis auf bereits durch Vorschläge gedeckte Stellen, die Tabelle der Planstellen mit offener
+Kapazität und als Absender „Der Betriebsrat (Übergangsmandat gem. § 21a BetrVG)“, wenn die Sitzungsdaten der Käufer-Niederlassung das
+Übergangsmandat vermerken.
+
+**Besitzstands-Radar (§ 613a Abs. 1 BGB):** Jede Person auf einer Stelle der Käufer-Niederlassung (als Stelleninhaber und als
+Besetzungsvorschlag) wird mit ihrer bisherigen Stelle im IST der Bank SE verglichen. Ist die Eingruppierung (Grade) niedriger oder der
+Arbeitszeitanteil kleiner, ist das eine **Warnung** mit dem vorgeschriebenen Alarm; weicht nur die Stellenbezeichnung oder der Standort
+ab, ist es ein **Hinweis**. Ist die Eingruppierung bei einer der beiden Stellen unbekannt (z. B. AT), gibt es dazu keinen Befund.
+
+```text
+⚠ Besitzstandsverletzung gem. § 613a Abs. 1 BGB: Die vorgesehene Eingruppierung bei der Käufer-Niederlassung unterschreitet die bisherigen Arbeitsvertragsbedingungen.
+```
+
+Je Befund nennt die Liste Person, bisherige und neue Stelle und die Unterschiede („Eingruppierung G12 → G10 · Arbeitszeitanteil 1,0 →
+0,6 FTE“).
+
+**§ 99 BetrVG: Ersteingruppierung und Einstellung:** Wer bei der Käufer-Niederlassung auf einer Stelle sitzt, braucht dort eine
+Entscheidung des Betriebsrats nach § 99 BetrVG (Ersteingruppierung unter Wahrung des Besitzstands, § 613a Abs. 1 BGB). Der Block zählt
+die Fälle des Datenstands der Käufer-Niederlassung („n Fälle“, „n offen“, „n Beschlüsse gefasst: a zugestimmt, v verweigert, t
+vertagt“) und nennt die Besetzungsvorschläge, die noch nicht übernommen sind: Erst „Vorschlag übernehmen“ an der SOLL-Kachel macht
+aus einem Vorschlag einen Fall. „Zu den Beschlüssen der Käufer-Niederlassung“ wechselt zur Käufer-Niederlassung und in den Reiter
+Organigramm, wo die Beschlüsse gefasst werden.
+
+### Reales Ausscheiden
+
+Wer geordnet ausscheidet (Rente, Altersteilzeit, Aufhebungsvertrag, Eigenkündigung), zählt in der Personenbilanz als Ausscheiden und
+nicht als verlorener Kopf. Der Abschnitt „Reales Ausscheiden (Rente, Altersteilzeit, Aufhebungsvertrag)“ erfasst es:
+
+- *Erfassen:* „Person suchen“ (Name, Personalnummer oder Stelle; nur Köpfe des IST der Bank SE), „Grund“ („Rente“, „Altersteilzeit“,
+  „Aufhebungsvertrag“, „Eigenkündigung“, „Sonstiges“) und eine „Anmerkung (optional)“ (z. B. das Austrittsdatum); „Erfassen“ legt den
+  Eintrag an. Unter „Vorschläge: Köpfe ohne Zuordnung“ stehen zuerst die Köpfe, die die Personenbilanz sonst als verloren führt.
+  Jede Person hat einen Eintrag; wer erneut erfasst wird, erhält den neuen Eintrag an der Stelle des alten.
+- *Liste:* „Erfasste Ausscheidende“ mit Person, Stelle im IST, Grund und Anmerkung (beides lässt sich ändern) und „Entfernen“. Jede
+  Aktion ist ein Schritt für „Rückgängig“.
+- *Aus dem Pool:* „Als ausgeschieden entfernen“ (Pool 1) und „Entfernen“ (Pool 2) im
+  [Mitarbeiter-Pool](#stelle-und-person-trennen-mitarbeiter-pool) erfassen eine intern geführte Person mit Namen oder Personalnummer
+  zugleich mit dem Grund „Sonstiges“; wer schon erfasst ist, behält seinen Grund.
+
+Das Ausscheiden wirkt nur auf die Personenbilanz; die Prüfpunkte nach BetrVG (Verbleibsanfragen, Schwellenwert) ändert es nicht. Die
+Gründe und Anmerkungen sind besonders sensible Personaldaten, siehe [Datenschutz](#datenschutz).
+
+### Musterfall: Teilbetriebsübergang & 36M-TSA
+
+Unter „IST-Zustand laden“ lädt **Beispiel laden** mit der Auswahl „Musterfall: Teilbetriebsübergang & 36M-TSA“ eine frei erfundene
+Bereichsleitung Operations mit 34 Stellen und 36 Personen (zwei Stellen im Job-Sharing) samt fertigem Planungsstand; das
+Restrukturierungs-Cockpit öffnet sich. Die Abteilungen sind Zahlungsverkehr und IT & Infrastruktur (hybrid), Kreditgeschäft (geht
+über) und Recht & Compliance (verbleibt).
+
+- **TOM:** IST 34,0 FTE = Verbleib 22,0 + TSA 4,0 + Übergang 7,0 + Abbau 1,0. Das TSA binden IT-Betrieb (2,0 FTE, 36 Monate) und
+  IT-Service-Desk (2,0 FTE, 24 Monate); die Auslaufwarnung nennt deshalb zwei Enden. Der Mindestbedarf hat zwei gewollte Lücken:
+  Compliance fehlt am Day 1 eine FTE, IT-Betrieb erst nach dem Ende des TSA.
+- **SOLL und Pools:** nach „Bestand vorläufig fortschreiben“ aus dem TOM abgeleitet, mit sechs Personen in Pool 2 (beim Stand der
+  Unterrichtung und bei der Zielstelle teils gepflegt) und einer Person in Pool 1 mit Widerspruch nach § 613a Abs. 6 BGB. Die
+  wegfallende Stelle trifft eine Person im Ruhestand, die als Ausscheiden (Rente) erfasst ist. Der Erhaltungssatz ist damit erfüllt.
+- **Cockpit-Angaben:** Triage und Reifegrad einiger Einheiten, ein Szenario („Management-Plan“) und der Stichtag 30 Tage nach dem
+  Laden (die Ampel steht auf grün). Die Karten zeigen die gewollten Lücken, die Stranded Capacity und die TSA-Auslaufwarnung.
+- **Käufer-Niederlassung:** Sie legt man danach selbst im Cockpit an („Aus dem Plan der Bank SE anlegen …“, Standard-Einstellungen):
+  Sie erhält 7 Stellen, alle vakant und 6 davon mit Besetzungsvorschlag. Der Ausschreibungs-Monitor zeigt einen Pflichtfall (und damit
+  das Aufforderungsschreiben), der Besitzstands-Radar eine Warnung (Eingruppierung G11 → G9) und einen Hinweis. Für den Vergleich
+  legt man mit „Neues Szenario“ den BR-Gegenentwurf an.
+
+Die älteren Musterfälle stehen im [TOM-Designer](#größere-vorhaben-planen-tom-designer-fte); alle Personen sind frei erfunden.
+
+### Exporte und Dateien des Cockpits
+
+**Beschlussvorlage (Druckvorschau, Word, Markdown, Outlook):** Gibt es etwas zu berichten, enthält die Vorlage einen zusätzlichen
+Abschnitt; sonst bleibt sie Zeichen für Zeichen wie bisher.
+
+- *Bank SE* (Beschlussvorlage 1): **„Bilanzen & TSA-Restrukturierung (§ 613a BGB, § 21a BetrVG, 36M-TSA)“**. Die Überschrift gilt
+  wörtlich; „36M“ steht für die Standardlaufzeit des TSA von 36 Monaten, auch wenn die Laufzeiten abweichen. Die Teile erscheinen nur
+  mit Inhalt: Personenbilanz (Köpfe, Erhaltungssatz), Kapazitätsbilanz (FTE, Day 1 und nach TSA-Ende), Funktionsbilanz (operativer
+  Mindestbedarf), TSA-Lebenszyklus (Übergangsdienstleistungsvertrag, mit der Auslaufwarnung), Szenario-Vergleich (Differenz = B − A),
+  Perimeter-Triage und Reifegrad sowie Übergangsmandat (§ 21a BetrVG) mit den Voraussetzungen als Ankreuzfelder. Die Warnungen
+  stehen im vorgeschriebenen Wortlaut.
+- *Käufer-Niederlassung* (Beschlussvorlage 2): **„Übergangsmandat und Aufbau der Käufer-Niederlassung (§ 21a BetrVG, § 93 BetrVG,
+  § 613a BGB)“** mit Übergangsmandat, Aufbau (Day 1 und Day 100), Ausschreibungs-Monitor mit den Pflichtfällen und dem Besitzstand der
+  übergehenden Personen (§ 613a Abs. 1 BGB).
+- *Wann:* Bei der Bank SE, wenn das TOM TSA-Kapazität oder erfassten Mindestbedarf enthält, es zwei Szenarien gibt, Triage erfasst ist,
+  ein Stichtag gesetzt ist oder es die Käufer-Niederlassung gibt; bei der Käufer-Niederlassung bei einem Stichtag oder Planstellen im
+  SOLL. Ein Fokus-Ausschnitt und ein geöffneter Teilstand (Teil-XML) enthalten den Abschnitt nicht.
+- *Nummerierung:* Die Abschnitte 1 bis 6 bleiben gleich. Der Cockpit-Abschnitt folgt dem TOM-Abschnitt: mit TOM ist er Abschnitt 8
+  (Organisationsstruktur und Notizen rücken auf 9 und 10), ohne TOM Abschnitt 7 (8 und 9). Die Management Summary erhält eine Zeile
+  („Restrukturierungs-Cockpit (Bilanzen, TSA, Übergangsmandat)“ bzw. „Übergangsmandat und Aufbau der Käufer-Niederlassung“) mit Verweis
+  auf den Abschnitt.
+- *Szenario-Vergleich:* A ist das erste Szenario des Managements, B das erste des Betriebsrats; gibt es nicht beide, gelten die
+  ersten beiden Szenarien. Er erscheint nur mit mindestens zwei Szenarien.
+
+**TOM-Abschnitt und PowerPoint:** Enthält das TOM TSA-Kapazität, steht in der Tabelle „TOM- und FTE-Bilanz“ hinter „Verbleib Bank SE“
+die Spalte „TSA-FTE“; Einleitung, die Liste der nicht ausgeglichenen Blöcke („… Verbleib, TSA-FTE, Übergang und Abbau entsprechen nicht
+dem IST-FTE“), der gelbe Hinweis und die Zeile der Management Summary nennen das TSA. Ebenso zeigt die TOM-Folie des
+[PowerPoint-Organigramms](#powerpoint-organigramm-ist-und-soll) eine Spalte „TSA-FTE“ (in der Sprache der Folien) und nennt es in der
+Zusammenfassung. Ohne TSA bleibt alles, wie es war.
+
+**Wo steht was:** Die Markdown-Datei trägt das TOM des aktiven Szenarios mit TSA und Mindestbedarf sowie Stichtag und Vermerke zum
+Übergangsmandat; Szenarien, Triage, Ausscheiden und die Käufer-Niederlassung speichert nur die XML-Datei.
+
+| Angabe                                                  | Markdown (.md)                                              | XML (.xml)                                                                  | CSV                                                                                       |
+| ------------------------------------------------------- | ----------------------------------------------------------- | --------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| TSA-Kapazität, TSA-Laufzeit, Mindestbedarf je Funktionsblock | `tsa_fte`, `tsa_laufzeit_monate`, `mindestbedarf_fte` im `tom` | `tsaFte`, `tsaDurationMonths`, `operationalDemandFte` am `<capability>` | TOM-Bilanz: „TSA (FTE)“, „TSA-Laufzeit (Monate)“, „Mindestbedarf (FTE)“; Daten: „TSA (FTE/Monate)“ |
+| Stichtag, Wahlvorstand bestellt, Mandat verlängert      | `stichtag`, `wahlvorstand_bestellt`, `mandat_verlaengert`   | `<stichtag>`, `<wahlvorstandBestellt>`, `<uebergangsmandatVerlaengert>` in `<meta>` | –                                                                                         |
+| Szenarien mit eigenem TOM und Parametern                | – (nur das TOM des aktiven Szenarios)                       | `<scenarios>`                                                               | TOM-Bilanz: „Szenario“ (Name des aktiven Szenarios)                                       |
+| Triage und Reifegrad der Einheiten                      | –                                                           | `<perimeter>`                                                               | Daten: „Perimeter“, „Reifegrad“                                                           |
+| Reales Ausscheiden                                      | –                                                           | `<departures>`                                                              | –                                                                                         |
+| Käufer-Niederlassung                                    | – (die Markdown-Datei gilt der aktiven Gesellschaft)        | `<entity>`                                                                  | –                                                                                         |
+
+**XML (Version 3):** Die Datei trägt `formatVersion="3"` nur, wenn sie Angaben der Version 3 nutzt: einen gültigen Stichtag,
+„Wahlvorstand bestellt“ oder „Mandat verlängert“, in einem Funktionsblock TSA-Kapazität, eine eigene Laufzeit oder einen erfassten
+Mindestbedarf (auch 0), mindestens ein Szenario, eine Triage oder einen Reifegrad, ein Ausscheiden oder die Käufer-Niederlassung.
+Sonst steht `formatVersion="2"`, und die Datei bleibt Zeichen für Zeichen wie bisher. Version 3 lässt sich nur mit einem Programmstand
+mit Cockpit öffnen; Dateien der Version 1 und 2 lassen sich weiter öffnen. Der Aufbau steht unter
+[Aufbau der XML-Datei](#aufbau-der-xml-datei), die Käufer-Niederlassung als verschachteltes `<entity>` mit denselben Abschnitten wie
+das Wurzelelement.
+
+**CSV:** Die Spalten kommen nur mit entsprechenden Angaben dazu, siehe [CSV für Human Resources](#csv-für-human-resources-excel).
+
+### Grenzen des Cockpits
+
+- **Kein Abgleich in Echtzeit zwischen den beiden Datenständen:** Die Käufer-Niederlassung wird aus dem Plan der Bank SE abgeleitet
+  und danach bearbeitet. Spätere Änderungen am Plan der Bank SE erreichen sie erst mit „Aus dem Plan der Bank SE neu ableiten …“, und
+  das ersetzt ihren Stand. Die Bilanzen und das Besitzstands-Radar vergleichen dagegen immer den aktuellen Stand beider.
+- **Szenarien gelten nur für das TOM:** Funktionsblöcke, TSA, Mindestbedarf und Parameter gehören zu einem Szenario, die
+  SOLL-Organisation und die Pools nicht; sie folgen dem TOM nur mit „In SOLL-Organisation & Pool überführen“.
+- **Das Markdown trägt nicht alles:** Szenarien, Triage und Reifegrad, Ausscheiden und die Käufer-Niederlassung stehen nur in der
+  XML-Datei. Teil-XML (auch der Fokus-Ausschnitt) und Übergangs-Export enthalten sie ebenfalls nicht.
+- **Die Voraussetzungen des § 21a BetrVG werden nicht berechnet:** Der Fristenwächter nennt sie als Hinweise zum Bestätigen. Seine
+  Rechnung (Kalendermonate ab dem Stichtag, ohne Wochenend- und Feiertagsregeln) ist eine Hilfe und keine Rechtsberatung.
+- **Stranded Capacity ist ein Planungsrisiko-Indikator:** Sie zeigt, wie viel TSA-Kapazität nach dem Ende ohne Folgegeschäft bleibt;
+  eine rechtliche Schlussfolgerung (etwa zu Kündigungen oder Sozialauswahl) ist damit nicht verbunden. Der Mindestbedarf beruht auf der
+  Einschätzung des Betriebsrats, die Funktionsbilanz bewertet sie nicht.
+- **Besitzstands-Radar und Personenbilanz sind Vorprüfungen:** Das Radar vergleicht Grade, Arbeitszeitanteil, Stellenbezeichnung und
+  Standort, nicht die Arbeitsverträge; ist die Eingruppierung unbekannt (z. B. AT), gibt es dazu keinen Befund. Der Erhaltungssatz zählt nur die
+  Köpfe des IST der Bank SE: Zugänge und Fremdpersonal liegen außerhalb.
+- **Der Stichtag gilt für das ganze Projekt:** Er und die Vermerke zum Übergangsmandat stehen nur in den Sitzungsdaten der Bank SE.
+- **Sprachen:** Die Oberfläche des Cockpits gibt es auf Deutsch, Englisch und Französisch; Beschlussvorlagen, das Schreiben nach
+  § 93 BetrVG und alle Dateien bleiben deutsch.
+- **Auswertung über das ganze Projekt:** Das Cockpit rechnet immer über den ganzen Datenstand, nie über einen Fokus-Ausschnitt oder
+  einen Teilstand; deren Vorlage enthält deshalb keinen Cockpit-Abschnitt.
+
 ## Exportformate
 
-Alle Formate entstehen im Browser. Bis auf die XML-, CSV- und PowerPoint-Dateien zeigen sie dieselbe Beschlussvorlage.
+Alle Formate entstehen im Browser. Bis auf die XML-, CSV- und PowerPoint-Dateien zeigen sie dieselbe Beschlussvorlage. Sie gelten für
+die aktive Gesellschaft (Bank SE bzw. Käufer-Niederlassung, siehe
+[Zwei Gesellschaften, ein Projekt](#zwei-gesellschaften-ein-projekt-bank-se-und-käufer-niederlassung)); „XML speichern“ sichert das
+ganze Projekt.
 
 | Menü / Eintrag                                              | Ergebnis                                                                                        | Gedacht für                           |
 | ----------------------------------------------------------- | ----------------------------------------------------------------------------------------------- | ------------------------------------- |
@@ -661,16 +1292,21 @@ Alle Formate entstehen im Browser. Bis auf die XML-, CSV- und PowerPoint-Dateien
 | Export / Weitergeben → Outlook-Entwurf (.eml)               | E-Mail-Entwurf mit Betreff und formatierter Vorlage; ein Doppelklick öffnet ihn im Mailprogramm | Einladung an das Gremium              |
 | Export / Weitergeben → Als Mail kopieren (Strg+V)           | Formatierte Vorlage in der Zwischenablage, mit Strg+V in eine geöffnete Nachricht einfügen      | Antwort oder vorhandene Nachricht     |
 | Export / Weitergeben → PowerPoint: IST & SOLL / Nur SOLL / Nur IST (.pptx) | Top-Down-Organigramm als bearbeitbare PowerPoint-Formen (16:9), je gewählter Sprache (Deutsch, Englisch, Französisch) eine Datei, auf Wunsch im Design einer Vorlage, siehe [PowerPoint-Organigramm](#powerpoint-organigramm-ist-und-soll) | Präsentation vor dem Gremium, Abstimmung mit HR |
-| Export / Weitergeben → CSV: Alle Daten für HR / TOM-Bilanz  | CSV-Dateien, siehe [CSV für Human Resources](#csv-für-human-resources-excel)                    | Weiterverarbeitung durch HR in Excel  |
-| Datei / Projekt → Markdown (.md) sichern                    | Vorlage mit vollständigem Datenstand                                                            | Ablage in Git, späteres Bearbeiten    |
-| Datei / Projekt → XML speichern (.xml)                      | Gesamter Datenstand (IST, SOLL, Pool, TOM, Beschlüsse) ohne Vorlagentext, siehe [Aufbau der XML-Datei](#aufbau-der-xml-datei) | Sicherung, Austausch zwischen Rechnern |
+| Export / Weitergeben → CSV: Alle Daten für HR / TOM-Bilanz  | CSV-Dateien, mit Triage, Reifegrad und TSA, wo erfasst, siehe [CSV für Human Resources](#csv-für-human-resources-excel) | Weiterverarbeitung durch HR in Excel  |
+| Datei / Projekt → Markdown (.md) sichern                    | Vorlage mit vollständigem Datenstand der aktiven Gesellschaft                                   | Ablage in Git, späteres Bearbeiten    |
+| Datei / Projekt → XML speichern (.xml)                      | Gesamter Datenstand (IST, SOLL, Pool, TOM, Beschlüsse) ohne Vorlagentext; mit Cockpit-Angaben das ganze Projekt: Szenarien, Triage, Ausscheiden und die Käufer-Niederlassung (Version 3), siehe [Aufbau der XML-Datei](#aufbau-der-xml-datei) | Sicherung, Austausch zwischen Rechnern |
 | Datei / Projekt → Teil-XML: … und Übergangs-Export          | Teilstand eines Teilbaums (Fokus oder je Bereich/Abteilung), Zusammenführen von Teilständen, siehe [Große Organisationen](#große-organisationen-1000-stellen-und-mehr-suche-fokus-teil-xml), und der [Übergangs-Export für den neuen Arbeitgeber](#übergang-zum-neuen-arbeitgeber-besetzungsvorschläge-und-carve-out-export) | Bearbeiten großer Organisationen in Teilen, Betriebsübergang |
+| Cockpit → Käufer-XML exportieren / Käufer-XML laden …       | Datenstand der Käufer-Niederlassung als eigene XML-Datei im Format des Übergangs-Exports, siehe [Zwei Gesellschaften, ein Projekt](#zwei-gesellschaften-ein-projekt-bank-se-und-käufer-niederlassung) | Sicherung und Weitergabe der Käufer-Niederlassung |
+| Cockpit → Aufforderungsschreiben anzeigen                   | Schreiben des Betriebsrats zur internen Ausschreibung (§ 93 BetrVG) in der Druckvorschau (PDF, Zwischenablage), siehe [Aufbau, Ausschreibung und Besitzstand](#aufbau-ausschreibung-und-besitzstand-bei-der-käufer-niederlassung) | Aufforderung an den Arbeitgeber vor externer Besetzung |
 
 Festgehaltene [Beschlüsse und die Frist nach § 99 Abs. 3 BetrVG](#fristenwächter-und-beschlussfassung) stehen in der Vorlage aller
-Formate (Druckvorschau, Word, Markdown, Outlook).
+Formate (Druckvorschau, Word, Markdown, Outlook); ebenso der Cockpit-Abschnitt („Bilanzen & TSA-Restrukturierung …“ bzw.
+„Übergangsmandat und Aufbau der Käufer-Niederlassung …“), sobald es etwas zu berichten gibt, siehe
+[Exporte und Dateien des Cockpits](#exporte-und-dateien-des-cockpits).
 
-- **Nur die Markdown- und die XML-Datei lassen sich wieder öffnen.** Die anderen Formate sind Ausgaben. Solange der
-  aktuelle Stand nicht als Markdown oder XML gesichert ist, warnt der Browser beim Schließen der Seite.
+- **Nur die Markdown- und die XML-Datei lassen sich wieder öffnen** (die Käufer-XML auch über „Käufer-XML laden …“). Die anderen
+  Formate sind Ausgaben. Solange der aktuelle Stand nicht als Markdown oder XML gesichert ist, warnt der Browser beim Schließen der
+  Seite; bei zwei Gesellschaften zählt jede: Die Markdown-Datei sichert die aktive, die XML-Datei das ganze Projekt.
 - **PDF:** im Druckdialog als Ziel „Als PDF speichern“ wählen. Der vorgeschlagene Dateiname entspricht dem
   der anderen Exporte.
 - **Outlook-Entwurf:** Die Datei ist als ungesendet gekennzeichnet (`X-Unsent: 1`). Das klassische Outlook
@@ -689,7 +1325,8 @@ Folien gewählt werden. Je Sprache entsteht eine eigene Datei, deren Kürzel (`D
 Teilbaum:
 
 - **PowerPoint: IST & SOLL (.pptx)** → `BR-OrgChart_<Titel>_<Datum>_<DE|EN|FR>.pptx`: Folie 1 mit dem Titel und der Management Summary
-  (Kennzahlen der Beschlussvorlage, bei einem Konflikt mit der Regelungsabrede der rote Warnkasten), mit TOM die TOM-Bilanz, dann
+  (Kennzahlen der Beschlussvorlage, bei einem Konflikt mit der Regelungsabrede der rote Warnkasten), mit TOM die TOM-Bilanz (bei
+  TSA-Kapazität mit der zusätzlichen Spalte „TSA-FTE“), dann
   das IST-Organigramm (neutrales Blaugrau), das SOLL-Organigramm mit den Farbmarkierungen und – wenn Personen im Pool liegen –
   die Pool-Folie(n) mit Pool 1 (Verbleib ungeklärt, auch Widerspruch nach § 613a Abs. 6 BGB) und Pool 2 (Übergang nach § 613a BGB).
 - **PowerPoint: Nur SOLL-Organigramm (.pptx)** → `BR-OrgChart_<Titel>_SOLL_<Datum>_<DE|EN|FR>.pptx`: das SOLL mit Pool, ohne Summary.
@@ -774,7 +1411,11 @@ Das Menü **Export / Weitergeben** in der Kopfzeile bietet zwei CSV-Dateien ([cs
   einer geteilten Stelle je eine eigene Zeile), je Vakanz bzw. Teilvakanz, je Person in Pool 1 und Pool 2 und je im SOLL
   entfallener Stelle des IST. Die Zeilen einer Stelle ergeben zusammen ihre Kapazität.
 - **CSV: TOM-Bilanz (.csv)** → `BR-OrgBoard_TOM_<Titel>_<Datum>.csv`: alle Funktionsblöcke mit IST-FTE, IST-Köpfen,
-  Verbleib, Übergang § 613a, Abbau, Aufbau, nicht zugeordneten FTE, Quell-Stellen und Begründung, dazu eine Summenzeile.
+  Verbleib, Übergang § 613a, Abbau, Aufbau, nicht zugeordneten FTE (IST − Verbleib − TSA − Übergang − Abbau), Quell-Stellen und
+  Begründung, dazu eine Summenzeile. Trägt ein Funktionsblock TSA-Kapazität, eine eigene TSA-Laufzeit oder einen Mindestbedarf, oder
+  ist ein Szenario benannt, folgen die Spalten `TSA (FTE)`, `TSA-Laufzeit (Monate)` (bei Blöcken mit TSA die eigene oder die
+  Standard-Laufzeit des Szenarios, sonst 36), `Mindestbedarf (FTE)` (nur wenn erfasst) und `Szenario` (Name des aktiven Szenarios);
+  die Summenzeile addiert TSA und erfassten Mindestbedarf. Sonst bleibt die Datei wie bisher.
 
 Spalten der Datendatei: `Zustand` (`IST` = im SOLL fortgeführte Stelle, `SOLL`, `Pool 1 (Verbleib)`,
 `Pool 2 (Übergang § 613a)`, `Entfallen`), `Stellen-ID`, `Personalnummer`, `Name`, `Stellenbezeichnung`, `OHB-Strukturrolle`,
@@ -782,7 +1423,11 @@ Spalten der Datendatei: `Zustand` (`IST` = im SOLL fortgeführte Stelle, `SOLL`,
 `Führungskraft-ID`, `Führungskraft-Name`, `Vorgeschlagene Besetzung (§ 613a)` (Vorschlag an der Stelle bzw. „Zielstelle …“ /
 „Vorschlag für Stelle …“ bei der Person im Pool), `Status § 613a / Widerspruch`, `BR-Zuständig`, `BetrVG-Befunde` und
 `Governance-Hinweise` (in der ersten Zeile der Stelle; Befunde zu einer Person stehen in ihrer Zeile, solche außerhalb der
-BR-Zuständigkeit mit dem Zusatz „(außerhalb BR-Zuständigkeit)“).
+BR-Zuständigkeit mit dem Zusatz „(außerhalb BR-Zuständigkeit)“). Gibt es Triage der Einheiten oder TSA-Angaben, folgen die Spalten
+`Perimeter` (Bezeichnung der wirksamen Triage, z. B. „Käufer § 613a (Carve-Out)“), `Reifegrad` (1 bis 4) und `TSA (FTE/Monate)`
+(z. B. `2,0 / 36`: die gebundenen FTE und die Laufzeit des Funktionsblocks, an jeder seiner Quell-Stellen). Zeilen des SOLL tragen die
+Werte ihrer Einheit im SOLL; Zeilen des IST und entfallene Stellen die im IST; Personen im Pool die ihrer bisherigen Stelle im IST,
+ohne TSA. Ohne diese Angaben bleibt die Datei wie bisher.
 
 **Format für das deutsche Excel:** UTF-8 mit BOM, Semikolon als Trennzeichen, Zeilenende `\r\n`, Felder nach RFC 4180 in
 Anführungszeichen (Anführungszeichen verdoppelt), Zeilenumbrüche in Feldern als Leerzeichen, FTE mit Dezimalkomma („0,6“),
@@ -825,15 +1470,17 @@ Hinweis ab, statt für jede fortgeführte Stelle (sie steht als IST und als SOLL
     `SOLL` ganz, gibt es nichts zu laden.
 - **Ohne Spalte „Zustand“** gilt die ganze Eingabe als neuer SOLL-Stand, gelesen wie die Schnelleingabe; der Pool bleibt.
 - **Spalten des Exports** werden erkannt (`Stellen-ID`, `Stellenkapazität (FTE)`, `Personen-Anteil (FTE)`, `Führungskraft-ID`,
-  `Status § 613a / Widerspruch` …); `Anteil (%)`, `Führungskraft-Name`, `BR-Zuständig`, `BetrVG-Befunde` und `Governance-Hinweise`
-  bleiben unbeachtet. Zeilen aus lauter Semikolons (Excel-Reste) entfallen, und das Hochkomma des Formelschutzes (`'=…`) wird
+  `Status § 613a / Widerspruch` …); `Anteil (%)`, `Führungskraft-Name`, `BR-Zuständig`, `BetrVG-Befunde`, `Governance-Hinweise` und die
+  Spalten des Cockpits (`Perimeter`, `Reifegrad`, `TSA (FTE/Monate)`) bleiben unbeachtet. Zeilen aus lauter Semikolons (Excel-Reste)
+  entfallen, und das Hochkomma des Formelschutzes (`'=…`) wird
   entfernt.
 - Die Spalte `OHB-Strukturrolle` nennt auch die aus der Stellenbezeichnung erkannte Rolle: Eine Rolle, die der Titel ohnehin ergibt,
   gilt danach als nicht ausdrücklich gesetzt (sie wird weiter aus dem Titel abgeleitet).
 
 Das Laden ist **ein Schritt für „Rückgängig“**; das IST und die Beschlüsse bleiben unberührt. Die Meldung nennt Stellen, Vakanzen,
 Pool 1 und Pool 2 und die übersprungenen Zeilen und warnt, wenn keine Stellen-ID des Rücklaufs im IST vorkommt (andere Datei?).
-**Grenzen:** Das CSV enthält nicht alles, was der Datenstand kennt. Beschlüsse, TOM und Sitzungsdaten gehören nicht zum Rücklauf und
+**Grenzen:** Das CSV enthält nicht alles, was der Datenstand kennt. Beschlüsse, TOM, Sitzungsdaten, Szenarien, Triage der Einheiten,
+Ausscheiden und die Käufer-Niederlassung gehören nicht zum Rücklauf und
 bleiben unberührt; die Hinweise (`notiz`) der Personen im Pool bleiben nur erhalten, wenn die Person schon im Pool des geöffneten
 Stands liegt. Wandelt Excel beim Öffnen Personalnummern mit führenden Nullen (`0001234`) in Zahlen um, passen sie nicht mehr zum
 IST: Die Datei dann über **Daten → Aus Text/CSV** laden und die Spalte als Text importieren (siehe oben).
@@ -958,7 +1605,11 @@ nicht dazu.
 | Weiterbeschäftigung prüfen (§ 102 Abs. 3 Nr. 3 BetrVG / § 1 KSchG) | Personen in Pool 1 und unbesetzte interne Stellen oder Teilvakanzen im SOLL zugleich | Abschnitt 5, gelber Kasten |
 | Bank-Governance (Warnung/Hinweis) | Abgleich mit der bankinternen Kompetenzordnung, siehe unten     | Abschnitt 6 |
 | Regelungsabrede-Konflikt (OBS Saarbrücken) | Stelle in Saarbrücken im SOLL-Organigramm oder Berichtslinie zwischen OBS und Bank, siehe unten | Abschnitt 1, roter Warnkasten |
-| TOM- und FTE-Bilanz (§§ 111, 112 BetrVG, § 613a BGB) | Das TOM sieht Abbau, Übergang oder weniger Stellenvolumen in der Bank SE vor, siehe [TOM-Designer](#größere-vorhaben-planen-tom-designer-fte) | Abschnitt 7 (nur mit TOM), gelber Kasten |
+| TOM- und FTE-Bilanz (§§ 111, 112 BetrVG, § 613a BGB) | Das TOM sieht Abbau, Übergang oder weniger Stellenvolumen in der Bank SE vor (der Verbleib zählt einschließlich TSA-Kapazität), siehe [TOM-Designer](#größere-vorhaben-planen-tom-designer-fte) | Abschnitt 7 (nur mit TOM), gelber Kasten |
+| Personenbilanz (Erhaltungssatz, § 111 BetrVG, § 613a BGB) | Kopf des IST der Bank SE ohne Stelle, Pool oder Ausscheiden (verloren) oder auf Stellen beider Gesellschaften (doppelt), siehe [Personenbilanz](#personenbilanz-köpfe-erhaltungssatz-und-zuordnungsmatrix) | Abschnitt 7 bzw. 8 (Cockpit, nur mit Cockpit-Angaben), Warnkasten |
+| Kapazitäts- und Funktionsbilanz, TSA (§ 87 Abs. 1 Nr. 7, § 112 BetrVG) | Nicht zugeordnete FTE, Stranded Capacity nach dem Ende des TSA, Funktion unter dem operativen Mindestbedarf (Day 1 bzw. nach TSA-Ende), siehe [Kapazitätsbilanz](#kapazitätsbilanz-fte-day-1-nach-tsa-ende-und-stranded-capacity) und [Funktionsbilanz](#funktionsbilanz-operativer-mindestbedarf-und-prozessrisiko) | Abschnitt 7 bzw. 8 (Cockpit), Warnkasten |
+| Besitzstand und Ausschreibung bei der Käufer-Niederlassung (§ 613a Abs. 1 BGB, § 93 BetrVG) | Eingruppierung oder Arbeitszeitanteil unterschritten; neu geschaffene Planstellen ohne Besetzungsvorschlag, siehe [Aufbau, Ausschreibung und Besitzstand](#aufbau-ausschreibung-und-besitzstand-bei-der-käufer-niederlassung) | Abschnitt 7 bzw. 8 der Beschlussvorlage 2 (Käufer-Niederlassung), Warnkasten |
+| Übergangsmandat (§ 21a BetrVG) | Frist von höchstens sechs Monaten ab dem Stichtag, durch Vereinbarung um sechs Monate verlängerbar; Ampel, siehe [Fristenwächter](#fristenwächter-des-übergangsmandats) | Abschnitt 7 bzw. 8 (Cockpit) |
 
 Änderungen außerhalb der BR-Zuständigkeit erscheinen grau gestrichelt und in der Vorlage nur zur Information.
 
@@ -1081,7 +1732,13 @@ Druckvorschau, PDF, Word, Markdown und E-Mail. Die Alarme blockieren nichts. Ext
   (`schluessel`, `status`, `gruende`, `frist`, `notiz`); ohne sie fehlen die Felder. Das TOM des
   [TOM-Designers](#größere-vorhaben-planen-tom-designer-fte) steht im optionalen Abschnitt `tom` mit einer Zeile je
   Funktionsblock (`id`, `name`, `abteilung`, `standort`, `grade`, `ist_fte`, `verbleib_fte`, `uebergang_fte`,
-  `abbau_fte`, `aufbau_fte`, `stellen`, `begruendung`); ohne Funktionsblöcke fehlt er. Ältere Dateien ohne diese Felder
+  `abbau_fte`, `aufbau_fte`, `stellen`, `begruendung`; dazu optional `tsa_fte` (TSA-Kapazität), `tsa_laufzeit_monate` (eigene
+  TSA-Laufzeit) und `mindestbedarf_fte`, die fehlen, solange sie nicht erfasst sind); ohne Funktionsblöcke fehlt er. Bei Szenarien
+  steht das TOM des aktiven Szenarios darin. Den Stichtag des Betriebsübergangs und die Vermerke zum Übergangsmandat tragen
+  `stichtag` (`JJJJ-MM-TT`), `wahlvorstand_bestellt: true` und `mandat_verlaengert: true` im Kopf des Frontmatters, nur wenn sie
+  gesetzt sind. **Nur die [XML-Datei](#aufbau-der-xml-datei) speichert** die Szenarien, Triage und Reifegrad der Einheiten, das
+  Ausscheiden und die Käufer-Niederlassung; der Cockpit-Abschnitt der Vorlage ist eine Auswertung und steht nur im Text, nicht im
+  Frontmatter. Ältere Dateien ohne diese Felder
   lassen sich unverändert öffnen, Dateien ohne `soll_pool` mit leerem Pool, Dateien ohne `tom` mit leerem TOM.
 - **Beschlussvorlage:** Management Summary (bei einem Konflikt mit der Konzern-Regelungsabrede mit rotem Warnkasten),
   Tabelle der zustimmungspflichtigen Maßnahmen mit Feldern für die Beschlussfassung, Prüfung der internen
@@ -1089,34 +1746,50 @@ Druckvorschau, PDF, Word, Markdown und E-Mail. Die Alarme blockieren nichts. Ext
   Bank-Governance (Abschnitt 6), der SOLL-Baum (bei geteilten Stellen mit den Anteilen, z. B. „Laura Hoffmann 60 % / Jonas
   Richter 40 %“, und mit der Teilvakanz)
   als Textgrafik und ein Abschnitt für Sitzungsnotizen. Enthält der Datenstand ein TOM, folgt auf Abschnitt 6 als
-  Abschnitt 7 die TOM- und FTE-Bilanz (Tabelle mit Summenzeile, gelber Hinweis zu Betriebsänderung und Sozialplan); der
-  SOLL-Baum und die Notizen sind dann Abschnitt 8 und 9. Die Verweise auf die Abschnitte 1 bis 6 bleiben gleich.
+  Abschnitt 7 die TOM- und FTE-Bilanz (Tabelle mit Summenzeile, bei TSA-Kapazität mit der Spalte „TSA-FTE“, gelber Hinweis zu
+  Betriebsänderung und Sozialplan). Gibt es zum Restrukturierungs-Cockpit etwas zu berichten, folgt der Cockpit-Abschnitt
+  („Bilanzen & TSA-Restrukturierung (§ 613a BGB, § 21a BetrVG, 36M-TSA)“ bzw. bei der Käufer-Niederlassung „Übergangsmandat und
+  Aufbau der Käufer-Niederlassung …“), mit TOM als Abschnitt 8, ohne TOM als Abschnitt 7. Der SOLL-Baum und die Notizen rücken
+  dann nach hinten: mit TOM allein sind sie Abschnitt 8 und 9, mit Cockpit-Abschnitt allein ebenso, mit beiden Abschnitt 9 und 10.
+  Die Verweise auf die Abschnitte 1 bis 6 bleiben gleich, siehe
+  [Exporte und Dateien des Cockpits](#exporte-und-dateien-des-cockpits).
 
 ## Aufbau der XML-Datei
 
 „XML speichern (.xml)“ sichert den gesamten Datenstand ohne Vorlagentext in einer lesbaren Datei
-`BR-OrgBoard_<Titel>_<Datum>.xml`; „XML öffnen (.xml)“ stellt ihn wieder her. Die Datei entsteht und wird gelesen mit den
+`BR-OrgBoard_<Titel>_<Datum>.xml`, bei einem Projekt mit Käufer-Niederlassung beide Gesellschaften samt Szenarien, Triage und
+Ausscheiden; „XML öffnen (.xml)“ stellt ihn wieder her. Die Datei entsteht und wird gelesen mit den
 Schnittstellen des Browsers (`DOMParser`, `XMLSerializer`), Sonderzeichen und Umlaute maskiert das DOM. Aufbau, verkürzt
 und mit Attributnamen statt Werten:
 
 ```xml
-<brOrgBoard formatVersion="2" createdAt="2026-03-02">
+<brOrgBoard formatVersion="2|3" createdAt="2026-03-02">   <!-- 3 nur mit Angaben der Version 3 (siehe unten), sonst 2 -->
   <meta> <titel/> <fachbereich/> <sitzungsdatum/> <top/> <uebergangsmandat>true</uebergangsmandat>
-         <eingangUnterrichtung>2026-12-07</eingangUnterrichtung> <unterrichtungVollstaendig>false</unterrichtungVollstaendig> </meta>
+         <eingangUnterrichtung>2026-12-07</eingangUnterrichtung> <unterrichtungVollstaendig>false</unterrichtungVollstaendig>
+         <stichtag>2027-01-01</stichtag> <wahlvorstandBestellt>true</wahlvorstandBestellt>
+         <uebergangsmandatVerlaengert>true</uebergangsmandatVerlaengert> </meta>
   <scope type="partial|carveout" rootId anchorParentId department occupancyMode poolScope includeCutPositions/>   <!-- nur in Teil-XML bzw. Übergangs-Export -->
   <istOrg>  <node id personnelNumber name title grade location department isInternal fte positionCapacity structureRole> … </node> </istOrg>
-  <tom>     <capability id name department location targetGrade istFte sollKeepFte sollTransferFte sollCutFte sollNewFte>
+  <tom>     <capability id name department location targetGrade istFte sollKeepFte sollTransferFte sollCutFte sollNewFte
+                        tsaFte tsaDurationMonths operationalDemandFte>
               <source id/> … <rationale>Text</rationale> </capability> </tom>
   <sollOrg> <node …> <suggestedOccupant name personnelNumber fte isInternal/> … </node> </sollOrg>
   <sollPool> <poolPerson id personnelNumber name oldTitle oldGrade oldLocation oldDepartment isInternal fte note
                          transfer transferConsent objected613a suggestedTargetId/> </sollPool>
   <decisions> <decision key status reasons extensionUntil> <note>Text</note> </decision> </decisions>   <!-- nur mit Beschlüssen -->
+  <perimeter> <unit id status stage/> … </perimeter>                                    <!-- Version 3: Triage und Reifegrad -->
+  <scenarios active>                                                                    <!-- Version 3: Szenarien -->
+    <scenario id name author createdAt tsaMonths targetTransferRatio> <description>Text</description> <tom> … </tom> </scenario> …
+  </scenarios>
+  <departures> <departure oldNodeId name personnelNumber fte reason> <note>Text</note> </departure> </departures>   <!-- Version 3 -->
+  <entity id="BUYER" name="Käufer-Niederlassung" role="acquirer">                      <!-- Version 3: Käufer-Niederlassung -->
+    <meta/> <istOrg/> <tom/> <sollOrg/> <sollPool/> <decisions/> </entity>
 </brOrgBoard>
 ```
 
 - Untergeordnete Stellen stehen als `<node>` in ihrer Führungskraft. Optionale Angaben (Personalnummer, Stellenanteil,
   Strukturrolle, Notiz, Übergang, Stand der Unterrichtung, Widerspruch, Zielstelle, Übergangsmandat, Eingang der
-  Unterrichtung) fehlen, wenn sie nicht gesetzt sind.
+  Unterrichtung, Stichtag, TSA, Mindestbedarf) fehlen, wenn sie nicht gesetzt sind.
 - **Frist (§ 99 Abs. 3 BetrVG):** `<eingangUnterrichtung>` (Datum `JJJJ-MM-TT`) und `<unterrichtungVollstaendig>false</unterrichtungVollstaendig>`
   in `<meta>`, nur wenn gesetzt; ein ungültiges Datum wird beim Lesen überlesen.
 - **Beschlüsse:** `<decisions>` steht nach `<sollPool>` und nur mit gefassten Beschlüssen. `key` ist die Maßnahme (`Art|Stellen-ID|Person`),
@@ -1130,23 +1803,54 @@ und mit Attributnamen statt Werten:
 - **Besetzungsvorschläge:** `<suggestedOccupant name personnelNumber fte isInternal/>` unter dem `<node>` einer vakanten oder
   teilvakanten Stelle, nur wenn es einen gibt.
 - **Übergangsmandat:** `<uebergangsmandat>true</uebergangsmandat>` in `<meta>`, nur wenn vermerkt.
+- **Version 2 und 3:** `formatVersion="3"` steht nur, wenn die Datei Angaben der Version 3 nutzt (die folgenden Punkte bis zur
+  Käufer-Niederlassung): ein gültiger Stichtag, „Wahlvorstand bestellt“ oder „Mandat verlängert“; in einem Funktionsblock TSA-Kapazität,
+  eine eigene TSA-Laufzeit oder ein erfasster Mindestbedarf (auch 0); mindestens ein Szenario, eine Triage oder ein Reifegrad, ein
+  Ausscheiden oder die Käufer-Niederlassung. Sonst steht `formatVersion="2"`, und die Datei bleibt Zeichen für Zeichen wie bisher
+  (auch lesbar mit älteren Ständen). Die App liest die Versionen 1 bis 3.
+- **TSA und Mindestbedarf (Version 3):** Am `<capability>` stehen `tsaFte` (für das TSA gebundene FTE, nur über 0),
+  `tsaDurationMonths` (eigene Laufzeit in ganzen Monaten, 1 bis 1200) und `operationalDemandFte` (Mindestbedarf, 0 ist gültig), jeweils
+  nur wenn erfasst; ein `tsaFte` von 0 gilt beim Lesen als nicht gesetzt. Die Bilanz je Block lautet IST = Verbleib + TSA + Übergang +
+  Abbau.
+- **Stichtag und Übergangsmandat (Version 3):** `<stichtag>` (Datum `JJJJ-MM-TT`), `<wahlvorstandBestellt>true</wahlvorstandBestellt>`
+  und `<uebergangsmandatVerlaengert>true</uebergangsmandatVerlaengert>` in `<meta>`, nur wenn gesetzt; ein ungültiges Datum wird beim
+  Lesen überlesen. Sie stehen in den Sitzungsdaten der Bank SE.
+- **Triage und Reifegrad (Version 3):** `<perimeter>` hält je Einheit eine `<unit id status stage/>`: `id` ist die Stellen-ID der
+  Führungsstelle, `status` `retained`, `carveout` oder `hybrid`, `stage` 1 bis 4; ein Eintrag ohne beides entfällt, ebenso beim Speichern
+  Angaben zu Stellen, die es nicht mehr oder nicht als Führungsstelle gibt.
+- **Szenarien (Version 3):** `<scenarios active>` mit je Szenario einem `<scenario id name author createdAt tsaMonths
+  targetTransferRatio>`: `author` ist `management` oder `works_council`, `tsaMonths` die Standard-Laufzeit des TSA, `targetTransferRatio`
+  die Ziel-Übergangsquote (0 bis 1); darin stehen `<description>` und das `<tom>` des Szenarios. `active` nennt das aktive Szenario; das
+  `<tom>` an der Wurzel ist das TOM des Datenstands, also das des aktiven Szenarios.
+- **Ausscheiden (Version 3):** `<departures>` mit je einem `<departure oldNodeId name personnelNumber fte reason>` (`reason` =
+  `retirement`, `partial_retirement`, `termination_agreement`, `resignation` oder `other`) und optional `<note>`; Name oder
+  Personalnummer muss vorhanden sein.
+- **Käufer-Niederlassung (Version 3):** Das verschachtelte `<entity id="BUYER" name role="acquirer">` (höchstens eines) hat dieselben
+  Abschnitte wie das Wurzelelement. „XML öffnen“ lädt es in die Käufer-Niederlassung. Die „Käufer-XML“ des Cockpits ist dagegen eine
+  eigene Datei im Format des Übergangs-Exports (`<scope type="carveout" …>`, ohne `<entity>`), siehe
+  [Zwei Gesellschaften, ein Projekt](#zwei-gesellschaften-ein-projekt-bank-se-und-käufer-niederlassung).
 - **Mehrere Personen je Stelle (n:1):** Sie stehen als `<occupant name personnelNumber fte isInternal/>` unter dem `<node>`,
   eine abweichende Kapazität der Planstelle als Attribut `positionCapacity`. Bei genau einer Person bleibt es bei den
-  Attributen am `<node>`; das `formatVersion` bleibt 2, ältere Dateien lassen sich unverändert öffnen.
+  Attributen am `<node>`; das `formatVersion` bleibt 2 (solange keine Angaben der Version 3 hinzukommen), ältere Dateien lassen sich
+  unverändert öffnen.
 - **Teilstand (Teil-XML):** `<scope type="partial" rootId anchorParentId department/>` steht nach `<meta>` und nur in Dateien
   aus „Fokus-Teilbaum speichern“ bzw. „Nach Bereichen/Abteilungen zerlegen“. `rootId` nennt die Wurzel des Teilbaums,
   `anchorParentId` ihre Führungskraft im Gesamtstand (fehlt bei einer Wurzel auf oberster Ebene), `department` die wirksame
   Abteilung. Die Wurzel steht in den Bäumen ganz oben und behält ihre Abteilung ausdrücklich. Ohne `<scope>` (oder mit
-  `type="full"`) gilt die Datei als Gesamtstand; ältere Dateien lassen sich unverändert öffnen und das `formatVersion` bleibt 2.
-  `type` muss `full`, `partial` oder `carveout` sein, ein Teilstand braucht `rootId`.
+  `type="full"`) gilt die Datei als Gesamtstand; ältere Dateien lassen sich unverändert öffnen und das `formatVersion` bleibt 2
+  (solange keine Angaben der Version 3 hinzukommen). `type` muss `full`, `partial` oder `carveout` sein, ein Teilstand braucht
+  `rootId`. Die herausgeschnittenen Teil-XML-Dateien tragen weder `<scenarios>` noch `<perimeter>`, `<departures>` oder `<entity>`.
 - **Übergangs-Export (carveout):** `<scope type="carveout" occupancyMode poolScope includeCutPositions/>` kennzeichnet die
   Datei aus „Gestrichene / Übergangs-Stellen exportieren (Neuer AG)“: `<istOrg/>` ist leer, `<sollOrg>` enthält die übertragenen
-  Stellen, `<tom>` das Ziel-TOM (`istFte="0"`). `occupancyMode` ist `assigned`, `vacantWithSuggestion` oder `vacantClean`,
+  Stellen, `<tom>` das Ziel-TOM (`istFte="0"`), `<meta>` Stichtag und Vermerke zum Übergangsmandat der Bank SE (nicht die Frist nach
+  § 99 Abs. 3 BetrVG). `occupancyMode` ist `assigned`, `vacantWithSuggestion` oder `vacantClean`,
   `poolScope` ist `transferPool`, `allPools` oder `none`; beide sind nur Angaben zur Erzeugung. „XML öffnen“ lädt die Datei als
   neues Projekt, siehe [Übergangs-Export](#übergang-zum-neuen-arbeitgeber-besetzungsvorschläge-und-carve-out-export).
 - **Prüfung beim Öffnen:** Eine leere oder ungültige Datei, ein falsches Wurzelelement, ein nicht unterstütztes
-  `formatVersion`, ein fehlender Abschnitt `istOrg` oder `sollOrg`, ungültige Werte (z. B. Grade, Stellenanteil,
-  negative FTE) und eine `DOCTYPE`- oder `ENTITY`-Deklaration (Schutz vor Entitätsbomben) führen zu einer
+  `formatVersion` (unterstützt: 1 bis 3), ein fehlender Abschnitt `istOrg` oder `sollOrg`, ungültige Werte (z. B. Grade, Stellenanteil,
+  negative FTE, TSA-Laufzeit außerhalb von 1 bis 1200 Monaten), ungültige Angaben der Version 3 (ein unbekannter `author`, `status`,
+  `stage` oder `reason`, doppelte Kennungen von Szenarien oder Einheiten, ein `active` ohne zugehöriges Szenario, mehr als eine
+  `entity`) und eine `DOCTYPE`- oder `ENTITY`-Deklaration (Schutz vor Entitätsbomben) führen zu einer
   Fehlermeldung; der bisherige Stand bleibt unverändert. Dateien ohne `meta`, `sollPool` oder `tom` lassen sich öffnen,
   die fehlenden Teile sind dann leer.
 - Die Datei enthält Personaldaten. `.gitignore` schließt `BR-OrgBoard_*.xml` aus, siehe [Datenschutz](#datenschutz).
@@ -1164,7 +1868,7 @@ und mit Attributnamen statt Werten:
 | Zuordnung von Personen zwischen IST und SOLL | `matchPersons` in [betrvg.ts](./src/utils/betrvg.ts)                  |
 | Mitarbeiter-Pools (Pool 1 / Pool 2): Entfernen, Zuweisen, Widerspruch, Besetzungsvorschlag, Hinweis zur Weiterbeschäftigung | [pool.ts](./src/utils/pool.ts), `checkContinuedEmployment` in [betrvg.ts](./src/utils/betrvg.ts) |
 | Übergangs-Export für den neuen Arbeitgeber (Carve-out): Auswahl der Stellen und Personen, Besetzungsvarianten | [carveOut.ts](./src/utils/carveOut.ts) |
-| CSV-Export für HR / Excel: Spalten, Format, Schutz gegen Formel-Injektion | [csvExport.ts](./src/utils/csvExport.ts) |
+| CSV-Export für HR / Excel: Spalten (auch Perimeter, Reifegrad, TSA und Szenario), Format, Schutz gegen Formel-Injektion | [csvExport.ts](./src/utils/csvExport.ts) |
 | Kennzeichnungen für vakante Stellen (deutsch, englisch, französisch) | `VACANCY_MARKER`, `FOREIGN_VACANCY_MARKER` in [occupancy.ts](./src/utils/occupancy.ts) |
 | Spaltenüberschriften der Schnelleingabe (deutsch, englisch, französisch) | `HEADER_ALIASES` in [quickInput.ts](./src/utils/quickInput.ts)     |
 | HR-Rücklauf (CSV „Alle Daten für HR“ als neuer SOLL-Stand) | `parseSollReturnInput` in [quickInput.ts](./src/utils/quickInput.ts), `replaceSoll` in [board.ts](./src/utils/board.ts) |
@@ -1174,16 +1878,26 @@ und mit Attributnamen statt Werten:
 | Bank-Governance: Regeln, Schwellen, Fundstellen, Erkennungsmuster | [governanceCheck.ts](./src/utils/governanceCheck.ts); Texte in [areas/governance.ts](./src/i18n/areas/governance.ts) |
 | Strukturrollen: Bezeichnungen, Erkennung aus dem Titel (auch englische und französische Titel), Führungsebenen | [structureRole.ts](./src/utils/structureRole.ts) |
 | Regelungsabrede (OBS): Prüfung, Fundstellen und Texte | [governance.ts](./src/utils/governance.ts)             |
-| Zustandswechsel von IST, SOLL, Pool, TOM und Beschlüssen (Rückgängig, Wiederholen, Abgleich von IST-Korrekturen) | [board.ts](./src/utils/board.ts) |
-| TOM: Funktionsblöcke ableiten, FTE-Bilanz, Überführung ins SOLL | [tom.ts](./src/utils/tom.ts); Texte in [areas/tomText.ts](./src/i18n/areas/tomText.ts) und [areas/tom.ts](./src/i18n/areas/tom.ts) |
+| Zustandswechsel von IST, SOLL, Pool, TOM und Beschlüssen (Rückgängig, Wiederholen, Abgleich von IST-Korrekturen), dazu Szenarien (anlegen, wechseln, ändern, löschen), Triage der Einheiten und Ausscheiden | [board.ts](./src/utils/board.ts) |
+| TOM: Funktionsblöcke ableiten, FTE-Bilanz (einschließlich TSA), Überführung ins SOLL | [tom.ts](./src/utils/tom.ts); Texte in [areas/tomText.ts](./src/i18n/areas/tomText.ts) und [areas/tom.ts](./src/i18n/areas/tom.ts) |
+| TSA: Standard-Laufzeit (`DEFAULT_TSA_MONTHS`, `MAX_TSA_INPUT_MONTHS`), Lebenszyklus (Monatszähler, Phasen, Verlauf), Auslaufwarnung; gemeinsame Felder der Dateiformate | [tsa.ts](./src/utils/tsa.ts), [tsaFields.ts](./src/utils/tsaFields.ts) |
+| Kapazitäts- und Funktionsbilanz, bilaterale Gesamtauswertung | [reconciliation.ts](./src/utils/reconciliation.ts); Texte in [areas/balanceText.ts](./src/i18n/areas/balanceText.ts) |
+| Personenbilanz: Erhaltungssatz, Zustände und Rangfolge, Zuordnungsmatrix, Gründe des Ausscheidens | [personBalance.ts](./src/utils/personBalance.ts); Texte in [areas/personText.ts](./src/i18n/areas/personText.ts) |
+| Szenarien: Modell, Parameter, Kennzahlen, Vergleich Funktionsblock für Funktionsblock | [scenarios.ts](./src/utils/scenarios.ts); Texte in [areas/scenarioText.ts](./src/i18n/areas/scenarioText.ts), Oberfläche in [ScenarioBar.tsx](./src/components/ScenarioBar.tsx), [ScenarioComparePanel.tsx](./src/components/ScenarioComparePanel.tsx) und [areas/scenarioUi.ts](./src/i18n/areas/scenarioUi.ts) |
+| Perimeter-Triage und Reifegrad: Vererbung, Zusammenfassung, „Perimeter in TOM übernehmen“ | [perimeter.ts](./src/utils/perimeter.ts); Texte in [areas/perimeterText.ts](./src/i18n/areas/perimeterText.ts) |
+| Organisations-Explorer: Roll-up, Zeilen des Baumgitters, sichtbarer Ausschnitt | [orgExplorer.ts](./src/utils/orgExplorer.ts), [OrgExplorer.tsx](./src/components/OrgExplorer.tsx); Texte in [areas/explorer.ts](./src/i18n/areas/explorer.ts) |
+| Übergangsmandat: Fristenwächter und Ampel (`MANDATE_MONTHS`, `MANDATE_YELLOW_DAYS`, `MANDATE_RED_DAYS`), Besitzstands-Radar, Ausschreibungs-Monitor, Aufforderungsschreiben, Day 1 / Day 100 | [mandate.ts](./src/utils/mandate.ts); Texte in [areas/mandateText.ts](./src/i18n/areas/mandateText.ts) |
+| Zwei Gesellschaften: Ableitung der Käufer-Niederlassung, Datenstände für XML und CSV, Auswertung des Cockpits, Stichtag | [projectState.ts](./src/utils/projectState.ts) |
+| Restrukturierungs-Cockpit: Reiter, Karten, Abschnitte, Umschalter der Gesellschaft | [RestructuringCockpit.tsx](./src/components/RestructuringCockpit.tsx) mit [BalanceCards.tsx](./src/components/BalanceCards.tsx), [TsaPanel.tsx](./src/components/TsaPanel.tsx), [ReconciliationMatrix.tsx](./src/components/ReconciliationMatrix.tsx), [DeparturesPanel.tsx](./src/components/DeparturesPanel.tsx), [MandatePanel.tsx](./src/components/MandatePanel.tsx), [BuyerPanel.tsx](./src/components/BuyerPanel.tsx) und [EntitySwitch.tsx](./src/components/EntitySwitch.tsx); Texte in [areas/cockpit.ts](./src/i18n/areas/cockpit.ts) |
 | Stellenanteil (FTE): Rechnen, Eingabe, Anzeige | [fte.ts](./src/utils/fte.ts)                                        |
 | Mehrere Personen je Stelle (n:1): Kapazität, Köpfe, Teilvakanz | [occupancy.ts](./src/utils/occupancy.ts)                |
-| XML-Datei: Export, Import, Dateiname       | [xmlSerialization.ts](./src/utils/xmlSerialization.ts)                  |
+| XML-Datei: Export, Import, Dateiname, Wahl der Version 2 oder 3 (`xmlFormatVersionFor`) | [xmlSerialization.ts](./src/utils/xmlSerialization.ts) |
 | Teil-XML: Herausschneiden, Zerlegen nach Ebenen, Zusammenführen, Konfliktprüfung | [xmlMerge.ts](./src/utils/xmlMerge.ts)         |
 | Große Organisationen: Suche, Filtermodi, Fokus-Pfad, Auf-/Zuklappen, erste Anzeige (`LARGE_TREE`, `INITIAL_TILES`) | [treeFilter.ts](./src/utils/treeFilter.ts) |
-| Beispiele der Oberfläche (PWM, Musterfälle § 613a und Teilzeit) | [sampleData.ts](./src/sampleData.ts)                |
+| Beispiele der Oberfläche (PWM, Musterfälle § 613a, Teilzeit und Teilbetriebsübergang & 36M-TSA) | [sampleData.ts](./src/sampleData.ts) |
 | Formulierungen der Prüfhinweise (Deutsch, Englisch, Französisch) | [findingText.ts](./src/utils/findingText.ts), Texte in [areas/findings.ts](./src/i18n/areas/findings.ts) |
 | Inhalt und Texte der Beschlussvorlage      | [meetingDocument.ts](./src/utils/meetingDocument.ts), gilt für alle Formate |
+| Abschnitt „Bilanzen & TSA-Restrukturierung“ der Beschlussvorlage: Bausteine, Überschriften, Anlass | [cockpitDocument.ts](./src/utils/cockpitDocument.ts) |
 | Gestaltung der Word-Datei                  | [wordExport.ts](./src/utils/wordExport.ts)                              |
 | PowerPoint-Organigramm: Folien, Kopf- und Fußzeile, Summary, Pool-Folien | [pptxExport.ts](./src/utils/pptxExport.ts) |
 | PowerPoint-Export: Dialog (Umfang, Sprachen), Dateiname mit Sprachkürzel, mehrere Downloads nacheinander | [PptxExportDialog.tsx](./src/components/PptxExportDialog.tsx), [pptxFileName.ts](./src/utils/pptxFileName.ts), [multiDownload.ts](./src/utils/multiDownload.ts) |
@@ -1212,15 +1926,24 @@ Beim Aufruf über GitHub Pages protokolliert GitHub die IP-Adresse des Aufrufs.
 Exportierte Vorlagen und HR-Exporte enthalten Personaldaten, in jedem Format:
 
 - **Nicht in dieses Repository:** Sobald es auf GitHub liegt, wären die Dateien dort einsehbar. `.gitignore`
-  schließt deshalb `BR-Vorlage_*` (Markdown, Word, Outlook-Entwurf, PDF), `BR-OrgBoard_*.xml` (XML-Datenstand),
-  `BR-OrgChart_*.pptx` (PowerPoint-Organigramm) und `*.csv` aus. Umbenannte Dateien erfasst diese Regel nicht.
+  schließt deshalb `BR-Vorlage_*` (Markdown, Word, Outlook-Entwurf, PDF), `BR-OrgBoard_*.xml` (XML-Datenstand, auch die
+  Käufer-XML), `BR-OrgChart_*.pptx` (PowerPoint-Organigramm) und `*.csv` aus. Umbenannte Dateien erfasst diese Regel nicht.
 - **Personalnummern:** Sie sind personenbezogene Kennungen. Die Markdown- und die XML-Datei enthalten sie im Datenstand
-  (Frontmatter, auch im Mitarbeiter-Pool `soll_pool` und in Besetzungsvorschlägen); die App zeigt sie an den Kacheln und in
+  (Frontmatter, auch im Mitarbeiter-Pool `soll_pool` und in Besetzungsvorschlägen, die XML-Datei auch beim Ausscheiden und in der
+  Käufer-Niederlassung); die App zeigt sie an den Kacheln und in
   Tooltips an. Die PowerPoint-Folien zeigen den Namen, eine Personalnummer nur, wenn kein Name erfasst ist. Auf Wunsch lassen
   sich Namen weglassen und nur Personalnummern verwenden.
 - **Beschlüsse:** Die Beschlüsse zu den § 99-Maßnahmen samt Anmerkungen stehen in der Vorlage und im Datenstand (`beschluesse`
   bzw. `<decisions>`); ihr Schlüssel enthält den Namen der betroffenen Person (klein geschrieben). Anmerkungen daher knapp und
   sachlich halten. Ein Fokus-Ausschnitt trägt nur die Beschlüsse zu seinen eigenen Maßnahmen, Teil-XML und Übergangs-Export keine.
+- **Restrukturierungs-Cockpit:** Die XML-Datei des Projekts enthält zusätzlich die Käufer-Niederlassung mit allen Namen und
+  Personalnummern, die Szenarien samt TOM, die Triage der Einheiten und das **Ausscheiden** mit Name, Personalnummer, bisheriger
+  Stelle, Grund (Rente, Altersteilzeit, Aufhebungsvertrag, Eigenkündigung) und Anmerkung. Grund und Anmerkung sind besonders
+  sensible Personaldaten: nur erfassen, was für die Personenbilanz nötig ist, und Anmerkungen (z. B. das Austrittsdatum) knapp und
+  sachlich halten. Der Cockpit-Abschnitt der Beschlussvorlage nennt Personen mit Namen (verlorene und doppelt zugeordnete Köpfe, der
+  Besitzstand mit Personalnummer); das Aufforderungsschreiben nach § 93 BetrVG nennt nur Stellen, keine Personen. Auch die
+  Käufer-XML aus dem Cockpit enthält Namen, Personalnummern und Arbeitszeitanteile. Weitergeben wie die übrigen Dateien: nur auf einer
+  datenschutzrechtlichen Grundlage und an berechtigte Stellen.
 - **Übergangs-Export und CSV:** Die Datei für den neuen Arbeitgeber (`BR-OrgBoard_Uebergang_*.xml`) und die CSV-Dateien
   enthalten Namen, Personalnummern und Arbeitszeitanteile. Sie nur auf einer datenschutzrechtlichen Grundlage (z. B. dem
   Betriebsübergang nach § 613a BGB bzw. der Beteiligung des Betriebsrats) und an berechtigte Stellen weitergeben; die Variante

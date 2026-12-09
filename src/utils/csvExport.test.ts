@@ -1,10 +1,20 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest'
-import type { DiffFinding, EmployeeNode, GovernanceFinding, MeetingMeta, OrgTree, PoolPerson, TomCapability } from '../types.ts'
+import type { DiffFinding, EmployeeNode, GovernanceFinding, MeetingMeta, OrgTree, PoolPerson, TomCapability, UnitTags } from '../types.ts'
 import { SAMPLE_HYBRID_BANK, SAMPLE_PART_TIME_BANK } from '../sampleData.ts'
 import { analyzeDiff } from './betrvg.ts'
 import { DEFAULT_CARVE_OUT_OPTIONS, extractCarveOutState } from './carveOut.ts'
-import { CSV_COLUMNS, CSV_STATES, TOM_CSV_COLUMNS, csvFileName, exportOrgToCsv, exportTomToCsv } from './csvExport.ts'
+import {
+  CSV_COCKPIT_COLUMNS,
+  CSV_COLUMNS,
+  CSV_STATES,
+  TOM_CSV_COLUMNS,
+  TOM_CSV_TSA_COLUMNS,
+  csvFileName,
+  exportOrgToCsv,
+  exportTomToCsv,
+  type CsvOptions,
+} from './csvExport.ts'
 import { checkGovernance } from './governanceCheck.ts'
 import { buildLargeOrg } from './largeOrg.ts'
 import { moveToTransferPool, objectToTransfer, type PlanState } from './pool.ts'
@@ -527,6 +537,210 @@ describe('exportTomToCsv', () => {
     const [, first] = parseCsv(exportTomToCsv(target, summarizeTom(target)))
     // Ziel-TOM beim neuen Arbeitgeber: IST 0, das Übergangsvolumen steht als Aufbau (2,0 FTE), nichts ist offen.
     expect(first.slice(4, 11)).toEqual(['0,0', '', '0,0', '0,0', '0,0', '2,0', '0,0'])
+  })
+})
+
+describe('exportTomToCsv: TSA, Mindestbedarf und Szenario', () => {
+  const block = (patch: Partial<TomCapability>): TomCapability => ({
+    id: 'CAP10',
+    name: 'IT-Betrieb',
+    department: 'IT/Infrastruktur',
+    location: 'FRA',
+    targetGrade: null,
+    istFte: 6,
+    sollKeepFte: 2,
+    sollTransferFte: 1.5,
+    sollCutFte: 0.5,
+    sollNewFte: 0,
+    sourceNodeIds: ['ZV05'],
+    rationale: '',
+    ...patch,
+  })
+  const ownMonths = block({ tsaFte: 2, tsaDurationMonths: 24, operationalDemandFte: 4 })
+  const defaultMonths = block({ id: 'CAP11', name: 'Service Desk', tsaFte: 1.5 })
+  const demandOnly = block({ id: 'CAP12', name: 'Recht', operationalDemandFte: 0 })
+  const plain = block({ id: 'CAP13', name: 'Reporting' })
+  const capabilities = [ownMonths, defaultMonths, demandOnly, plain]
+  const csvOf = (blocks: readonly TomCapability[], options?: Parameters<typeof exportTomToCsv>[3]) =>
+    exportTomToCsv(blocks, summarizeTom(blocks), undefined, options)
+  /** Die Zellen hinter den bisherigen Spalten der TOM-Bilanz, je Zeile. */
+  const extra = (csv: string) => parseCsv(csv).map((cells) => cells.slice(TOM_CSV_COLUMNS.length))
+
+  it('hängt TSA, Laufzeit, Mindestbedarf und Szenario hinter die bisherigen Spalten, wenn ein Block TSA oder Mindestbedarf trägt', () => {
+    const csv = csvOf(capabilities, { scenarioName: 'BR-Gegenentwurf; kurzes TSA' })
+    const rows = parseCsv(csv)
+
+    expect(rows[0]).toEqual([...TOM_CSV_COLUMNS, 'TSA (FTE)', 'TSA-Laufzeit (Monate)', 'Mindestbedarf (FTE)', 'Szenario'])
+    expect([...TOM_CSV_TSA_COLUMNS]).toEqual(['TSA (FTE)', 'TSA-Laufzeit (Monate)', 'Mindestbedarf (FTE)', 'Szenario'])
+    expect(rows.every((cells) => cells.length === TOM_CSV_COLUMNS.length + 4)).toBe(true)
+    // Mindestbedarf: erfasst (auch 0,0) oder leer; die Summenzeile addiert TSA und den erfassten Mindestbedarf.
+    expect(extra(csv).slice(1)).toEqual([
+      ['2,0', '24', '4,0', 'BR-Gegenentwurf; kurzes TSA'],
+      ['1,5', '36', '', 'BR-Gegenentwurf; kurzes TSA'],
+      ['0,0', '', '0,0', 'BR-Gegenentwurf; kurzes TSA'],
+      ['0,0', '', '', 'BR-Gegenentwurf; kurzes TSA'],
+      ['3,5', '', '4,0', ''],
+    ])
+    // Das Semikolon im Namen des Szenarios steht in Anführungszeichen (RFC 4180).
+    expect(csv).toContain(';"BR-Gegenentwurf; kurzes TSA"\r\n')
+    // Die bisherigen Spalten bleiben unverändert (FTE mit Dezimalkomma, Verbleib ohne TSA).
+    expect(rows[1].slice(0, 4)).toEqual(['CAP10', 'IT-Betrieb', 'IT/Infrastruktur', 'FRA'])
+    expect(rows[1].slice(4, 6)).toEqual(['6,0', ''])
+    expect(rows[1].slice(6, 10)).toEqual(['2,0', '1,5', '0,5', '0,0'])
+  })
+
+  it('nimmt für Blöcke mit TSA ohne eigene Laufzeit die Standard-Laufzeit des Szenarios, sonst 36 Monate', () => {
+    const months = (options?: Parameters<typeof exportTomToCsv>[3]) =>
+      extra(csvOf(capabilities, options))
+        .slice(1, 5)
+        .map((cells) => cells[1])
+
+    expect(months()).toEqual(['24', '36', '', ''])
+    expect(months({ defaultTsaMonths: 18 })).toEqual(['24', '18', '', ''])
+    expect(months({ defaultTsaMonths: 0 })).toEqual(['24', '36', '', ''])
+    // Ohne Szenario bleibt dessen Spalte leer, mit TSA stehen die Spalten trotzdem.
+    expect(extra(csvOf(capabilities)).slice(1).every((cells) => cells[3] === '')).toBe(true)
+  })
+
+  it('führt bei einem benannten Szenario auch ohne TSA und Mindestbedarf alle vier Spalten', () => {
+    const csv = csvOf([plain], { scenarioName: ' Management-Plan ' })
+
+    expect(extra(csv)).toEqual([[...TOM_CSV_TSA_COLUMNS], ['0,0', '', '', 'Management-Plan'], ['0,0', '', '', '']])
+  })
+
+  it('lässt die Datei ohne TSA, Mindestbedarf und Szenario byteweise unverändert', () => {
+    const blocks = [plain, block({ id: 'CAP14', name: 'Controlling' })]
+    const base = exportTomToCsv(blocks, summarizeTom(blocks))
+
+    expect(csvOf(blocks, {})).toBe(base)
+    expect(csvOf(blocks, { scenarioName: '  ', defaultTsaMonths: 12 })).toBe(base)
+    expect(parseCsv(base)[0]).toEqual([...TOM_CSV_COLUMNS])
+    expect(base).not.toMatch(/TSA|Mindestbedarf|Szenario/)
+    // Ein TSA von 0 und eine ungültige Laufzeit zählen nicht als Angabe.
+    expect(csvOf([{ ...blocks[0], tsaFte: 0, tsaDurationMonths: 0 }, blocks[1]])).toBe(base)
+  })
+})
+
+describe('exportOrgToCsv: Perimeter, Reifegrad und TSA', () => {
+  const rec = (id: string, name: string, managerId: string | null, department = ''): NodeRecord => ({
+    id,
+    name,
+    title: managerId === null ? 'Bereichsleitung' : 'Sachbearbeiter/in',
+    grade: 9,
+    location: 'FRA',
+    department,
+    isInternal: true,
+    managerId,
+  })
+  const records = [
+    rec('A1', 'Chefin Eins', null, 'Betrieb'),
+    rec('A2', 'Lena Leitung', 'A1', 'IT'),
+    rec('A3', 'Tom Techniker', 'A2'),
+    rec('A4', 'Uta Ulm', 'A2'),
+    rec('B2', 'Uwe Unit', 'A1', 'Recht'),
+    rec('B3', 'Vera Voll', 'B2'),
+  ]
+  const before = buildTree(records).tree
+  const after = buildTree(records.filter((record) => record.id !== 'A4')).tree
+  const pool: PoolPerson[] = [
+    { oldNodeId: 'A4', name: 'Uta Ulm', oldTitle: 'Sachbearbeiter/in', oldGrade: 9, oldLocation: 'FRA', oldDepartment: 'IT', isInternal: true, transfer: true },
+    { oldNodeId: 'X99', name: 'Max Muster', oldTitle: '', oldGrade: null, oldLocation: 'FRA', oldDepartment: '', isInternal: true },
+  ]
+  // A2 und alles darunter: Carve-out, Reifegrad 2; A4 ist selbst hybrid und erbt nur den Reifegrad; B2 verbleibt in der Bank SE.
+  const TAGS: UnitTags = { A2: { perimeter: 'carveout', stage: 2 }, A4: { perimeter: 'hybrid' }, B2: { perimeter: 'retained' } }
+  const TSA = new Map([
+    ['A3', { fte: 2, months: 36 }],
+    ['B3', { fte: 0, months: 12 }],
+  ])
+  const CARVE_OUT = 'Käufer § 613a (Carve-Out)'
+  const HYBRID = 'Hybride Einheit (Split / Reorg & TSA)'
+  const RETAINED = 'Bank SE (Retained / Out-of-Scope)'
+  const exportCsv = (options?: CsvOptions) =>
+    exportOrgToCsv({ ist: before, soll: after, sollPool: pool }, analyzeDiff(before, after, pool), [], options)
+  /** Datenzeilen als Objekt je Zeile nach den Spaltennamen der Kopfzeile (auch für Spalten außerhalb von `CSV_COLUMNS`). */
+  const byHeader = (csv: string): Record<string, string>[] => {
+    const [header, ...rows] = parseCsv(csv)
+    return rows.map((cells) => Object.fromEntries(header.map((name, index) => [name, cells[index]])))
+  }
+
+  it('führt je Stelle die wirksame Triage, den Reifegrad und das TSA: eigene Angabe, sonst die des nächsten Vorfahren', () => {
+    const csv = exportCsv({ unitTags: TAGS, tsa: TSA })
+    const rows = parseCsv(csv)
+
+    expect(rows[0]).toEqual([...CSV_COLUMNS, 'Perimeter', 'Reifegrad', 'TSA (FTE/Monate)'])
+    expect([...CSV_COCKPIT_COLUMNS]).toEqual(['Perimeter', 'Reifegrad', 'TSA (FTE/Monate)'])
+    expect(rows.every((cells) => cells.length === CSV_COLUMNS.length + 3)).toBe(true)
+
+    const tagged = byHeader(csv).map((row) => [row.Zustand, row['Stellen-ID'], row.Perimeter, row.Reifegrad, row['TSA (FTE/Monate)']])
+    const continued = [
+      ['A1', '', '1', ''],
+      ['A2', CARVE_OUT, '2', ''],
+      ['A3', CARVE_OUT, '2', '2,0 / 36'],
+      ['B2', RETAINED, '1', ''],
+      ['B3', RETAINED, '1', ''],
+    ]
+    expect(tagged).toEqual([
+      ...continued.map((cells) => ['IST', ...cells]),
+      ...continued.map((cells) => ['SOLL', ...cells]),
+      // Pool: Triage und Reifegrad der bisherigen Stelle, ohne TSA; unbekannte Stellen bleiben leer.
+      ['Pool 1 (Verbleib)', 'X99', '', '', ''],
+      ['Pool 2 (Übergang § 613a)', 'A4', HYBRID, '2', ''],
+      ['Entfallen', 'A4', HYBRID, '2', ''],
+    ])
+  })
+
+  it('lässt die Datei ohne Angaben zu Perimeter und TSA byteweise unverändert', () => {
+    const base = exportCsv()
+
+    expect(parseCsv(base)[0]).toEqual([...CSV_COLUMNS])
+    expect(exportCsv({})).toBe(base)
+    expect(exportCsv({ unitTags: {}, tsa: new Map() })).toBe(base)
+    expect(exportCsv({ unitTags: { A2: {} } })).toBe(base)
+  })
+
+  it('hängt die Spalten auch an, wenn nur Perimeter oder nur TSA angegeben ist; die andere Angabe bleibt leer', () => {
+    const onlyTsa = byHeader(exportCsv({ tsa: TSA }))
+    expect(Object.keys(onlyTsa[0]).slice(-3)).toEqual([...CSV_COCKPIT_COLUMNS])
+    expect(onlyTsa.every((row) => row.Perimeter === '' && row.Reifegrad === '')).toBe(true)
+    expect(onlyTsa.find((row) => row.Zustand === 'SOLL' && row['Stellen-ID'] === 'A3')!['TSA (FTE/Monate)']).toBe('2,0 / 36')
+
+    const onlyTags = byHeader(exportCsv({ unitTags: { B2: { stage: 4 } }, includeIst: false }))
+    expect(onlyTags.some((row) => row.Zustand === 'IST')).toBe(false)
+    expect(onlyTags.every((row) => row['TSA (FTE/Monate)'] === '')).toBe(true)
+    expect(onlyTags.find((row) => row['Stellen-ID'] === 'B3')).toMatchObject({ Perimeter: '', Reifegrad: '4' })
+    expect(onlyTags.find((row) => row['Stellen-ID'] === 'A1')).toMatchObject({ Perimeter: '', Reifegrad: '1' })
+  })
+
+  it('bleibt als HR-Rücklauf lesbar: Die zusätzlichen Spalten werden überlesen', () => {
+    const plain = parseSollReturnInput(exportCsv(), { existingPool: pool })
+    const extended = parseSollReturnInput(exportCsv({ unitTags: TAGS, tsa: TSA }), { existingPool: pool })
+
+    expect(extended.issues).toEqual(plain.issues)
+    expect(extended.warnings).toEqual(plain.warnings)
+    expect(extended.counts).toEqual(plain.counts)
+    expect(extended.soll).toEqual(plain.soll)
+    expect(extended.pool).toEqual(plain.pool)
+    expect(flattenTree(extended.soll).map((node) => node.id)).toEqual(['A1', 'A2', 'A3', 'B2', 'B3'])
+  })
+
+  it('berechnet die wirksame Triage einer Organisation mit mehr als 1.000 Stellen in kurzer Zeit', () => {
+    const org = buildLargeOrg()
+    const unit = flattenTree(org).find((node) => node.department === 'Abteilung 03-05')!
+    const diff = analyzeDiff(org, org, [])
+
+    const started = performance.now()
+    const csv = exportOrgToCsv({ ist: org, soll: org, sollPool: [] }, diff, [], {
+      unitTags: { [unit.id]: { perimeter: 'carveout', stage: 3 } },
+    })
+    const elapsed = performance.now() - started
+    const soll = byHeader(csv).filter((row) => row.Zustand === 'SOLL')
+
+    expect(flattenTree(org).length).toBeGreaterThanOrEqual(1000)
+    expect(new Set(soll.filter((row) => row.Perimeter === CARVE_OUT).map((row) => row['Stellen-ID']))).toEqual(
+      new Set(flattenTree([unit]).map((node) => node.id)),
+    )
+    expect(soll.filter((row) => row.Perimeter === '').every((row) => row.Reifegrad === '1')).toBe(true)
+    expect(elapsed).toBeLessThan(2000)
   })
 })
 

@@ -9,6 +9,10 @@ import { NO_EXEMPTIONS, type AreaExemptions } from './types.ts'
 /** Hinweis hinter der Beschreibung der beiden Musterfälle, die sofort geladen werden. */
 const DE_LOADED_NOW = ' Wird sofort geladen: IST, SOLL-Kopie, Sitzungsdaten und das vorbereitete TOM.'
 
+/** Hinweis hinter der Beschreibung des Musterfalls „Teilbetriebsübergang & 36M-TSA“, der fertig geplant geladen wird. */
+const DE_TSA_LOADED_NOW =
+  ' Wird sofort geladen: IST, SOLL mit Pool 1 und Pool 2, TOM mit TSA, Szenario und Stichtag; das Restrukturierungs-Cockpit öffnet sich.'
+
 export const de = {
   /** Spalten der Schnelleingabe in der Standardreihenfolge (auch `QUICK_INPUT_FORMAT` in quickInput.ts) */
   format: 'ID; Name; Titel; Standort; Grade; Abteilung; INT/EXT; Manager-ID; Personalnummer; Strukturrolle; FTE',
@@ -153,6 +157,19 @@ export const de = {
         'Alle Personen sind frei erfunden.' +
         DE_LOADED_NOW,
     },
+    /** Beschreibung wie `SAMPLE_TSA_BANK.description` in sampleData.ts (ein Test vergleicht beide) */
+    tsaBank: {
+      label: 'Musterfall: Teilbetriebsübergang & 36M-TSA',
+      description:
+        'Teilbetriebsübergang (§ 613a BGB) mit 36-monatigem TSA: Die Bank SE gibt das Kreditgeschäft (6 Stellen) und eine Stelle ' +
+        'im IT-Betrieb an die Käufer-Niederlassung ab; IT-Betrieb und Service-Desk erbringen danach befristet Services für sie ' +
+        '(TSA: 4,0 FTE, 36 bzw. 24 Monate). Das sind 34 Stellen mit 36 Personen (zwei Stellen im Job-Sharing). Das TOM nennt den ' +
+        'Mindestbedarf (eine Lücke am Tag 1, eine weitere erst nach dem TSA-Ende), das SOLL samt Pool 1 und Pool 2 ist abgeleitet ' +
+        '(ein Widerspruch), ein Ausscheiden (Rente), die Triage einiger Einheiten und ein Szenario sind erfasst; der Stichtag ' +
+        'liegt 30 Tage nach dem Laden. Im Restrukturierungs-Cockpit lässt sich danach die Käufer-Niederlassung aus dem Plan der ' +
+        'Bank SE anlegen. Alle Personen sind frei erfunden.' +
+        DE_TSA_LOADED_NOW,
+    },
   },
 }
 
@@ -285,6 +302,18 @@ export const en: typeof de = {
         'whereas labour law (§ 111 BetrVG, § 17 KSchG) counts heads. With a 2.0 FTE reduction, three persons are affected. ' +
         'All persons are fictitious.' +
         ' Loaded immediately: current state, target-state copy, meeting data and the prepared TOM.',
+    },
+    tsaBank: {
+      label: 'Sample case: partial transfer of undertaking & 36M TSA',
+      description:
+        'Partial transfer of undertaking (§ 613a BGB) with a 36-month TSA: Bank SE hands the lending business (6 positions) and ' +
+        'one IT operations position over to the buyer branch; IT operations and the service desk then provide time-limited ' +
+        'services for it (TSA: 4.0 FTE, 36 and 24 months). In total there are 34 positions with 36 persons (two positions with job ' +
+        'sharing). The TOM states the minimum demand (one gap on Day 1, another only after the TSA ends), the target state ' +
+        'including Pool 1 and Pool 2 is derived (one objection), a departure (retirement), the triage of some units and a ' +
+        'scenario are recorded; the transfer date is 30 days after loading. In the restructuring cockpit the buyer branch can ' +
+        'then be created from the plan of Bank SE. All persons are fictitious.' +
+        ' Loaded immediately: current state, target state with Pool 1 and Pool 2, TOM with TSA, scenario and transfer date; the restructuring cockpit opens.',
     },
   },
 }
@@ -429,6 +458,19 @@ export const fr: typeof de = {
         'mais douze têtes\u00A0: la planification se fait en ETP, alors que le droit du travail (§ 111 BetrVG, § 17 KSchG) compte ' +
         'les têtes. Avec une réduction de 2,0 ETP, trois personnes sont concernées. Toutes les personnes sont fictives.' +
         ' Chargé immédiatement\u00A0: situation actuelle, copie de la situation cible, données de la réunion et TOM préparé.',
+    },
+    tsaBank: {
+      label: 'Cas type\u00A0: transfert partiel d’entreprise & TSA de 36 mois',
+      description:
+        'Transfert partiel d’entreprise (§ 613a BGB) avec un TSA de 36 mois\u00A0: Bank SE cède l’activité de crédit (6 postes) et ' +
+        'un poste de l’exploitation informatique à la succursale de l’acquéreur\u00A0; l’exploitation informatique et le service ' +
+        'desk fournissent ensuite à celle-ci des services temporaires (TSA\u00A0: 4,0 ETP, 36 et 24 mois). Au total, 34 postes ' +
+        'avec 36 personnes (deux postes en partage de poste). Le TOM indique le besoin minimal (une lacune au Jour 1, une autre ' +
+        'seulement après la fin du TSA), la situation cible avec le Pool 1 et le Pool 2 est dérivée (une opposition), un départ ' +
+        '(retraite), le triage de certaines unités et un scénario sont saisis\u00A0; la date de transfert se situe 30 jours après ' +
+        'le chargement. Dans le cockpit de restructuration, la succursale de l’acquéreur peut ensuite être créée à partir du ' +
+        'plan de Bank SE. Toutes les personnes sont fictives.' +
+        ' Chargé immédiatement\u00A0: situation actuelle, situation cible avec le Pool 1 et le Pool 2, TOM avec TSA, scénario et date de transfert\u00A0; le cockpit de restructuration s’ouvre.',
     },
   },
 }

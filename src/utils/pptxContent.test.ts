@@ -159,3 +159,91 @@ describe('pptxContent: Englisch und Französisch', () => {
     expect(row('fr').get('Conflit avec l’accord de groupe (Regelungsabrede, OBS Sarrebruck)')).toBe(`${conflicts} – voir le point d’attention juridique`)
   })
 })
+
+describe('pptxContent: TOM mit TSA-Kapazität', () => {
+  // Zahlungsverkehr-Musterfall mit TSA: Im Inlandsblock (4,0 FTE) bleiben 2,0 FTE, 1,0 FTE sind für das TSA gebunden, 1,0 FTE fällt weg.
+  const withTsaPlan = (change: Partial<TomCapability> = {}) =>
+    SAMPLE_HYBRID_BANK.tom.map((capability) =>
+      capability.name === 'Inlands- & SEPA-Zahlungsverkehr' ? { ...capability, sollKeepFte: 2, tsaFte: 1, ...change } : capability,
+    )
+  const documentWith = (tom: readonly TomCapability[]) => {
+    const plan = applyTomToSoll(SAMPLE_HYBRID_BANK.ist, tom, { mode: 'preserve' })
+    return documentFor(SAMPLE_HYBRID_BANK.ist, plan.soll, { pool: plan.sollPool, tom, meta: SAMPLE_HYBRID_BANK.meta })
+  }
+  const withTsa = documentWith(withTsaPlan())
+  const tomLabel = { de: 'TOM- und FTE-Bilanz (Makro-Übersicht)', en: 'TOM and FTE balance (macro overview)', fr: 'Bilan TOM et ETP (vue macro)' } as const
+  const tomLine = (doc: MeetingDocument, locale: 'de' | 'en' | 'fr') => rowPairs(summaryRows(doc, locale)).find(([label]) => label === tomLabel[locale])?.[1]
+  const amount = (text: string | undefined) => Number((text ?? '').replace(',', '.'))
+
+  it.each([
+    ['de', 'IST 10,0 FTE → Verbleib Bank SE 5,0, TSA-FTE 1,0, Übergang § 613a 2,0, Abbau 2,0 – siehe Beschlussvorlage, Abschnitt 7'],
+    ['en', 'Current 10.0 FTE → Remaining at Bank SE 5.0, TSA FTE 1.0, Transfer § 613a 2.0, Reduction 2.0 – see resolution template, section 7'],
+    ['fr', 'Actuel 10,0 ETP → Maintien chez Bank SE 5,0, ETP TSA 1,0, Transfert § 613a 2,0, Réduction 2,0 – voir le modèle de décision, section 7'],
+  ] as const)('nennt in der Zeile der Management Summary die TSA-Kapazität als eigenen Teil, sodass die Zahlen aufgehen (%s)', (locale, line) => {
+    expect(tomLine(withTsa, locale)).toBe(line)
+  })
+
+  it('führt die TSA-Kapazität in jeder Zeile und in der Summe: IST = Verbleib + TSA + Übergang + Abbau', () => {
+    const section = tomSection(withTsa, 'de')!
+    expect(section.rows.map((row) => [row.keepFte, row.tsaFte, row.transferFte, row.cutFte])).toEqual([
+      ['1,0', '0,0', '0,0', '0,0'],
+      ['2,0', '1,0', '0,0', '1,0'],
+      ['0,0', '0,0', '2,0', '1,0'],
+      ['2,0', '0,0', '0,0', '0,0'],
+    ])
+    expect(section.total).toEqual({ name: 'Summe', istFte: '10,0', keepFte: '5,0', tsaFte: '1,0', transferFte: '2,0', cutFte: '2,0', newFte: '0,0', rationale: '' })
+    for (const row of [...section.rows, section.total]) {
+      expect(amount(row.keepFte) + amount(row.tsaFte) + amount(row.transferFte) + amount(row.cutFte), row.name).toBeCloseTo(amount(row.istFte), 6)
+    }
+    expect(section.unbalanced).toEqual([])
+  })
+
+  it('schreibt Zeilen und Summe mit der Dezimalschreibweise der Sprache (Englisch, Französisch)', () => {
+    expect(tomSection(withTsa, 'en')?.total).toEqual({ name: 'Total', istFte: '10.0', keepFte: '5.0', tsaFte: '1.0', transferFte: '2.0', cutFte: '2.0', newFte: '0.0', rationale: '' })
+    expect(tomSection(withTsa, 'fr')?.rows[1]).toMatchObject({ keepFte: '2,0', tsaFte: '1,0', cutFte: '1,0' })
+  })
+
+  it('zählt im Hinweis zu Betriebsänderung und Sozialplan die TSA-Kapazität zum Verbleib und nennt ihren befristeten Anteil', () => {
+    const { summary } = withTsa.tom!
+    // Deutsch wie der Hinweis der Beschlussvorlage
+    const expected = tomAlert(summary)
+    expect(tomAlertFor(summary, 'de')).toEqual(expected && { title: expected.title, detail: expected.detail })
+    expect(tomAlertFor(summary, 'de')?.detail).toBe(
+      'Den 10,0 IST-FTE stehen nur 6,0 Verbleib-FTE in Bank SE gegenüber (2,0 Abbau, 2,0 Übergang § 613a). ' +
+        'Ein erzwungenes Bewerbungsverfahren ersetzt keine Sozialauswahl (§ 1 Abs. 3 KSchG). ' +
+        'Von den Verbleib-FTE sind 1,0 FTE nur befristet für das TSA gebunden; danach entfällt der Bedarf (Stranded Capacity).',
+    )
+    expect(tomAlertFor(summary, 'en')?.detail).toBe(
+      'The 10.0 current FTE are matched by only 6.0 remaining FTE at Bank SE (2.0 reduction, 2.0 transfer § 613a). ' +
+        'A forced application procedure does not replace social selection (§ 1 para. 3 KSchG). ' +
+        'Of the remaining FTE, 1.0 FTE are tied up only temporarily for the TSA; once it has ended, the demand ceases (stranded capacity).',
+    )
+    expect(tomAlertFor(summary, 'fr')?.detail).toBe(
+      'Aux 10,0 ETP actuels ne correspondent que 6,0 ETP maintenus chez Bank SE (2,0 réduction, 2,0 transfert § 613a). ' +
+        'Une procédure de candidature imposée ne remplace pas la sélection sociale (§ 1 al. 3 KSchG). ' +
+        'Sur les ETP maintenus, 1,0 ETP ne sont mobilisés que temporairement pour le TSA\u00A0; à son terme, le besoin disparaît ' +
+        '(capacité résiduelle, «\u00A0stranded capacity\u00A0»).',
+    )
+  })
+
+  it('meldet einen Block, dessen Verbleib, TSA, Übergang und Abbau nicht dem IST entsprechen, als nicht bilanziert', () => {
+    const section = tomSection(documentWith(withTsaPlan({ sollKeepFte: 3 })), 'de')!
+    // 3,0 + 1,0 + 0,0 + 1,0 = 5,0 von 4,0 FTE
+    expect(section.unbalanced).toEqual(['Inlands- & SEPA-Zahlungsverkehr'])
+    expect(section.alert?.detail).toContain('Mehr zugeordnet als im IST vorhanden: 1,0 FTE.')
+  })
+
+  it('lässt ohne TSA-Kapazität alle TSA-Angaben weg, auch bei einer ausdrücklichen Angabe von 0', () => {
+    const zero = documentWith(SAMPLE_HYBRID_BANK.tom.map((capability) => ({ ...capability, tsaFte: 0 })))
+    for (const doc of [hybrid, partTime, zero]) {
+      for (const locale of ['de', 'en', 'fr'] as const) {
+        const section = tomSection(doc, locale)!
+        expect([...section.rows, section.total].some((row) => 'tsaFte' in row)).toBe(false)
+        expect(section.alert?.detail ?? '').not.toContain('TSA')
+        expect(tomLine(doc, locale) ?? '').not.toContain('TSA')
+      }
+    }
+    expect(tomLine(hybrid, 'de')).toBe('IST 10,0 FTE → Verbleib Bank SE 6,0, Übergang § 613a 2,0, Abbau 2,0 – siehe Beschlussvorlage, Abschnitt 7')
+    expect(tomSection(zero, 'en')).toEqual(tomSection(hybrid, 'en'))
+  })
+})

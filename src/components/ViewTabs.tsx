@@ -1,12 +1,13 @@
 import { useRef, type KeyboardEvent, type ReactNode } from 'react'
-import { Blocks, Network, type LucideIcon } from 'lucide-react'
+import { Blocks, Gauge, Network, type LucideIcon } from 'lucide-react'
 import { useI18n } from '../i18n/index.ts'
 
-export type ViewTab = 'org' | 'tom'
+export type ViewTab = 'org' | 'tom' | 'cockpit'
 
 const TABS: readonly { id: ViewTab; icon: LucideIcon }[] = [
   { id: 'org', icon: Network },
   { id: 'tom', icon: Blocks },
+  { id: 'cockpit', icon: Gauge },
 ]
 
 interface ViewTabsProps {
@@ -18,7 +19,10 @@ interface ViewTabsProps {
   children: ReactNode
 }
 
-/** Zwei Reiter über dem Arbeitsbereich; wie bei Reitern üblich wechseln die Pfeiltasten, Pos1 und Ende den Reiter. */
+/**
+ * Drei Reiter über dem Arbeitsbereich (Organigramm, TOM-Designer, Restrukturierungs-Cockpit); wie bei Reitern üblich wechseln
+ * die Pfeiltasten, Pos1 und Ende den Reiter.
+ */
 export function ViewTabs({ active, onChange, capabilityCount, children }: ViewTabsProps) {
   const { t } = useI18n()
   const buttons = useRef<Partial<Record<ViewTab, HTMLButtonElement | null>>>({})

@@ -1,10 +1,19 @@
 import { strFromU8, unzipSync } from 'fflate'
 import { beforeAll, describe, expect, it } from 'vitest'
-import type { MeetingMeta, OrgTree, PoolPerson, TomCapability } from '../types.ts'
+import type { EntityData, MeetingMeta, OrgTree, PoolPerson, TomCapability } from '../types.ts'
 import { SAMPLE_HYBRID_BANK } from '../sampleData.ts'
 import { analyzeDiff } from './betrvg.ts'
+import { assembleCockpitData, type CockpitDocumentData } from './cockpitDocument.ts'
+import { bankEntity, cockpitInput, plainInput } from './cockpitTestData.ts'
 import type { DecisionMap } from './decisions.ts'
-import { CASE_FIELDS, DOCUMENT_TEXT, SECTION_TITLES, TOM_SECTION_TITLE, listConsentCases } from './meetingDocument.ts'
+import {
+  CASE_FIELDS,
+  DOCUMENT_TEXT,
+  SECTION_TITLES,
+  TOM_SECTION_TITLE,
+  listConsentCases,
+  sectionTitles,
+} from './meetingDocument.ts'
 import { objectToTransfer, releasePerson, type PlanState } from './pool.ts'
 import { parseQuickInput } from './quickInput.ts'
 import { IST, META, buildSoll } from './testScenario.ts'
@@ -20,8 +29,9 @@ async function readWord(
   ist: OrgTree = IST,
   meta: MeetingMeta = META,
   decisions?: DecisionMap,
+  cockpit?: CockpitDocumentData,
 ) {
-  const blob = await createWordBlob(ist, soll, analyzeDiff(ist, soll, pool), meta, '2026-12-05', tom, decisions)
+  const blob = await createWordBlob(ist, soll, analyzeDiff(ist, soll, pool), meta, '2026-12-05', tom, decisions, cockpit)
   const files = unzipSync(new Uint8Array(await blob.arrayBuffer()))
   const xml = (part: string) => strFromU8(files[`word/${part}.xml`])
   const text = (part: string) =>
@@ -351,5 +361,164 @@ describe('createWordBlob', () => {
     expect(body).toContain('2,0 (3 Köpfe)')
     expect(body).toContain('3,0 (4 Köpfe)')
     expect(body).toContain('Wegen Teilzeit sind mehr Köpfe als FTE betroffen: 2 Personen im Abbau (1,0 FTE).')
+  })
+})
+
+describe('Cockpit-Abschnitt und TSA im Word-Dokument', () => {
+  const bank = bankEntity()
+  const plain = plainInput('bank')
+  const buyerInput = cockpitInput('buyer')
+  const buyer = buyerInput.buyer!
+  let withCockpit: Awaited<ReturnType<typeof readWord>>
+  let withoutCockpit: Awaited<ReturnType<typeof readWord>>
+  let plainWithCockpit: Awaited<ReturnType<typeof readWord>>
+  let plainWithout: Awaited<ReturnType<typeof readWord>>
+  let buyerWord: Awaited<ReturnType<typeof readWord>>
+  let open: Awaited<ReturnType<typeof readWord>>
+
+  beforeAll(async () => {
+    const word = (entity: EntityData, cockpit?: CockpitDocumentData, tom: readonly TomCapability[] = entity.tom) =>
+      readWord(entity.soll, entity.sollPool, tom, entity.ist, META, undefined, cockpit)
+    withCockpit = await word(bank, assembleCockpitData(cockpitInput('bank')))
+    withoutCockpit = await word(bank)
+    plainWithCockpit = await word(plain.bank, assembleCockpitData(plainInput('bank')))
+    plainWithout = await word(plain.bank)
+    buyerWord = await word(buyer, assembleCockpitData(buyerInput))
+    open = await word(bank, undefined, bank.tom.map((capability) => (capability.id === 'CAP01' ? { ...capability, sollCutFte: 0 } : capability)))
+  }, 120_000)
+
+  it('führt den Abschnitt hinter dem TOM-Abschnitt; Organigramm und Notizen rücken auf 9 und 10', () => {
+    const body = withCockpit.text('document')
+    const titles = [
+      sectionTitles(true, true).governance,
+      TOM_SECTION_TITLE,
+      '8. Bilanzen & TSA-Restrukturierung (§ 613a BGB, § 21a BetrVG, 36M-TSA)',
+      '9. Organisationsstruktur (SOLL-Zustand)',
+      '10. Notizen aus der BR-Sitzung',
+    ]
+    const positions = titles.map((title) => body.indexOf(title))
+    expect(positions.every((position) => position >= 0)).toBe(true)
+    expect(positions).toEqual([...positions].sort((a, b) => a - b))
+    expect(body).not.toContain('8. Organisationsstruktur')
+    expect(body).toContain('Restrukturierungs-Cockpit (Bilanzen, TSA, Übergangsmandat): Personenbilanz mit Abweichung (1 verlorener Kopf)')
+    expect(body).toContain('– siehe Abschnitt 8')
+  })
+
+  it('stellt Tabellen, Kennzahlen und die vorgeschriebenen Wortlaute dar, Warnungen im gelben Kasten', () => {
+    const body = withCockpit.text('document')
+
+    for (const part of [
+      'Personenbilanz (Köpfe, Erhaltungssatz)',
+      'Kapazitätsbilanz (FTE, Day 1 und nach TSA-Ende)',
+      'Funktionsbilanz (operativer Mindestbedarf, FTE)',
+      'TSA-Lebenszyklus (Übergangsdienstleistungsvertrag)',
+      'Szenario-Vergleich (Differenz = B − A)',
+      'Perimeter-Triage und Reifegrad',
+      'Übergangsmandat (§ 21a BetrVG)',
+    ]) {
+      expect(body, part).toContain(part)
+    }
+    expect(body).toContain('Stellenvolumen Bank SE')
+    expect(body).toContain('Käufer § 613a (Carve-Out)')
+    expect(body).toContain('Stichtag (Day 1): 01.01.2027')
+    expect(body).toContain(
+      '⚠ Prozessrisiko / Überlastungsgefahr (§ 87 Abs. 1 Nr. 7 BetrVG): In Funktion Kreditabwicklung fehlen 2,0 FTE zur operativen Mindestabdeckung.',
+    )
+    expect(body).toContain('TSA-Auslaufwarnung: Nach 24 Monaten entfällt der TSA-Bedarf von 2,0 FTE in IT/Infrastruktur; nach 36 Monaten')
+    expect(withCockpit.xml('document')).toContain('w:fill="FFFBEB"')
+    // Alle Tabellen füllen die Seitenbreite (Summe der Spaltenbreiten = Breite des Inhalts)
+    for (const grid of withCockpit.xml('document').matchAll(/<w:tblGrid>(.*?)<\/w:tblGrid>/g)) {
+      const widths = [...grid[1].matchAll(/w:w="(\d+)"/g)].map((match) => Number(match[1]))
+      expect(widths.reduce((sum, width) => sum + width, 0)).toBe(9638)
+    }
+  })
+
+  it('bietet die Voraussetzungen des Übergangsmandats zum Ankreuzen', () => {
+    const boxes = (word: typeof withCockpit) => word.xml('document').match(/<w14:checkbox>/g)?.length ?? 0
+
+    expect(boxes(withCockpit) - boxes(withoutCockpit)).toBe(2)
+    expect(withCockpit.text('document')).toContain('Voraussetzungen des Übergangsmandats (bitte bestätigen; die Fristberechnung prüft sie nicht):')
+  })
+
+  it('bleibt ohne Cockpit oder ohne Anlass unverändert', () => {
+    expect(plainWithCockpit.xml('document')).toBe(plainWithout.xml('document'))
+    expect(plainWithout.text('document')).not.toContain('Bilanzen & TSA-Restrukturierung')
+    expect(withoutCockpit.text('document')).not.toContain('Bilanzen & TSA-Restrukturierung')
+    expect(withoutCockpit.text('document')).toContain('8. Organisationsstruktur (SOLL-Zustand)')
+  })
+
+  it('bildet für die Käufer-Niederlassung deren Abschnitt: Aufbau, Ausschreibung nach § 93 BetrVG und Besitzstand', () => {
+    const body = buyerWord.text('document')
+
+    expect(body).toContain('8. Übergangsmandat und Aufbau der Käufer-Niederlassung (§ 21a BetrVG, § 93 BetrVG, § 613a BGB)')
+    expect(body).toContain(
+      'Aufforderung zur internen Stellenausschreibung gem. § 93 BetrVG für 1 neu geschaffene Planstelle bei der Käufer-Niederlassung vor externer Besetzung.',
+    )
+    expect(body).toContain(
+      '⚠ Besitzstandsverletzung gem. § 613a Abs. 1 BGB: Die vorgesehene Eingruppierung bei der Käufer-Niederlassung unterschreitet die bisherigen Arbeitsvertragsbedingungen.',
+    )
+    expect(body).toContain('Olaf Muster [b012]')
+    expect(body).toContain('Day 100')
+  })
+
+  it('führt mit TSA-Kapazität im TOM die Spalte „TSA-FTE“ und nennt das TSA bei nicht zugeordneten Funktionsblöcken', () => {
+    const body = withoutCockpit.text('document')
+
+    expect(body).toContain(DOCUMENT_TEXT.tomIntroTsa)
+    const header = ['Verbleib Bank SE', 'TSA-FTE', 'Übergang § 613a', 'Netto-Abbau'].map((label) => body.indexOf(label, body.indexOf(TOM_SECTION_TITLE)))
+    expect(header.every((position) => position > 0)).toBe(true)
+    expect(header).toEqual([...header].sort((a, b) => a - b))
+    // Acht Spalten: Namen, vier Zahlenspalten dazwischen und der Hinweis wie bisher mit Breite des Rests
+    expect(withoutCockpit.xml('document')).toContain('<w:gridCol w:w="2150"/>')
+    expect(body).toContain(
+      'TOM- und FTE-Bilanz (Makro-Übersicht): IST 11,0 FTE → Verbleib Bank SE 3,0, TSA-FTE 3,0, Übergang § 613a 3,0, Abbau 2,0 – siehe Abschnitt 7',
+    )
+    expect(body).toContain('Von den Verbleib-FTE sind 3,0 FTE nur befristet für das TSA gebunden; danach entfällt der Bedarf (Stranded Capacity).')
+    expect(open.text('document')).toContain(
+      'Nicht vollständig zugeordnet (Verbleib, TSA-FTE, Übergang und Abbau entsprechen nicht dem IST-FTE): IT-Betrieb',
+    )
+    // Ohne TSA bleibt die Tabelle mit sieben Spalten
+    expect(plainWithout.text('document')).not.toContain('TSA-FTE')
+    expect(plainWithout.xml('document')).toContain('<w:gridCol w:w="2700"/>')
+  })
+})
+
+describe('Hinweis zur Käufer-Niederlassung in Abschnitt 6 des Word-Dokuments', () => {
+  const NOTE =
+    'Hinweis zur Käufer-Niederlassung: Die Prüfung beruht auf der bankinternen Kompetenzordnung der Bank SE und dient hier nur ' +
+    'zur Orientierung; für die Käufer-Niederlassung gilt sie nur, soweit der Erwerber dieselben Regeln anwendet.'
+  let buyer: Awaited<ReturnType<typeof readWord>>
+  let bankRole: Awaited<ReturnType<typeof readWord>>
+  let without: Awaited<ReturnType<typeof readWord>>
+  let buyerUnchanged: Awaited<ReturnType<typeof readWord>>
+
+  beforeAll(async () => {
+    const soll = buildSoll()
+    const word = (tree: OrgTree, cockpit?: CockpitDocumentData) => readWord(tree, [], undefined, IST, META, undefined, cockpit)
+    buyer = await word(soll, assembleCockpitData(cockpitInput('buyer')))
+    bankRole = await word(soll, assembleCockpitData(cockpitInput('bank')))
+    without = await word(soll)
+    buyerUnchanged = await word(IST, assembleCockpitData(cockpitInput('buyer')))
+  }, 120_000)
+
+  it('hängt den Hinweis im selben kursiven Absatz hinter die Einleitung, genau einmal', () => {
+    const body = buyer.text('document')
+
+    expect(body).toContain(`${DOCUMENT_TEXT.governanceIntro} ${NOTE}\n`)
+    expect(body.split(NOTE)).toHaveLength(2)
+    // Ein Textlauf: Einleitung und Hinweis teilen die kursive, gedämpfte Gestaltung.
+    const run = /<w:r>(?:(?!<\/w:r>)[\s\S])*Hinweis zur Käufer-Niederlassung(?:(?!<\/w:r>)[\s\S])*<\/w:r>/.exec(buyer.xml('document'))?.[0]
+    expect(run).toContain('Vorprüfung für den Betriebsrat')
+    expect(run).toContain('<w:i/>')
+  })
+
+  it('lässt Abschnitt 6 für die Bank SE und ohne Cockpit-Daten unverändert und hat ohne Befunde keine Einleitung', () => {
+    for (const word of [bankRole, without]) {
+      expect(word.text('document')).toContain(`${DOCUMENT_TEXT.governanceIntro}\n`)
+      expect(word.xml('document')).not.toContain('Hinweis zur Käufer-Niederlassung')
+    }
+    // Ohne Befunde im SOLL steht nur die Leermeldung, auch in der Vorlage der Käufer-Niederlassung.
+    expect(buyerUnchanged.text('document')).toContain(DOCUMENT_TEXT.governanceEmpty)
+    expect(buyerUnchanged.text('document')).not.toContain('Hinweis zur Käufer-Niederlassung')
   })
 })

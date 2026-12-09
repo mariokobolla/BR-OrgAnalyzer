@@ -97,6 +97,21 @@ export const de = {
     },
     nothingToTransfer: 'Es gibt nichts zu übertragen: siehe Hinweise in der Vorschau',
     save: 'Übergangs-XML speichern',
+    /**
+     * Anlass „Käufer-Niederlassung ableiten“ (Cockpit): derselbe Dialog legt statt einer Datei die Käufer-Niederlassung als
+     * zweiten Datenstand im Projekt an. Überschrift, Erläuterung, Hinweis unter der Vorschau und Bestätigung ersetzen die des Exports.
+     */
+    buyer: {
+      title: 'Käufer-Niederlassung aus dem Plan der Bank SE ableiten',
+      intro:
+        'Leitet die Käufer-Niederlassung als eigenen Datenstand aus dem Plan der Bank SE ab (Betriebsübergang § 613a BGB, ' +
+        'Übergangsmandat § 21a BetrVG): Es gibt dort noch kein IST; das SOLL besteht aus den im SOLL der Bank SE entfallenen ' +
+        'Stellen des IST, die übergehen, mit ihrer Unterstellung. Die Bank SE bleibt unverändert; die Käufer-Niederlassung ' +
+        'lässt sich danach frei bearbeiten.',
+      previewLabel: 'Vorschau der Käufer-Niederlassung',
+      note: 'Die Käufer-Niederlassung entsteht als zweiter Datenstand im Projekt; eine vorhandene wird nach Rückfrage ersetzt.',
+      save: 'Käufer-Niederlassung ableiten',
+    },
   },
 
   /** SplitDialog: „Nach Bereichen/Abteilungen zerlegen“ */
@@ -540,6 +555,17 @@ export const en: typeof de = {
     },
     nothingToTransfer: 'There is nothing to transfer: see the notes in the preview',
     save: 'Save transition XML',
+    buyer: {
+      title: 'Derive the buyer branch from the plan of Bank SE',
+      intro:
+        'Derives the buyer branch as a separate data set from the plan of Bank SE (transfer of undertaking, § 613a BGB; ' +
+        'transitional mandate, § 21a BetrVG): it has no current state yet; the target state consists of the positions of the ' +
+        'current state that are removed in the target state of Bank SE and that transfer, with their reporting lines. Bank SE ' +
+        'remains unchanged; the buyer branch can then be edited freely.',
+      previewLabel: 'Preview of the buyer branch',
+      note: 'The buyer branch is created as a second data set in the project; an existing one is replaced after confirmation.',
+      save: 'Derive buyer branch',
+    },
   },
 
   split: {
@@ -946,6 +972,18 @@ export const fr: typeof de = {
     },
     nothingToTransfer: 'Il n’y a rien à transférer\u00A0: voir les remarques dans l’aperçu',
     save: 'Enregistrer le XML de transition',
+    buyer: {
+      title: 'Dériver la succursale de l’acquéreur à partir du plan de Bank SE',
+      intro:
+        'Dérive la succursale de l’acquéreur comme jeu de données distinct à partir du plan de Bank SE (transfert d’entreprise, ' +
+        '§ 613a BGB\u00A0; mandat transitoire, § 21a BetrVG)\u00A0: il n’y a pas encore de situation actuelle\u00A0; la situation ' +
+        'cible se compose des postes de la situation actuelle qui sont supprimés dans la situation cible de Bank SE et qui sont ' +
+        'transférés, avec leur rattachement hiérarchique. Bank SE reste inchangée\u00A0; la succursale de l’acquéreur peut ' +
+        'ensuite être modifiée librement.',
+      previewLabel: 'Aperçu de la succursale de l’acquéreur',
+      note: 'La succursale de l’acquéreur est créée comme second jeu de données du projet\u00A0; une succursale existante est remplacée après confirmation.',
+      save: 'Dériver la succursale',
+    },
   },
 
   split: {

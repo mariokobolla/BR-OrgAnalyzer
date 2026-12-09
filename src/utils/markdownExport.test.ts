@@ -2,9 +2,11 @@ import { describe, expect, it } from 'vitest'
 import type { MeetingMeta, OrgTree, PoolPerson, TomCapability } from '../types.ts'
 import { SAMPLE_HYBRID_BANK } from '../sampleData.ts'
 import { analyzeDiff } from './betrvg.ts'
+import { assembleCockpitData, type CockpitDocumentData } from './cockpitDocument.ts'
+import { bankEntity, cockpitInput, plainInput, scenarioList } from './cockpitTestData.ts'
 import type { DecisionMap } from './decisions.ts'
 import { exportToMeetingMarkdown, importFromMeetingMarkdown } from './markdownExport.ts'
-import { CASE_FIELDS, listConsentCases, meetingFileName } from './meetingDocument.ts'
+import { CASE_FIELDS, DOCUMENT_TEXT, SECTION_TITLES, listConsentCases, meetingFileName, sectionTitles } from './meetingDocument.ts'
 import { releasePerson, objectToTransfer, setSuggestedTarget, setTransferConsent, type PlanState } from './pool.ts'
 import { parseQuickInput } from './quickInput.ts'
 import { IST, META, buildSoll } from './testScenario.ts'
@@ -1127,6 +1129,300 @@ describe('Mehrere Besetzungen je Stelle (n:1) in Datei und Beschlussvorlage', ()
       expect(imported.ist).toEqual(ORG)
       expect(imported.tom).toEqual(capabilities)
       expect(imported.sollPool).toEqual(applied.sollPool)
+    })
+  })
+})
+
+describe('TSA, Mindestbedarf, Stichtag und Vermerke zum Übergangsmandat im Frontmatter', () => {
+  const BLOCK: TomCapability = {
+    id: 'CAP01',
+    name: 'IT-Betrieb',
+    department: 'IT/Infrastruktur',
+    location: 'FRA',
+    targetGrade: 10,
+    istFte: 4,
+    sollKeepFte: 1,
+    sollTransferFte: 1,
+    sollCutFte: 0,
+    sollNewFte: 0,
+    tsaFte: 2,
+    tsaDurationMonths: 24,
+    operationalDemandFte: 3,
+    sourceNodeIds: ['P003'],
+    rationale: 'Betrieb für die Käufer-Niederlassung bis zur Migration',
+  }
+  const { tsaFte: _tsa, tsaDurationMonths: _months, operationalDemandFte: _demand, ...WITHOUT_TSA } = BLOCK
+  const PLAIN: TomCapability = { ...WITHOUT_TSA, id: 'CAP02', name: 'Reporting', sourceNodeIds: ['P004'] }
+  const render = (capabilities: readonly TomCapability[], meta: MeetingMeta = META) =>
+    exportToMeetingMarkdown(IST, IST, analyzeDiff(IST, IST), { meta, createdAt: '2026-12-05', tom: capabilities })
+
+  it('schreibt TSA, Laufzeit und Mindestbedarf als tsa_fte, tsa_laufzeit_monate und mindestbedarf_fte und stellt sie wieder her', () => {
+    const demandZero: TomCapability = { ...PLAIN, id: 'CAP03', name: 'Recht', operationalDemandFte: 0 }
+    const capabilities = [BLOCK, PLAIN, demandZero]
+    const markdown = render(capabilities)
+
+    expect(markdown).toContain(
+      'verbleib_fte: 1, tsa_fte: 2, tsa_laufzeit_monate: 24, uebergang_fte: 1, abbau_fte: 0, aufbau_fte: 0, mindestbedarf_fte: 3,',
+    )
+    // Ein erfasster Mindestbedarf von 0 bleibt erhalten, ein Block ohne die Angaben bekommt keinen der Schlüssel.
+    const lines = markdown.split('\n')
+    expect(lines.find((line) => line.includes('id: CAP02'))).not.toMatch(/tsa_|mindestbedarf/)
+    expect(lines.find((line) => line.includes('id: CAP03'))).toContain('aufbau_fte: 0, mindestbedarf_fte: 0,')
+    const imported = importFromMeetingMarkdown(markdown).tom
+    expect(imported).toEqual(capabilities)
+    expect(imported[1]).not.toHaveProperty('operationalDemandFte')
+  })
+
+  it('lässt das Frontmatter ohne diese Angaben unverändert', () => {
+    const markdown = render([PLAIN])
+
+    expect(markdown).not.toMatch(/tsa_|mindestbedarf|stichtag|wahlvorstand_bestellt|mandat_verlaengert/)
+    expect(markdown).toContain('format_version: 1\n')
+    expect(Object.keys(importFromMeetingMarkdown(markdown).tom[0]).filter((key) => /tsa|operational/i.test(key))).toEqual([])
+    expect(importFromMeetingMarkdown(markdown).meta).toEqual(META)
+  })
+
+  it('schreibt Stichtag, Wahlvorstand bestellt und Übergangsmandat verlängert nur, wenn sie gesetzt sind, und liest sie zurück', () => {
+    const meta: MeetingMeta = { ...META, transferDate: '2027-01-01', electionCommitteeAppointed: true, mandateExtended: true }
+    const markdown = render([PLAIN], meta)
+
+    expect(markdown).toContain('stichtag: 2027-01-01\nwahlvorstand_bestellt: true\nmandat_verlaengert: true\ndatum: 2026-12-05\nformat_version: 1\n')
+    expect(importFromMeetingMarkdown(markdown).meta).toEqual(meta)
+
+    const onlyDate = render([PLAIN], { ...META, transferDate: '2027-01-31', electionCommitteeAppointed: false })
+    expect(onlyDate).toContain('stichtag: 2027-01-31\n')
+    expect(onlyDate).not.toMatch(/wahlvorstand_bestellt|mandat_verlaengert/)
+    expect(importFromMeetingMarkdown(onlyDate).meta).toEqual({ ...META, transferDate: '2027-01-31' })
+
+    // Ein ungültiges Datum und Angaben, die kein true sind, werden überlesen.
+    const broken = render([PLAIN]).replace('---\n', '---\nstichtag: 2026-02-30\nwahlvorstand_bestellt: ja\nmandat_verlaengert: false\n')
+    expect(importFromMeetingMarkdown(broken).meta).toEqual(META)
+    expect(render([PLAIN], { ...META, transferDate: 'bald' })).not.toContain('stichtag')
+  })
+
+  it('liest die neuen Schlüssel nachsichtig und weist ungültige Werte mit Abschnitt und Eintrag ab', () => {
+    const block = (fields: string) =>
+      importFromMeetingMarkdown(`---\nist: []\nsoll: []\ntom:\n  - { id: C1, ${fields} }\n---\n`).tom[0]
+
+    expect(block('tsa_fte: 2.456, tsa_laufzeit_monate: 12, mindestbedarf_fte: 0')).toMatchObject({
+      tsaFte: 2.46,
+      tsaDurationMonths: 12,
+      operationalDemandFte: 0,
+    })
+    expect(block('tsa_fte: 0')).not.toHaveProperty('tsaFte')
+    expect(block('name: x')).not.toHaveProperty('operationalDemandFte')
+    expect(() => block('tsa_fte: viel')).toThrow('Abschnitt „tom“, Eintrag 1: „tsa_fte“ muss eine Zahl von 0 bis 1000000 sein.')
+    expect(() => block('mindestbedarf_fte: -1')).toThrow('„mindestbedarf_fte“ muss eine Zahl von 0 bis 1000000 sein.')
+    for (const months of ['0', '2.5', 'abc', '1201', '"12"']) {
+      expect(() => block(`tsa_laufzeit_monate: ${months}`), months).toThrow(
+        'Eintrag 1: „tsa_laufzeit_monate“ muss eine ganze Zahl von 1 bis 1200 sein (Monate).',
+      )
+    }
+  })
+})
+
+describe('Restrukturierungs-Cockpit und TSA in der Beschlussvorlage', () => {
+  const bank = bankEntity()
+  const diff = analyzeDiff(bank.ist, bank.soll, bank.sollPool)
+  const cockpit = assembleCockpitData(cockpitInput('bank'))
+  /** Zusatz zur Einleitung des Abschnitts 6, nur in der Vorlage der Käufer-Niederlassung */
+  const GOVERNANCE_NOTE =
+    'Hinweis zur Käufer-Niederlassung: Die Prüfung beruht auf der bankinternen Kompetenzordnung der Bank SE und dient hier nur ' +
+    'zur Orientierung; für die Käufer-Niederlassung gilt sie nur, soweit der Erwerber dieselben Regeln anwendet.'
+  const render = (options: { cockpit?: CockpitDocumentData; tom?: readonly TomCapability[] } = {}) =>
+    exportToMeetingMarkdown(bank.ist, bank.soll, diff, { meta: META, createdAt: '2027-02-09', tom: bank.tom, ...options })
+  const headings = (markdown: string) => [...markdown.matchAll(/^## (.+)$/gm)].map((match) => match[1])
+  const frontmatter = (markdown: string) => markdown.slice(0, markdown.indexOf('\n---\n', 4))
+
+  it('lässt die Vorlage ohne Cockpit, ohne Anlass und bei Daten ohne die neuen Angaben Zeichen für Zeichen unverändert', () => {
+    const plain = plainInput('bank')
+    const options = { meta: META, createdAt: '2027-02-09', tom: plain.bank.tom }
+    const plainDiff = analyzeDiff(plain.bank.ist, plain.bank.soll, plain.bank.sollPool)
+    const without = exportToMeetingMarkdown(plain.bank.ist, plain.bank.soll, plainDiff, options)
+
+    const bankData = assembleCockpitData(plainInput('bank'))
+    expect(exportToMeetingMarkdown(plain.bank.ist, plain.bank.soll, plainDiff, { ...options, cockpit: bankData })).toBe(without)
+    // Für die Käufer-Niederlassung ändert sich ohne Anlass nur der Hinweis in Abschnitt 6 (siehe unten), nicht der Rest.
+    const buyerData = assembleCockpitData(plainInput('buyer'))
+    expect(
+      exportToMeetingMarkdown(plain.bank.ist, plain.bank.soll, plainDiff, { ...options, cockpit: buyerData }).replace(
+        ` ${GOVERNANCE_NOTE}`,
+        '',
+      ),
+    ).toBe(without)
+    expect(without).not.toContain('Bilanzen & TSA-Restrukturierung')
+    expect(without).not.toContain('TSA')
+    expect(headings(without).slice(-3)).toEqual([
+      '7. TOM- und FTE-Bilanz (Makro-Übersicht §§ 111, 112 BetrVG / § 613a BGB)',
+      '8. Organisationsstruktur (SOLL-Zustand)',
+      '9. Notizen aus der BR-Sitzung',
+    ])
+  })
+
+  it('führt den Abschnitt hinter dem TOM-Abschnitt; Organigramm und Notizen rücken auf 9 und 10', () => {
+    const titles = sectionTitles(true, true)
+
+    expect(headings(render({ cockpit }))).toEqual([
+      SECTION_TITLES.summary,
+      SECTION_TITLES.consent,
+      SECTION_TITLES.vacancies,
+      SECTION_TITLES.spans,
+      SECTION_TITLES.hints,
+      SECTION_TITLES.governance,
+      titles.tom,
+      '8. Bilanzen & TSA-Restrukturierung (§ 613a BGB, § 21a BetrVG, 36M-TSA)',
+      '9. Organisationsstruktur (SOLL-Zustand)',
+      '10. Notizen aus der BR-Sitzung',
+    ])
+    // Ohne TOM folgt er auf Abschnitt 6.
+    expect(headings(render({ cockpit, tom: [] })).slice(-3)).toEqual([
+      '7. Bilanzen & TSA-Restrukturierung (§ 613a BGB, § 21a BetrVG, 36M-TSA)',
+      '8. Organisationsstruktur (SOLL-Zustand)',
+      '9. Notizen aus der BR-Sitzung',
+    ])
+  })
+
+  it('schreibt die vorgeschriebenen Wortlaute unverändert in Warnkästen und Tabellen, die Voraussetzungen zum Ankreuzen', () => {
+    const markdown = render({ cockpit })
+
+    expect(markdown).toContain(
+      '> ⚠ Prozessrisiko / Überlastungsgefahr (§ 87 Abs. 1 Nr. 7 BetrVG): In Funktion Kreditabwicklung fehlen 2,0 FTE zur operativen Mindestabdeckung.',
+    )
+    expect(markdown).toContain(
+      '> TSA-Auslaufwarnung: Nach 24 Monaten entfällt der TSA-Bedarf von 2,0 FTE in IT/Infrastruktur; nach 36 Monaten entfällt ' +
+        'der TSA-Bedarf von 1,0 FTE in Kreditgeschäft. Frühzeitige Qualifizierungs- und Re-Allokationsvereinbarung im Sozialplan (§ 112 BetrVG) verhandeln!',
+    )
+    expect(markdown).toContain(
+      '| Zustand | Köpfe | FTE |\n| --- | ---: | ---: |\n| Verbleib Bank SE | 4 | 4,0 |\n',
+    )
+    expect(markdown).toContain('| **IST-Köpfe Bank SE** | **11** | **11,0** |')
+    expect(markdown).toContain('- **Stichtag (Day 1):** 01.01.2027\n')
+    expect(markdown).toContain('\n- [ ] Der abgespaltene Betriebsteil erfüllt § 1 Abs. 1 Satz 1 BetrVG')
+    // Mehrere Aussagen eines Warnkastens stehen in einem Zitatblock
+    expect(markdown).toContain('operativen Mindestabdeckung.\n>\n> ⚠ Prozessrisiko nach TSA-Ende (§ 87 Abs. 1 Nr. 7 BetrVG)')
+    expect(markdown).toContain(
+      '- **Restrukturierungs-Cockpit (Bilanzen, TSA, Übergangsmandat):** Personenbilanz mit Abweichung (1 verlorener Kopf); ' +
+        'TSA 3,0 FTE bis Monat 36; 1 Funktion unter dem Mindestbedarf; Szenarien weichen in 2 von 2 Funktionsblöcken ab; ' +
+        'Perimeter-Triage: 2 Einheiten triagiert; Übergangsmandat: noch 142 Tage (bis 01.07.2027) – siehe Abschnitt 8',
+    )
+  })
+
+  it('verändert weder Frontmatter noch Wiederherstellung: Der Abschnitt steht nur in der Vorlage', () => {
+    const withCockpit = render({ cockpit })
+    const without = render()
+
+    expect(frontmatter(withCockpit)).toBe(frontmatter(without))
+    const imported = importFromMeetingMarkdown(withCockpit)
+    expect(imported.ist).toEqual(bank.ist)
+    expect(imported.soll).toEqual(bank.soll)
+    expect(imported.tom).toEqual(bank.tom)
+    expect(imported.meta).toEqual(META)
+    expect(withCockpit).not.toBe(without)
+  })
+
+  it('maskiert Sonderzeichen in Namen von Szenarien und Funktionsblöcken, sodass die Tabellen heil bleiben', () => {
+    const [management, council] = scenarioList()
+    const tricky = bank.tom.map((capability, index) => (index === 0 ? { ...capability, name: 'Zahlungen | *SEPA* [alt]' } : capability))
+    const markdown = render({
+      tom: tricky,
+      cockpit: assembleCockpitData(
+        cockpitInput('bank', {
+          bank: bankEntity(tricky),
+          scenarios: [{ ...management, tom: tricky }, { ...council, name: 'Plan | B *neu*', tom: tricky }],
+        }),
+      ),
+    })
+
+    expect(markdown).toContain('| Kennzahl | A: Management-Plan | B: Plan \\| B \\*neu\\* | Differenz B − A |')
+    expect(markdown).toContain('| Zahlungen \\| \\*SEPA\\* \\[alt\\] (IT/Infrastruktur) | 5,0 |')
+    expect(markdown).not.toContain('| B *neu*')
+  })
+
+  it('bildet für die Käufer-Niederlassung deren Abschnitt: Aufbau, Ausschreibung nach § 93 BetrVG und Besitzstand', () => {
+    const { buyer } = cockpitInput('buyer')
+    const markdown = exportToMeetingMarkdown(buyer!.ist, buyer!.soll, analyzeDiff(buyer!.ist, buyer!.soll), {
+      meta: META,
+      createdAt: '2027-02-09',
+      tom: buyer!.tom,
+      cockpit: assembleCockpitData(cockpitInput('buyer')),
+    })
+
+    expect(headings(markdown)).toContain(
+      '8. Übergangsmandat und Aufbau der Käufer-Niederlassung (§ 21a BetrVG, § 93 BetrVG, § 613a BGB)',
+    )
+    expect(markdown).toContain('| Day 1 | 4 | 4,0 | 3 Köpfe auf Stellen, 1 Besetzungsvorschlag |')
+    expect(markdown).toContain(
+      '> Aufforderung zur internen Stellenausschreibung gem. § 93 BetrVG für 1 neu geschaffene Planstelle bei der Käufer-Niederlassung vor externer Besetzung.',
+    )
+    expect(markdown).toContain(
+      '> ⚠ Besitzstandsverletzung gem. § 613a Abs. 1 BGB: Die vorgesehene Eingruppierung bei der Käufer-Niederlassung unterschreitet die bisherigen Arbeitsvertragsbedingungen.',
+    )
+    expect(markdown).toContain('| Olaf Muster \\[b012\\] | K03 | B03 | Eingruppierung G9 → G8 | Warnung |')
+  })
+
+  it('führt mit TSA-Kapazität im TOM die Spalte „TSA-FTE“, die TSA-Aussagen im Hinweis und die ergänzte Einleitung', () => {
+    const markdown = render()
+
+    expect(markdown).toContain(
+      '| Funktionsblock | IST-FTE | Verbleib Bank SE | TSA-FTE | Übergang § 613a | Netto-Abbau | Aufbau | Begründung |\n' +
+        '| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |\n' +
+        '| IT-Betrieb (IT/Infrastruktur, FRA) | 6,0 | 2,0 | 2,0 | 1,0 | 1,0 | 0,0 |  |\n' +
+        '| Kreditabwicklung (Kreditgeschäft, FRA) | 5,0 | 1,0 | 1,0 | 2,0 | 1,0 | 0,0 |  |\n' +
+        '| **Summe** | **11,0** | **3,0** | **3,0** | **3,0** | **2,0** | **0,0** |  |',
+    )
+    expect(markdown).toContain(
+      '- **TOM- und FTE-Bilanz (Makro-Übersicht):** IST 11,0 FTE → Verbleib Bank SE 3,0, TSA-FTE 3,0, Übergang § 613a 3,0, Abbau 2,0 – siehe Abschnitt 7',
+    )
+    expect(markdown).toContain(
+      'Von den Verbleib-FTE sind 3,0 FTE nur befristet für das TSA gebunden; danach entfällt der Bedarf (Stranded Capacity).',
+    )
+    expect(markdown).toContain('für das TSA (Übergangsdienstleistungsvertrag) befristet gebunden, im Betriebsübergang')
+
+    const open = bank.tom.map((capability) => (capability.id === 'CAP01' ? { ...capability, sollCutFte: 0 } : capability))
+    expect(render({ tom: open })).toContain(
+      '**Nicht vollständig zugeordnet (Verbleib, TSA-FTE, Übergang und Abbau entsprechen nicht dem IST-FTE):** IT-Betrieb\n',
+    )
+  })
+
+  describe('Hinweis zur Käufer-Niederlassung in Abschnitt 6', () => {
+    const soll = buildSoll()
+    const renderIst = (data?: CockpitDocumentData, tree: OrgTree = soll) =>
+      exportToMeetingMarkdown(IST, tree, analyzeDiff(IST, tree), { meta: META, createdAt: '2026-12-05', cockpit: data })
+    /** Abschnitt 6 von seiner Überschrift bis zur nächsten */
+    const governance = (markdown: string) => {
+      const start = markdown.indexOf('## 6. Prüfung interne Bank-Governance')
+      return markdown.slice(start, markdown.indexOf('\n## ', start)).trimEnd()
+    }
+
+    it('hängt den Hinweis im selben kursiven Absatz hinter die Einleitung, genau einmal und nur in der Vorlage der Käufer-Niederlassung', () => {
+      const markdown = renderIst(assembleCockpitData(cockpitInput('buyer')))
+
+      expect(governance(markdown)).toContain(`*${DOCUMENT_TEXT.governanceIntro} ${GOVERNANCE_NOTE}*\n\n- **Hinweis:** `)
+      expect(markdown.split(GOVERNANCE_NOTE)).toHaveLength(2)
+    })
+
+    it('lässt Abschnitt 6 für die Bank SE und ohne Cockpit-Daten unverändert', () => {
+      const without = renderIst()
+      const bankRole = renderIst(assembleCockpitData(cockpitInput('bank')))
+
+      expect(governance(without)).toContain(`*${DOCUMENT_TEXT.governanceIntro}*\n\n- **Hinweis:** `)
+      expect(governance(bankRole)).toBe(governance(without))
+      for (const markdown of [without, bankRole]) expect(markdown).not.toContain('Hinweis zur Käufer-Niederlassung')
+    })
+
+    it('richtet sich nach der Rolle der Cockpit-Daten, nicht nach dem Inhalt des Abschnitts; ohne Befunde gibt es keine Einleitung und keinen Hinweis', () => {
+      // Käufer-Niederlassung ohne Anlass für den Cockpit-Abschnitt: kein Abschnitt, aber der Hinweis; sonst ändert sich nichts.
+      const noSection = renderIst(assembleCockpitData(plainInput('buyer')))
+      expect(noSection).not.toContain('Übergangsmandat und Aufbau der Käufer-Niederlassung')
+      expect(governance(noSection)).toContain(GOVERNANCE_NOTE)
+      expect(noSection.replace(` ${GOVERNANCE_NOTE}`, '')).toBe(renderIst())
+
+      // Ohne Befunde nennt der Abschnitt nur die Leermeldung.
+      const unchanged = renderIst(assembleCockpitData(cockpitInput('buyer')), IST)
+      expect(governance(unchanged)).toBe(
+        `## 6. Prüfung interne Bank-Governance (bankinterne Kompetenzordnung)\n\n${DOCUMENT_TEXT.governanceEmpty}`,
+      )
+      expect(unchanged).not.toContain(GOVERNANCE_NOTE)
     })
   })
 })

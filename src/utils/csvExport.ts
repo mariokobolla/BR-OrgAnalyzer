@@ -9,17 +9,21 @@ import type {
   PositionOccupant,
   TomCapability,
   TomSummary,
+  UnitTags,
 } from '../types.ts'
 import { displayName, groupFindingsByNode, isBrLocation } from './betrvg.ts'
 import { describeFinding, findingPerson, type NodeIndex } from './findingText.ts'
-import { formatFte } from './fte.ts'
+import { formatFte, sumFte } from './fte.ts'
 import { SEVERITY_LABELS, groupGovernanceByNode } from './governanceCheck.ts'
 import { ISO_DATE, fileNameSlug, todayIso } from './meetingDocument.ts'
 import { occupancyOf, occupantName, sameOccupantPerson } from './occupancy.ts'
+import { effectiveTags, perimeterLabel, type EffectiveTag } from './perimeter.ts'
 import { OBJECTION_LABEL, TRANSFER_CONSENT_LABELS, transferConsentOf } from './pool.ts'
 import { STRUCTURE_ROLE_LABELS, structureRoleOf } from './structureRole.ts'
 import { capabilityDifference, type CapabilityHeads } from './tom.ts'
 import { effectiveDepartments, flattenTree, indexTree } from './tree.ts'
+import { demandOf, tsaFteOf, tsaMonthsOf } from './tsa.ts'
+import { ownTsaMonths, usesTsaFields } from './tsaFields.ts'
 
 /**
  * CSV-Export für Human Resources und Excel. Format für das deutsche Excel: UTF-8 mit BOM, Semikolon als Trennzeichen,
@@ -73,6 +77,18 @@ export const TOM_CSV_COLUMNS = [
   'Begründung',
 ] as const
 
+/**
+ * Weitere Spalten der TOM-Bilanz hinter den vorigen: nur, wenn ein Funktionsblock TSA, eine Laufzeit des TSA oder einen
+ * Mindestbedarf trägt oder ein Szenario benannt ist (siehe `exportTomToCsv`); sonst bleibt die Datei wie bisher.
+ */
+export const TOM_CSV_TSA_COLUMNS = ['TSA (FTE)', 'TSA-Laufzeit (Monate)', 'Mindestbedarf (FTE)', 'Szenario'] as const
+
+/**
+ * Weitere Spalten des Datenexports hinter den vorigen: nur, wenn Perimeter-Triage oder TSA-Angaben übergeben werden (siehe
+ * `CsvOptions`); sonst bleibt die Datei wie bisher.
+ */
+export const CSV_COCKPIT_COLUMNS = ['Perimeter', 'Reifegrad', 'TSA (FTE/Monate)'] as const
+
 /** Werte der Spalte „Zustand“. */
 export const CSV_STATES = {
   ist: 'IST',
@@ -89,9 +105,32 @@ export interface CsvState {
   sollPool: readonly PoolPerson[]
 }
 
+/** TSA einer Stelle: gebundene FTE und Laufzeit in Monaten des zugehörigen Funktionsblocks. */
+export interface PositionTsa {
+  fte: number
+  months: number
+}
+
 export interface CsvOptions {
   /** Zeilen „IST“ für die im SOLL fortgeführten Stellen ausgeben (Standard: ja); entfallene Stellen stehen immer da */
   includeIst?: boolean
+  /**
+   * Perimeter-Triage und Reifegrad je Einheit (Schlüssel: Stellen-ID der Einheit, siehe perimeter.ts). Mit mindestens einem
+   * Eintrag, ebenso mit `tsa`, kommen die Spalten „Perimeter“, „Reifegrad“ und „TSA (FTE/Monate)“ hinzu: je Stelle die
+   * wirksame Triage und der wirksame Reifegrad (eigene Angabe, sonst die des nächsten Vorfahren, Reifegrad ohne Angabe 1) im
+   * Baum, zu dem die Zeile gehört (IST bzw. SOLL). Personen im Pool tragen die Werte ihrer bisherigen Stelle im IST.
+   */
+  unitTags?: UnitTags
+  /** TSA je Stelle (Stellen-ID → gebundene FTE und Laufzeit des Funktionsblocks); füllt die Spalte „TSA (FTE/Monate)“ */
+  tsa?: ReadonlyMap<string, PositionTsa>
+}
+
+/** Optionen der TOM-Bilanz (siehe `exportTomToCsv`). */
+export interface TomCsvOptions {
+  /** Name des Szenarios, dessen TOM ausgegeben wird; steht in der Spalte „Szenario“ */
+  scenarioName?: string
+  /** Laufzeit des TSA in Monaten für Funktionsblöcke ohne eigene Laufzeit (Laufzeit des Szenarios); ohne Angabe 36 */
+  defaultTsaMonths?: number
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -141,6 +180,8 @@ interface PositionContext {
   findings: ReadonlyMap<string, readonly DiffFinding[]>
   governance: ReadonlyMap<string, readonly GovernanceFinding[]>
   describe: (finding: DiffFinding) => string
+  /** Zellen der zusätzlichen Spalten zu einer Stellen-ID (siehe `CSV_COCKPIT_COLUMNS`); ohne Angabe gibt es die Spalten nicht */
+  cockpit?: (id: string) => string[]
 }
 
 /** Besetzungsvorschlag als Text, z. B. „Anna Beispiel [b20001] · 60 %“. */
@@ -188,6 +229,7 @@ function positionRows(node: EmployeeNode, context: PositionContext): string[] {
   const governance = (context.governance.get(node.id) ?? [])
     .map((finding) => `${SEVERITY_LABELS[finding.severity]}: ${finding.text}${finding.brRelevant ? '' : OUTSIDE_BR}`)
     .join(' | ')
+  const cockpit = context.cockpit?.(node.id) ?? []
 
   return entries.map((entry, index) =>
     line([
@@ -211,6 +253,7 @@ function positionRows(node: EmployeeNode, context: PositionContext): string[] {
       BR(node.isBrRelevant),
       text(findingTexts[index].join(' | ')),
       text(index === 0 ? governance : ''),
+      ...cockpit,
     ]),
   )
 }
@@ -219,7 +262,13 @@ function positionRows(node: EmployeeNode, context: PositionContext): string[] {
 function poolRow(
   person: PoolPerson,
   index: number,
-  pool: { istById: NodeIndex; findings: ReadonlyMap<number, string>; proposals: readonly { nodeId: string; person: PositionOccupant }[] },
+  pool: {
+    istById: NodeIndex
+    findings: ReadonlyMap<number, string>
+    proposals: readonly { nodeId: string; person: PositionOccupant }[]
+    /** Zellen der zusätzlichen Spalten zur bisherigen Stelle der Person; ohne Angabe gibt es die Spalten nicht */
+    cockpit?: (id: string) => string[]
+  },
 ): string {
   const transfer = person.transfer === true
   const former = pool.istById.get(person.oldNodeId)
@@ -256,7 +305,29 @@ function poolRow(
     BR(isBrLocation(person.oldLocation)),
     text(pool.findings.get(index)),
     '',
+    ...(pool.cockpit?.(person.oldNodeId) ?? []),
   ])
+}
+
+/** Es gibt mindestens eine Angabe zu Triage oder Reifegrad. */
+function hasUnitTags(tags: UnitTags): boolean {
+  return Object.values(tags).some((tag) => tag.perimeter !== undefined || tag.stage !== undefined)
+}
+
+/** Zellen der Spalten `CSV_COCKPIT_COLUMNS` zu einer Stellen-ID: Triage, Reifegrad und TSA; unbekannte Stellen bleiben leer. */
+function cockpitCells(
+  tags: ReadonlyMap<string, EffectiveTag>,
+  tsa: ReadonlyMap<string, PositionTsa> | undefined,
+): (id: string) => string[] {
+  return (id) => {
+    const tag = tags.get(id)
+    const bound = tsa?.get(id)
+    return [
+      text(tag?.perimeter === undefined ? '' : perimeterLabel(tag.perimeter)),
+      tag === undefined ? '' : String(tag.stage),
+      bound !== undefined && bound.fte > 0 ? text(`${fte(bound.fte)} / ${bound.months}`) : '',
+    ]
+  }
 }
 
 /**
@@ -264,6 +335,9 @@ function poolRow(
  * je Vakanz bzw. Teilvakanz, je Person in Pool 1 und Pool 2 und je im SOLL entfallener Stelle des IST. Die Spalte „Zustand“
  * trennt `IST` (Stellen, die im SOLL fortgeführt werden), `SOLL`, `Pool 1 (Verbleib)`, `Pool 2 (Übergang § 613a)` und
  * `Entfallen`. Mit Fokus gelten Stand, Prüfpunkte und Befunde des Ausschnitts, wenn der Aufrufer sie so übergibt.
+ *
+ * Mit `options.unitTags` bzw. `options.tsa` (Restrukturierungs-Cockpit) folgen die Spalten „Perimeter“, „Reifegrad“ und „TSA
+ * (FTE/Monate)“; ohne diese Angaben bleibt die Datei wie bisher.
  *
  * @param diff Prüfpunkte des IST/SOLL-Vergleichs (`analyzeDiff`) zu genau diesem Stand
  * @param governance Befunde zur Kompetenzordnung (`checkGovernance`) zu genau diesem Stand, auch außerhalb der BR-Zuständigkeit;
@@ -289,6 +363,14 @@ export function exportOrgToCsv(
   const noGovernance: ReadonlyMap<string, readonly GovernanceFinding[]> = new Map()
   const rows: string[] = []
 
+  // Die Spalten zu Perimeter und TSA stehen nur mit entsprechenden Angaben; die Triage folgt dem Baum, zu dem die Zeile gehört.
+  const unitTags = options.unitTags ?? {}
+  const tagged = hasUnitTags(unitTags)
+  const withCockpit = tagged || (options.tsa?.size ?? 0) > 0
+  const istTags = tagged ? effectiveTags(state.ist, unitTags) : new Map<string, EffectiveTag>()
+  const sollTags = tagged ? effectiveTags(state.soll, unitTags) : new Map<string, EffectiveTag>()
+  const istCockpit = withCockpit ? cockpitCells(istTags, options.tsa) : undefined
+
   const istContext = (stateName: string): PositionContext => ({
     state: stateName,
     byId: istById,
@@ -297,6 +379,7 @@ export function exportOrgToCsv(
     findings: stateName === CSV_STATES.removed ? findingsByNode : none,
     governance: noGovernance,
     describe,
+    cockpit: istCockpit,
   })
 
   if (options.includeIst !== false) {
@@ -311,6 +394,7 @@ export function exportOrgToCsv(
     findings: findingsByNode,
     governance: groupGovernanceByNode(governance),
     describe,
+    cockpit: withCockpit ? cockpitCells(sollTags, options.tsa) : undefined,
   }
   for (const node of sollNodes) rows.push(...positionRows(node, sollContext))
 
@@ -319,7 +403,13 @@ export function exportOrgToCsv(
     if (finding.kind === 'VERBLEIB_POOL') poolFindings.set(finding.poolIndex, describe(finding))
   }
   const proposals = sollNodes.flatMap((node) => (node.suggestedOccupants ?? []).map((person) => ({ nodeId: node.id, person })))
-  const pool = { istById, findings: poolFindings, proposals }
+  // Personen im Pool haben keine Stelle im SOLL: Triage und Reifegrad stammen von ihrer bisherigen Stelle, ohne TSA.
+  const pool = {
+    istById,
+    findings: poolFindings,
+    proposals,
+    cockpit: withCockpit ? cockpitCells(istTags, undefined) : undefined,
+  }
   const people = state.sollPool.map((person, index) => ({ person, index }))
   for (const { person, index } of people) if (person.transfer !== true) rows.push(poolRow(person, index, pool))
   for (const { person, index } of people) if (person.transfer === true) rows.push(poolRow(person, index, pool))
@@ -327,7 +417,7 @@ export function exportOrgToCsv(
   const removedContext = istContext(CSV_STATES.removed)
   for (const node of istNodes) if (!sollById.has(node.id)) rows.push(...positionRows(node, removedContext))
 
-  return csvDocument(CSV_COLUMNS, rows)
+  return csvDocument(withCockpit ? [...CSV_COLUMNS, ...CSV_COCKPIT_COLUMNS] : CSV_COLUMNS, rows)
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -337,14 +427,33 @@ export function exportOrgToCsv(
  * TOM-Bilanz als CSV: je Funktionsblock IST-FTE, IST-Köpfe, Verbleib, Übergang (§ 613a BGB), Abbau, Aufbau, die noch nicht
  * zugeordneten FTE, die Quell-Stellen und die Begründung, dazu eine Summenzeile.
  *
+ * Trägt ein Funktionsblock TSA, eine Laufzeit des TSA oder einen Mindestbedarf, oder ist ein Szenario benannt, folgen die
+ * Spalten „TSA (FTE)“, „TSA-Laufzeit (Monate)“, „Mindestbedarf (FTE)“ und „Szenario“; sonst bleibt die Datei wie bisher.
+ * Die Laufzeit steht bei Blöcken mit TSA (eigene Laufzeit, sonst `options.defaultTsaMonths`, sonst 36), der Mindestbedarf nur,
+ * wenn er erfasst ist; die Summenzeile addiert TSA und erfassten Mindestbedarf.
+ *
  * @param summary Bilanz zu genau diesen Funktionsblöcken (`summarizeTom`), mit Köpfen, wenn `heads` mit angegeben wurde
  * @param heads IST-Köpfe je Funktionsblock (`capabilityHeads`); ohne Angabe bleibt die Spalte leer
+ * @param options Szenario und Standard-Laufzeit des TSA, siehe `TomCsvOptions`
  */
 export function exportTomToCsv(
   capabilities: readonly TomCapability[],
   summary: TomSummary,
   heads?: ReadonlyMap<string, CapabilityHeads>,
+  options: TomCsvOptions = {},
 ): string {
+  const scenarioName = options.scenarioName?.trim() ?? ''
+  const withTsa = scenarioName !== '' || capabilities.some(usesTsaFields)
+  const tsaCells = (capability: TomCapability): string[] => {
+    const demand = demandOf(capability)
+    const bound = tsaFteOf(capability) > 0 || ownTsaMonths(capability) !== undefined
+    return [
+      fte(tsaFteOf(capability)),
+      bound ? String(tsaMonthsOf(capability, options.defaultTsaMonths)) : '',
+      demand === undefined ? '' : fte(demand),
+      text(scenarioName),
+    ]
+  }
   const rows = capabilities.map((capability) => {
     const known = heads?.get(capability.id)
     return line([
@@ -361,8 +470,10 @@ export function exportTomToCsv(
       fte(capabilityDifference(capability)),
       text(capability.sourceNodeIds.join(', ')),
       text(capability.rationale),
+      ...(withTsa ? tsaCells(capability) : []),
     ])
   })
+  const demands = capabilities.map(demandOf).filter((value): value is number => value !== undefined)
   rows.push(
     line([
       '',
@@ -378,9 +489,12 @@ export function exportTomToCsv(
       fte(summary.differenceFte),
       '',
       '',
+      ...(withTsa
+        ? [fte(summary.tsaFte ?? sumFte(capabilities.map(tsaFteOf))), '', demands.length === 0 ? '' : fte(sumFte(demands)), '']
+        : []),
     ]),
   )
-  return csvDocument(TOM_CSV_COLUMNS, rows)
+  return csvDocument(withTsa ? [...TOM_CSV_COLUMNS, ...TOM_CSV_TSA_COLUMNS] : TOM_CSV_COLUMNS, rows)
 }
 
 /** Dateiname: BR-OrgBoard_Daten_<Titel>_<Datum>.csv bzw. BR-OrgBoard_TOM_<Titel>_<Datum>.csv */

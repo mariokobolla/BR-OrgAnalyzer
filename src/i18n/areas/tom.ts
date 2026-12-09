@@ -7,6 +7,9 @@ import type { AreaExemptions } from './types.ts'
  * Komponente Zeichen für Zeichen. Bezeichnung der Modi, Warnhinweis, Stand der Planung, Hinweis zu Betriebsänderung und
  * Sozialplan sowie die Hinweise nach der Überführung kommen aus tom.ts und stehen im Bereich `tomText`, „Rückgängig“ und
  * „Wiederholen“ im Bereich `common`. Mengen und Zahlen kommen schon in der Schreibweise der Sprache an (`formatFteFor`).
+ * Die Zusätze zu TSA und Mindestbedarf (`balance.chips.tsa`, `balance.tsaTerm`, `balance.gaps`, `soll.tsaDemand` und die
+ * `…Tsa`-Fassungen der Tooltips zur Bilanz) erscheinen nur, wenn der TOM-Designer sie freigibt oder das TOM TSA-Kapazität bzw.
+ * Mindestbedarf enthält; ohne sie bleiben die deutschen Texte, wie sie waren.
  */
 export const de = {
   /** Kopf des Reiters: Überschrift und Erläuterung des Target Operating Model */
@@ -90,6 +93,14 @@ export const de = {
         title: 'Stellenvolumen aller Funktionsblöcke im IST (Stellen mit Stellenanteil, vakante eingeschlossen)',
       },
       keep: { label: 'Verbleib Bank SE (FTE)', title: 'Stellenvolumen, das in der Bank SE (Alt-AG) verbleibt' },
+      /** Nur mit TSA-Kapazität im TOM, zwischen Verbleib und Übergang (IST = Verbleib + TSA + Übergang + Abbau) */
+      tsa: {
+        label: 'TSA-Kapazität (FTE)',
+        title:
+          'Kapazität in der Bank SE, die befristet für das TSA (Übergangsdienstleistungsvertrag) zugunsten der ' +
+          'Käufer-Niederlassung gebunden ist: Sie zählt am Day 1 zum Verbleib und entfällt mit dem Ende der Laufzeit ' +
+          '(Stranded Capacity)',
+      },
       transfer: {
         label: 'Übergang § 613a (FTE)',
         title: 'Stellenvolumen, das im Betriebsübergang (§ 613a BGB) an die Käufer-Gesellschaft übergeht',
@@ -116,6 +127,21 @@ export const de = {
       text: (count: number) => `⚡ Unstimmige Summe: ${count} ${count === 1 ? 'Funktionsblock' : 'Funktionsblöcke'}`,
       /** `names`: die Funktionsblöcke, durch Semikolon getrennt */
       title: (names: string) => `Verbleib, Übergang und Abbau entsprechen nicht dem IST-FTE: ${names}`,
+      /** Wie `title`, wenn das TOM TSA-Kapazität enthält: Sie gehört zur Bilanz (IST = Verbleib + TSA + Übergang + Abbau) */
+      titleTsa: (names: string) => `Verbleib, TSA, Übergang und Abbau entsprechen nicht dem IST-FTE: ${names}`,
+    },
+    /** Zusatz im Tooltip des Chips „TSA-Kapazität“, wenn der TSA-Lebenszyklus bekannt ist (`fteMonths`: FTE × Monate) */
+    tsaTerm: (months: number, fteMonths: string) =>
+      `Längste Laufzeit: ${months} ${months === 1 ? 'Monat' : 'Monate'} · TSA-Umfang: ${fteMonths} FTE-Monate (Kostenindikator)`,
+    /** Funktionsbilanz im Kopf: Funktionen mit erfasstem Mindestbedarf (Tooltips: Wortlaut der Funktionsbilanz, `balanceText`) */
+    gaps: {
+      day1: (count: number) => `⚠ Mindestbedarf unterschritten: ${count} ${count === 1 ? 'Funktion' : 'Funktionen'}`,
+      afterTsa: (count: number) =>
+        `⚠ Nach TSA-Ende unter Mindestbedarf: ${count} ${count === 1 ? 'Funktion' : 'Funktionen'}`,
+      covered: (count: number) => `✓ Mindestbedarf gedeckt: ${count} ${count === 1 ? 'Funktion' : 'Funktionen'} erfasst`,
+      coveredTitle:
+        'Die geplante Kapazität deckt in allen Funktionsblöcken mit erfasstem Mindestbedarf den operativen Mindestbedarf, ' +
+        'am Day 1 und nach dem Ende des TSA',
     },
     /** Überschrift des Hinweises zu Betriebsänderung und Sozialplan, fett vor der Aussage */
     alertTitle: (title: string) => `${title}:`,
@@ -182,6 +208,43 @@ export const de = {
     rationale: { label: 'Begründung / Anmerkung', placeholder: 'z. B. Volumenrückgang nach dem Verkauf' },
     balanceTitle: (ist: string, keep: string, transfer: string, cut: string) =>
       `IST ${ist} FTE = Verbleib ${keep} + Übergang ${transfer} + Abbau ${cut}`,
+    /** Wie `balanceTitle`, wenn der Funktionsblock TSA-Kapazität hat (IST = Verbleib + TSA + Übergang + Abbau) */
+    balanceTitleTsa: (ist: string, keep: string, tsa: string, transfer: string, cut: string) =>
+      `IST ${ist} FTE = Verbleib ${keep} + TSA ${tsa} + Übergang ${transfer} + Abbau ${cut}`,
+    /**
+     * Zweite Zeile der Eingaben (nur mit TSA-Planung): TSA-Kapazität, Laufzeit und operativer Mindestbedarf; darunter der
+     * Stand gegenüber dem Mindestbedarf (Funktionsbilanz)
+     */
+    tsaDemand: {
+      group: 'TSA und Mindestbedarf',
+      fte: {
+        label: 'TSA-Kapazität (FTE)',
+        title:
+          'Kapazität in der Bank SE, die befristet für das TSA zugunsten der Käufer-Niederlassung gebunden ist. Sie zählt ' +
+          'am Day 1 zum Verbleib: IST = Verbleib + TSA + Übergang + Abbau.',
+      },
+      months: {
+        label: 'TSA-Laufzeit (Monate)',
+        /** `defaultMonths`: Standard-Laufzeit des Szenarios; `max`: längste Eingabe */
+        title: (defaultMonths: number, max: number) =>
+          `Laufzeit des TSA in ganzen Monaten (1 bis ${max}). Leer = Standard des Szenarios (${defaultMonths} Monate).`,
+      },
+      demand: {
+        label: 'Mindestbedarf (FTE)',
+        placeholder: 'nicht erfasst',
+        title:
+          'Vom Betriebsrat ermittelter operativer Mindestbedarf der Funktion in FTE (§ 87 Abs. 1 Nr. 7 BetrVG). Leer = ' +
+          'nicht erfasst; 0 ist eine gültige Angabe.',
+      },
+      status: {
+        covered: '✓ Mindestbedarf gedeckt',
+        gap: (fte: string) => `⚠ Am Day 1 fehlen ${fte} FTE zum Mindestbedarf`,
+        gapAfterTsa: (fte: string) => `⚠ Nach TSA-Ende fehlen ${fte} FTE zum Mindestbedarf`,
+        title: (demand: string, day1: string, afterTsa: string) =>
+          `Mindestbedarf ${demand} FTE · besetzt am Day 1: ${day1} FTE (Verbleib + TSA + Übergang + Aufbau) · ` +
+          `nach TSA-Ende: ${afterTsa} FTE (Verbleib + Übergang + Aufbau)`,
+      },
+    },
   },
 }
 
@@ -259,6 +322,12 @@ export const en: typeof de = {
         title: 'Position volume of all functional blocks in the current state (positions with their share, vacant ones included)',
       },
       keep: { label: 'Remaining at Bank SE (FTE)', title: 'Position volume that remains at Bank SE (former employer)' },
+      tsa: {
+        label: 'TSA capacity (FTE)',
+        title:
+          'Capacity at Bank SE that is tied up temporarily for the TSA (transitional service agreement) in favour of the ' +
+          'buyer branch: it counts towards the remaining volume on Day 1 and ceases when the term ends (stranded capacity)',
+      },
       transfer: {
         label: 'Transfer § 613a (FTE)',
         title: 'Position volume that passes to the acquiring company in the transfer of undertaking (§ 613a BGB)',
@@ -282,6 +351,18 @@ export const en: typeof de = {
     unbalanced: {
       text: (count: number) => `⚡ Sum mismatch: ${count} ${count === 1 ? 'functional block' : 'functional blocks'}`,
       title: (names: string) => `Remaining, transfer and reduction do not match the current FTE: ${names}`,
+      titleTsa: (names: string) => `Remaining, TSA, transfer and reduction do not match the current FTE: ${names}`,
+    },
+    tsaTerm: (months: number, fteMonths: string) =>
+      `Longest term: ${months} ${months === 1 ? 'month' : 'months'} · TSA volume: ${fteMonths} FTE months (cost indicator)`,
+    gaps: {
+      day1: (count: number) => `⚠ Below minimum demand: ${count} ${count === 1 ? 'function' : 'functions'}`,
+      afterTsa: (count: number) =>
+        `⚠ Below minimum demand after the end of the TSA: ${count} ${count === 1 ? 'function' : 'functions'}`,
+      covered: (count: number) => `✓ Minimum demand covered: ${count} ${count === 1 ? 'function' : 'functions'} recorded`,
+      coveredTitle:
+        'The planned capacity covers the operational minimum demand in all functional blocks with a recorded minimum ' +
+        'demand, on Day 1 and after the end of the TSA',
     },
     alertTitle: (title: string) => `${title}:`,
     stale: (count: number) =>
@@ -343,6 +424,37 @@ export const en: typeof de = {
     rationale: { label: 'Rationale / comment', placeholder: 'e.g. volume decline after the sale' },
     balanceTitle: (ist: string, keep: string, transfer: string, cut: string) =>
       `Current ${ist} FTE = remaining ${keep} + transfer ${transfer} + reduction ${cut}`,
+    balanceTitleTsa: (ist: string, keep: string, tsa: string, transfer: string, cut: string) =>
+      `Current ${ist} FTE = remaining ${keep} + TSA ${tsa} + transfer ${transfer} + reduction ${cut}`,
+    tsaDemand: {
+      group: 'TSA and minimum demand',
+      fte: {
+        label: 'TSA capacity (FTE)',
+        title:
+          'Capacity at Bank SE that is tied up temporarily for the TSA in favour of the buyer branch. It counts towards ' +
+          'the remaining volume on Day 1: current = remaining + TSA + transfer + reduction.',
+      },
+      months: {
+        label: 'TSA term (months)',
+        title: (defaultMonths: number, max: number) =>
+          `Term of the TSA in whole months (1 to ${max}). Empty = scenario default (${defaultMonths} months).`,
+      },
+      demand: {
+        label: 'Minimum demand (FTE)',
+        placeholder: 'not recorded',
+        title:
+          'Operational minimum demand of the function in FTE, determined by the works council (§ 87 para. 1 no. 7 BetrVG). ' +
+          'Empty = not recorded; 0 is a valid entry.',
+      },
+      status: {
+        covered: '✓ Minimum demand covered',
+        gap: (fte: string) => `⚠ ${fte} FTE short of the minimum demand on Day 1`,
+        gapAfterTsa: (fte: string) => `⚠ ${fte} FTE short of the minimum demand after the end of the TSA`,
+        title: (demand: string, day1: string, afterTsa: string) =>
+          `Minimum demand ${demand} FTE · staffed on Day 1: ${day1} FTE (remaining + TSA + transfer + build-up) · ` +
+          `after the end of the TSA: ${afterTsa} FTE (remaining + transfer + build-up)`,
+      },
+    },
   },
 }
 
@@ -424,6 +536,13 @@ export const fr: typeof de = {
           'Volume de postes de tous les blocs fonctionnels dans la situation actuelle (postes avec leur quote-part, postes vacants compris)',
       },
       keep: { label: 'Maintien chez Bank SE (ETP)', title: 'Volume de postes qui reste chez Bank SE (ancien employeur)' },
+      tsa: {
+        label: 'Capacité TSA (ETP)',
+        title:
+          'Capacité chez Bank SE mobilisée temporairement pour le TSA (contrat de services transitoires) au profit de la ' +
+          'succursale de l’acquéreur\u00A0: elle compte dans le volume maintenu au Jour 1 et disparaît à la fin de la durée ' +
+          '(capacité résiduelle, «\u00A0stranded capacity\u00A0»)',
+      },
       transfer: {
         label: 'Transfert § 613a (ETP)',
         title: 'Volume de postes qui passe à la société acquéreuse lors du transfert d’entreprise (§ 613a BGB)',
@@ -452,6 +571,20 @@ export const fr: typeof de = {
         `⚡ Somme incohérente\u00A0: ${count} ${count < 2 ? 'bloc fonctionnel' : 'blocs fonctionnels'}`,
       title: (names: string) =>
         `Le maintien, le transfert et la réduction ne correspondent pas aux ETP actuels\u00A0: ${names}`,
+      titleTsa: (names: string) =>
+        `Le maintien, le TSA, le transfert et la réduction ne correspondent pas aux ETP actuels\u00A0: ${names}`,
+    },
+    tsaTerm: (months: number, fteMonths: string) =>
+      `Durée la plus longue\u00A0: ${months} mois · volume du TSA\u00A0: ${fteMonths} ETP-mois (indicateur de coût)`,
+    gaps: {
+      day1: (count: number) => `⚠ Besoin minimal non couvert\u00A0: ${count} ${count < 2 ? 'fonction' : 'fonctions'}`,
+      afterTsa: (count: number) =>
+        `⚠ Sous le besoin minimal après la fin du TSA\u00A0: ${count} ${count < 2 ? 'fonction' : 'fonctions'}`,
+      covered: (count: number) =>
+        `✓ Besoin minimal couvert\u00A0: ${count} ${count < 2 ? 'fonction saisie' : 'fonctions saisies'}`,
+      coveredTitle:
+        'La capacité prévue couvre le besoin minimal opérationnel dans tous les blocs fonctionnels dont le besoin minimal ' +
+        'est saisi, au Jour 1 et après la fin du TSA',
     },
     alertTitle: (title: string) => `${title}\u00A0:`,
     stale: (count: number) =>
@@ -514,6 +647,37 @@ export const fr: typeof de = {
     rationale: { label: 'Justification / remarque', placeholder: 'p. ex. baisse du volume après la vente' },
     balanceTitle: (ist: string, keep: string, transfer: string, cut: string) =>
       `Actuel ${ist} ETP = maintien ${keep} + transfert ${transfer} + réduction ${cut}`,
+    balanceTitleTsa: (ist: string, keep: string, tsa: string, transfer: string, cut: string) =>
+      `Actuel ${ist} ETP = maintien ${keep} + TSA ${tsa} + transfert ${transfer} + réduction ${cut}`,
+    tsaDemand: {
+      group: 'TSA et besoin minimal',
+      fte: {
+        label: 'Capacité TSA (ETP)',
+        title:
+          'Capacité chez Bank SE mobilisée temporairement pour le TSA au profit de la succursale de l’acquéreur. Elle ' +
+          'compte dans le volume maintenu au Jour 1\u00A0: actuel = maintien + TSA + transfert + réduction.',
+      },
+      months: {
+        label: 'Durée du TSA (mois)',
+        title: (defaultMonths: number, max: number) =>
+          `Durée du TSA en mois entiers (1 à ${max}). Vide = valeur par défaut du scénario (${defaultMonths} mois).`,
+      },
+      demand: {
+        label: 'Besoin minimal (ETP)',
+        placeholder: 'non saisi',
+        title:
+          'Besoin minimal opérationnel de la fonction en ETP, déterminé par le comité d’entreprise (§ 87 al. 1 n° 7 ' +
+          'BetrVG). Vide = non saisi\u00A0; 0 est une valeur valide.',
+      },
+      status: {
+        covered: '✓ Besoin minimal couvert',
+        gap: (fte: string) => `⚠ Il manque ${fte} ETP au Jour 1 par rapport au besoin minimal`,
+        gapAfterTsa: (fte: string) => `⚠ Il manque ${fte} ETP après la fin du TSA par rapport au besoin minimal`,
+        title: (demand: string, day1: string, afterTsa: string) =>
+          `Besoin minimal ${demand} ETP · pourvu au Jour 1\u00A0: ${day1} ETP (maintien + TSA + transfert + création) · ` +
+          `après la fin du TSA\u00A0: ${afterTsa} ETP (maintien + transfert + création)`,
+      },
+    },
   },
 }
 

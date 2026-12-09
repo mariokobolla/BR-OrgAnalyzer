@@ -11,6 +11,7 @@ import type {
   TransferConsent,
 } from '../types.ts'
 import { displayName, isValidIsoDate, isVacant, normalizeLocation } from './betrvg.ts'
+import type { CockpitBlock } from './cockpitDocument.ts'
 import { readDecision, type DecidedStatus, type DecisionMap } from './decisions.ts'
 import { managerLabel, type NodeIndex } from './findingText.ts'
 import { FTE_MAX, FTE_MIN, formatFte, isValidFte, normalizeFte, roundFte } from './fte.ts'
@@ -24,15 +25,20 @@ import {
   ISO_DATE,
   SECTION_TITLES,
   SPAN_COLUMNS,
-  TOM_COLUMNS,
   VACANCY_COLUMNS,
   buildMeetingDocument,
+  governanceIntroText,
+  tomColumns,
+  tomIntroText,
+  tomUnbalancedText,
   type DocumentOptions,
   type MeetingDocument,
   type PositionRef,
 } from './meetingDocument.ts'
 import { STRUCTURE_ROLES, parseStructureRole } from './structureRole.ts'
 import { buildTree, toRecords, type NodeRecord } from './treeEdit.ts'
+import { demandOf, tsaFteOf } from './tsa.ts'
+import { MAX_FILE_TSA_MONTHS, ownTsaMonths } from './tsaFields.ts'
 
 export type ExportOptions = DocumentOptions
 
@@ -96,6 +102,9 @@ function recordToYaml(record: NodeRecord) {
 }
 
 function capabilityToYaml(capability: TomCapability) {
+  const tsaFte = tsaFteOf(capability)
+  const tsaMonths = ownTsaMonths(capability)
+  const demand = demandOf(capability)
   return {
     id: capability.id,
     name: capability.name,
@@ -104,9 +113,13 @@ function capabilityToYaml(capability: TomCapability) {
     grade: capability.targetGrade,
     ist_fte: capability.istFte,
     verbleib_fte: capability.sollKeepFte,
+    // TSA und Mindestbedarf stehen nur, wenn sie erfasst sind: Dateien ohne sie bleiben unverändert.
+    ...(tsaFte > 0 ? { tsa_fte: tsaFte } : {}),
+    ...(tsaMonths === undefined ? {} : { tsa_laufzeit_monate: tsaMonths }),
     uebergang_fte: capability.sollTransferFte,
     abbau_fte: capability.sollCutFte,
     aufbau_fte: capability.sollNewFte,
+    ...(demand === undefined ? {} : { mindestbedarf_fte: demand }),
     // Die Stellen des IST, aus denen der Funktionsblock besteht (leer bei einem von Hand angelegten Block).
     stellen: capability.sourceNodeIds,
     begruendung: capability.rationale,
@@ -185,6 +198,10 @@ function renderFrontmatter(document: MeetingDocument): string {
       ? { unterrichtung_am: meta.hearingReceivedDate }
       : {}),
     ...(meta.hearingComplete === false ? { unterrichtung_vollstaendig: false } : {}),
+    // Ebenso Stichtag des Betriebsübergangs und die Vermerke zum Übergangsmandat (§ 21a BetrVG): nur, wenn sie gesetzt sind.
+    ...(meta.transferDate && isValidIsoDate(meta.transferDate) ? { stichtag: meta.transferDate } : {}),
+    ...(meta.electionCommitteeAppointed ? { wahlvorstand_bestellt: true } : {}),
+    ...(meta.mandateExtended ? { mandat_verlaengert: true } : {}),
     datum: document.createdAt,
     format_version: 1,
     anzahl_gesamt: document.diff.summary.positionsNew,
@@ -385,39 +402,80 @@ function renderGovernance(document: MeetingDocument): string[] {
   const lines = [`## ${SECTION_TITLES.governance}`, '']
   if (document.governance.length === 0) return [...lines, DOCUMENT_TEXT.governanceEmpty]
 
-  lines.push(`*${DOCUMENT_TEXT.governanceIntro}*`, '')
+  lines.push(`*${governanceIntroText(document)}*`, '')
   for (const finding of document.governance) {
     lines.push(`- **${SEVERITY_LABELS[finding.severity]}:** ${esc(finding.text)}`)
   }
   return lines
 }
 
-/** Abschnitt „TOM- und FTE-Bilanz“; ohne Funktionsblöcke gibt es ihn nicht. */
+/** Abschnitt „TOM- und FTE-Bilanz“; ohne Funktionsblöcke gibt es ihn nicht. Mit TSA-Kapazität im TOM kommt die Spalte „TSA-FTE“ dazu. */
 function renderTom(document: MeetingDocument): string[] {
   const { tom } = document
   if (!tom) return []
-  const lines = [`## ${document.titles.tom}`, '', `*${DOCUMENT_TEXT.tomIntro}*`, '']
+  const columns = tomColumns(tom)
+  const lines = [`## ${document.titles.tom}`, '', `*${tomIntroText(tom)}*`, '']
   const cells = (row: (typeof tom.rows)[number], bold = false) => {
     const mark = (text: string) => (bold ? `**${text}**` : text)
     return tableRow([
       mark(esc(row.name)),
       mark(row.istFte),
       mark(row.keepFte),
+      ...(row.tsaFte === undefined ? [] : [mark(row.tsaFte)]),
       mark(row.transferFte),
       mark(row.cutFte),
       mark(row.newFte),
       esc(row.rationale),
     ])
   }
-  lines.push(tableRow(TOM_COLUMNS), tableRow(['---', '---:', '---:', '---:', '---:', '---:', '---']))
+  // Name und Begründung linksbündig, alle Spalten dazwischen sind Zahlen.
+  lines.push(tableRow(columns), tableRow(['---', ...columns.slice(1, -1).map(() => '---:'), '---']))
   for (const row of tom.rows) lines.push(cells(row))
   lines.push(cells(tom.total, true))
   // Prüfhinweis als Zitatblock; die HTML-Fassungen setzen ihn gelb ab (index.css, markdownHtml.ts).
   if (tom.alert) lines.push('', `> **${tom.alert.title}:** ${tom.alert.detail}`)
   if (tom.unbalanced.length > 0) {
-    lines.push('', `**${DOCUMENT_TEXT.tomUnbalanced}:** ${tom.unbalanced.map(esc).join('; ')}`)
+    lines.push('', `**${tomUnbalancedText(tom)}:** ${tom.unbalanced.map(esc).join('; ')}`)
   }
   lines.push('', DOCUMENT_TEXT.tomNote)
+  return lines
+}
+
+/** Zeilen eines Bausteins des Cockpit-Abschnitts, ohne die Leerzeile davor. */
+function renderCockpitBlock(block: CockpitBlock): string[] {
+  switch (block.kind) {
+    case 'heading':
+      return [`### ${esc(block.text)}`]
+    case 'paragraph':
+      return [
+        block.style === 'note' ? `*${esc(block.text)}*` : block.style === 'strong' ? `**${esc(block.text)}**` : esc(block.text),
+      ]
+    case 'facts':
+      return block.items.map(({ label, value }) => `- **${esc(label)}:** ${esc(value)}`)
+    case 'bullets':
+      return block.items.map((item) => `- ${block.checkboxes ? '[ ] ' : ''}${esc(item)}`)
+    case 'warning':
+      // Warnkasten als Zitatblock; die Vorschau setzt die Kästen dieses Abschnitts gelb ab (markdownHtml.ts).
+      return block.items.flatMap((item, index) => (index === 0 ? [`> ${esc(item)}`] : ['>', `> ${esc(item)}`]))
+    case 'table': {
+      const lastRow = block.rows.length - 1
+      return [
+        tableRow(block.columns.map(esc)),
+        tableRow(block.align.map((align) => (align === 'right' ? '---:' : align === 'center' ? ':---:' : '---'))),
+        ...block.rows.map((row, index) =>
+          tableRow(row.map((cell) => (block.total === true && index === lastRow && cell !== '' ? `**${esc(cell)}**` : esc(cell)))),
+        ),
+      ]
+    }
+  }
+}
+
+/** Abschnitt des Restrukturierungs-Cockpits (Bilanzen, TSA, Übergangsmandat); ohne `options.cockpit` bzw. ohne Anlass gibt es ihn nicht. */
+function renderCockpit(document: MeetingDocument): string[] {
+  const { cockpit } = document
+  if (!cockpit) return []
+  const lines = [`## ${document.titles.cockpit}`]
+  for (const block of cockpit.blocks) lines.push('', ...renderCockpitBlock(block))
   return lines
 }
 
@@ -445,6 +503,11 @@ function renderNotes(document: MeetingDocument): string[] {
 /**
  * Erzeugt die Sitzungsunterlage: YAML-Frontmatter mit dem vollständigen Datenzustand (IST und SOLL,
  * wieder einlesbar über `importFromMeetingMarkdown`) und darunter die Beschlussvorlage.
+ *
+ * Grenze: Das Frontmatter hält die Daten des einen Stands (Stellen, Pool, TOM mit TSA und Mindestbedarf, Beschlüsse, Stichtag
+ * und Vermerke zum Übergangsmandat). Szenarien, Perimeter und Reifegrad, Ausscheiden und die Käufer-Niederlassung speichert
+ * nur das XML (`exportToXml`, Version 3). Der Abschnitt „Bilanzen & TSA-Restrukturierung“ (`options.cockpit`) ist eine Auswertung
+ * dieser Daten und steht nur in der Vorlage, nicht im Frontmatter.
  */
 export function exportToMeetingMarkdown(
   oldTree: OrgTree,
@@ -462,6 +525,7 @@ export function exportToMeetingMarkdown(
     renderHints(document),
     renderGovernance(document),
     renderTom(document),
+    renderCockpit(document),
     renderTree(document),
     renderNotes(document),
   ]
@@ -657,7 +721,24 @@ function readAmount(value: unknown, where: string, key: string): number {
   return roundFte(value)
 }
 
-/** Liest das optionale TOM; ältere Dateien ohne `tom` haben keine Funktionsblöcke. */
+/** Liest eine Menge in FTE, die nur gilt, wenn sie erfasst ist (TSA, Mindestbedarf): fehlend = `undefined`. */
+function readOptionalAmount(value: unknown, where: string, key: string): number | undefined {
+  return value === undefined || value === null || value === '' ? undefined : readAmount(value, where, key)
+}
+
+/** Liest die Laufzeit des TSA: ganze Monate von 1 bis zur Obergrenze; fehlend = `undefined`. */
+function readMonths(value: unknown, where: string, key: string): number | undefined {
+  if (value === undefined || value === null || value === '') return undefined
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > MAX_FILE_TSA_MONTHS) {
+    throw new Error(`${where}: „${key}“ muss eine ganze Zahl von 1 bis ${MAX_FILE_TSA_MONTHS} sein (Monate).`)
+  }
+  return value
+}
+
+/**
+ * Liest das optionale TOM; ältere Dateien ohne `tom` haben keine Funktionsblöcke. TSA, Laufzeit und Mindestbedarf stehen nur,
+ * wenn die Datei sie nennt (`tsa_fte`, `tsa_laufzeit_monate`, `mindestbedarf_fte`); ein TSA von 0 gilt als nicht gesetzt.
+ */
 function readTom(value: unknown): TomCapability[] {
   if (value === undefined || value === null) return []
   if (!Array.isArray(value)) throw new Error('Im Frontmatter ist „tom“ keine Liste.')
@@ -675,6 +756,9 @@ function readTom(value: unknown): TomCapability[] {
     }
     const sources = item.stellen ?? []
     if (!Array.isArray(sources)) throw new Error(`${where}: „stellen“ muss eine Liste sein.`)
+    const tsaFte = readOptionalAmount(item.tsa_fte, where, 'tsa_fte')
+    const tsaDurationMonths = readMonths(item.tsa_laufzeit_monate, where, 'tsa_laufzeit_monate')
+    const operationalDemandFte = readOptionalAmount(item.mindestbedarf_fte, where, 'mindestbedarf_fte')
     return {
       id,
       name: readString(item.name),
@@ -686,6 +770,9 @@ function readTom(value: unknown): TomCapability[] {
       sollTransferFte: readAmount(item.uebergang_fte, where, 'uebergang_fte'),
       sollCutFte: readAmount(item.abbau_fte, where, 'abbau_fte'),
       sollNewFte: readAmount(item.aufbau_fte, where, 'aufbau_fte'),
+      ...(tsaFte !== undefined && tsaFte > 0 ? { tsaFte } : {}),
+      ...(tsaDurationMonths === undefined ? {} : { tsaDurationMonths }),
+      ...(operationalDemandFte === undefined ? {} : { operationalDemandFte }),
       sourceNodeIds: sources.map((source) => readString(source).trim()).filter((source) => source !== ''),
       rationale: readString(item.begruendung),
     }
@@ -708,6 +795,7 @@ export function importFromMeetingMarkdown(markdown: string): ImportedBoard {
 
   const meetingDate = readString(data.sitzungsdatum)
   const hearingReceived = readString(data.unterrichtung_am)
+  const transferDate = readString(data.stichtag)
   const decisions = readDecisions(data.beschluesse)
   return {
     meta: {
@@ -718,6 +806,9 @@ export function importFromMeetingMarkdown(markdown: string): ImportedBoard {
       ...(data.uebergangsmandat === true ? { transitionMandate: true } : {}),
       ...(isValidIsoDate(hearingReceived) ? { hearingReceivedDate: hearingReceived } : {}),
       ...(data.unterrichtung_vollstaendig === false ? { hearingComplete: false } : {}),
+      ...(isValidIsoDate(transferDate) ? { transferDate } : {}),
+      ...(data.wahlvorstand_bestellt === true ? { electionCommitteeAppointed: true } : {}),
+      ...(data.mandat_verlaengert === true ? { mandateExtended: true } : {}),
     },
     ist: readTree(data.ist, 'ist'),
     soll: readTree(data.soll, 'soll'),

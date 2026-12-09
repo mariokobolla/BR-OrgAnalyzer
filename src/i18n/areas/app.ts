@@ -40,6 +40,7 @@ export const de = {
     openTemplate: 'Beschlussvorlage (.md) zum Öffnen wählen',
     openXml: 'XML-Datenstand (.xml) zum Öffnen wählen',
     openPartial: 'Teil-XML-Dateien zum Zusammenführen wählen',
+    openBuyer: 'Käufer-XML (.xml) zum Laden wählen',
   },
 
   /** Meldung unter der Kopfzeile */
@@ -125,6 +126,11 @@ export const de = {
     sampleLoaded: (positions: number, persons: number, blocks: number, applyLabel: string) =>
       `Musterfall geladen: ${positions} Stellen mit ${persons} ${persons === 1 ? 'Person' : 'Personen'}, ${blocks} Funktionsblöcke. ` +
       `Das SOLL startet als Kopie des IST; mit „${applyLabel}“ entsteht es aus dem vorbereiteten TOM.`,
+    /** Der Musterfall mit TSA kommt fertig geplant; `cockpitLabel` ist die Beschriftung des Reiters „Restrukturierungs-Cockpit“ (Bereich `tabs`) */
+    sampleLoadedCockpit: (positions: number, persons: number, blocks: number, cockpitLabel: string) =>
+      `Musterfall geladen: ${positions} Stellen mit ${persons} ${persons === 1 ? 'Person' : 'Personen'}, ${blocks} Funktionsblöcke. ` +
+      'SOLL mit Pool 1 und Pool 2, TOM mit TSA, Szenario und Stichtag sind vorbereitet; ' +
+      `im Reiter „${cockpitLabel}“ lässt sich die Käufer-Niederlassung aus dem Plan der Bank SE anlegen.`,
     openedFile: (fileName: string) => `„${fileName}“ geladen.`,
     /** `rootId` ist leer, wenn die Teil-XML keine Wurzel nennt */
     openedPartial: (fileName: string, rootId: string) =>
@@ -210,6 +216,43 @@ export const de = {
       `${files} ${files === 1 ? 'Teil-XML-Datei' : 'Teil-XML-Dateien'} gesichert (Download-Ordner des Browsers). ` +
       'Der Gesamtstand bleibt unverändert; „Teil-XML zusammenführen“ führt die bearbeiteten Teile wieder ein.',
 
+    /**
+     * Käufer-Niederlassung (zweites Board des Projekts): Der Zusatz steht hinter den Meldungen zu XML-Dateien, die sie enthalten.
+     * „Käufer-XML laden“ nennt die gleichnamige Schaltfläche des Cockpits (Bereich `cockpit`), „XML öffnen“ den Menüeintrag.
+     */
+    includesBuyer: 'Die Datei enthält auch die Käufer-Niederlassung.',
+    buyerCreated: (positions: number, vacancies: number, proposals: number, poolPersons: number, blocks: number) =>
+      'Käufer-Niederlassung aus dem Plan der Bank SE angelegt: ' +
+      `${positions === 1 ? '1 übertragene Stelle' : `${positions} übertragene Stellen`} im SOLL ` +
+      `(${vacancies} vakant${proposals > 0 ? `, ${proposals} ${proposals === 1 ? 'Besetzungsvorschlag' : 'Besetzungsvorschläge'} nach § 613a` : ''}), ` +
+      `${poolPersons} in Pool 2, ${blocks} ${blocks === 1 ? 'Funktionsblock' : 'Funktionsblöcke'} im TOM. ` +
+      'Das IST der Käufer-Niederlassung ist noch leer; die Bank SE bleibt unverändert.',
+    buyerXmlSaved: (fileName: string) =>
+      `Käufer-XML „${fileName}“ gesichert (Download-Ordner des Browsers): der Datenstand der Käufer-Niederlassung (IST, SOLL, Pool, TOM, ` +
+      'Beschlüsse) als eigene Datei im Format des Übergangs-Exports. „Käufer-XML laden“ liest ihn wieder ein; „XML öffnen“ öffnet ihn als eigenes Projekt.',
+    buyerLoaded: (fileName: string, istPositions: number, sollPositions: number, poolPersons: number, blocks: number) =>
+      `„${fileName}“ als Käufer-Niederlassung geladen: ${istPositions} ${istPositions === 1 ? 'Stelle' : 'Stellen'} im IST, ` +
+      `${sollPositions} ${sollPositions === 1 ? 'Stelle' : 'Stellen'} im SOLL, ${poolPersons} im Pool, ` +
+      `${blocks} ${blocks === 1 ? 'Funktionsblock' : 'Funktionsblöcke'} im TOM. Die Bank SE bleibt unverändert.`,
+    buyerLoadedIgnored:
+      'Die Datei enthält weitere Angaben des Projekts (Käufer-Niederlassung, Szenarien, Perimeter oder Ausscheiden): Übernommen wurde ' +
+      'nur ihr Hauptdatenstand. Ein ganzes Projekt lädt „XML öffnen“.',
+    postingNone:
+      'Es gibt keinen Pflichtfall für eine Ausschreibung: Ohne neu zu besetzende Planstellen entfällt das Aufforderungsschreiben (§ 93 BetrVG).',
+
+    /** „Perimeter in TOM übernehmen“ (Organisationsexplorer): `changed` Funktionsblöcke neu belegt, `skipped` nicht übernehmbar */
+    tomSeeded: (changed: number, skipped: number) =>
+      `Perimeter ins TOM übernommen: ${changed} ${changed === 1 ? 'Funktionsblock' : 'Funktionsblöcke'} neu belegt (Verbleib, Übergang, Abbau).` +
+      `${skipped > 0 ? ` ${skipped} ${skipped === 1 ? 'Funktionsblock ließ' : 'Funktionsblöcke ließen'} sich nicht übernehmen (das IST hat sich geändert oder die TSA-Kapazität übersteigt den Verbleib) und ${skipped === 1 ? 'bleibt' : 'bleiben'} unverändert.` : ''}` +
+      ' „Rückgängig“ nimmt die Übernahme in einem Schritt zurück.',
+    tomSeedNothing: (skipped: number) =>
+      skipped === 0
+        ? 'Das TOM bleibt unverändert: Die Triage ergibt keine Änderung an den Funktionsblöcken (oder es ist noch keine Einheit triagiert).'
+        : `Nichts übernommen: ${skipped} ${skipped === 1 ? 'Funktionsblock mit Triage ließ' : 'Funktionsblöcke mit Triage ließen'} sich nicht übernehmen ` +
+          '(das IST hat sich geändert oder die TSA-Kapazität übersteigt den Verbleib).',
+    /** Der Organisationsexplorer will eine Stelle fokussieren, die es im Plan der Bank SE nicht mehr gibt */
+    focusNotFound: (id: string) => `Die Stelle ${id} gibt es im Plan der Bank SE nicht mehr: Der Fokus wurde nicht gesetzt.`,
+
     /** Zusammenführen (die Meldung besteht aus bis zu drei Sätzen, die die Aufrufstelle mit einem Leerzeichen verbindet) */
     mergeNothing: 'Das Zusammenführen hat nichts geändert: Der Stand entspricht schon den Teilständen.',
     merged: (count: number) => `${count} ${count === 1 ? 'Teilstand' : 'Teilstände'} zusammengeführt.`,
@@ -252,6 +295,10 @@ export const de = {
     applyTom: (withPool: boolean) =>
       `${withPool ? 'Die SOLL-Organisation und der Mitarbeiter-Pool werden' : 'Die SOLL-Organisation wird'} durch den aus dem TOM abgeleiteten Stand ersetzt: Geplante Änderungen im SOLL gehen dabei ` +
       'verloren. „Rückgängig“ stellt den bisherigen Stand wieder her. Fortfahren?',
+    /** Eine Käufer-Niederlassung gibt es schon: Neu ableiten bzw. Laden ersetzt sie, ihr eigenes „Rückgängig“ geht mit ihr verloren */
+    replaceBuyer:
+      'Die vorhandene Käufer-Niederlassung wird ersetzt: Was dort erfasst ist (IST, SOLL, Pool, TOM, Beschlüsse), geht verloren, und ' +
+      '„Rückgängig“ stellt es nicht wieder her. Die Bank SE bleibt unverändert. Fortfahren?',
   },
 
   /**
@@ -265,6 +312,8 @@ export const de = {
     partialXml: 'Die Teil-XML konnte nicht erzeugt werden.',
     partialXmls: 'Die Teil-XML-Dateien konnten nicht erzeugt werden.',
     carveOutXml: 'Die Übergangs-XML konnte nicht erzeugt werden.',
+    buyerCreate: 'Die Käufer-Niederlassung konnte nicht angelegt werden.',
+    buyerXml: 'Die Käufer-XML konnte nicht erzeugt werden.',
     applyTom: 'Das SOLL konnte nicht aus dem TOM abgeleitet werden.',
     merge: 'Das Zusammenführen war nicht möglich.',
     xml: 'Die XML-Datei konnte nicht erzeugt werden. Bitte den Stand als Markdown (.md) sichern.',
@@ -327,6 +376,7 @@ export const en: typeof de = {
     openTemplate: 'Choose a resolution template (.md) to open',
     openXml: 'Choose an XML data set (.xml) to open',
     openPartial: 'Choose partial XML files to merge',
+    openBuyer: 'Choose a buyer XML (.xml) to load',
   },
 
   notice: { close: 'Close message' },
@@ -404,6 +454,10 @@ export const en: typeof de = {
       `Sample case loaded: ${positions} ${positions === 1 ? 'position' : 'positions'} with ${persons} ${persons === 1 ? 'person' : 'persons'}, ` +
       `${blocks} functional ${blocks === 1 ? 'block' : 'blocks'}. The target state starts as a copy of the current state; ` +
       `“${applyLabel}” creates it from the prepared TOM.`,
+    sampleLoadedCockpit: (positions: number, persons: number, blocks: number, cockpitLabel: string) =>
+      `Sample case loaded: ${positions} ${positions === 1 ? 'position' : 'positions'} with ${persons} ${persons === 1 ? 'person' : 'persons'}, ` +
+      `${blocks} functional ${blocks === 1 ? 'block' : 'blocks'}. The target state with Pool 1 and Pool 2, the TOM with TSA, a scenario and ` +
+      `the transfer date are prepared; the buyer branch can be created from the plan of Bank SE in the “${cockpitLabel}” tab.`,
     openedFile: (fileName: string) => `“${fileName}” loaded.`,
     openedPartial: (fileName: string, rootId: string) =>
       `“${fileName}” loaded. It is a partial state${rootId ? ` (root ${rootId})` : ''}: review items and thresholds apply only to ` +
@@ -483,6 +537,37 @@ export const en: typeof de = {
       `${files} partial XML ${files === 1 ? 'file' : 'files'} saved (browser download folder). ` +
       'The complete data set remains unchanged; “Merge partial XML” brings the edited parts back in.',
 
+    includesBuyer: 'The file also contains the buyer branch.',
+    buyerCreated: (positions: number, vacancies: number, proposals: number, poolPersons: number, blocks: number) =>
+      'Buyer branch created from the plan of Bank SE: ' +
+      `${positions === 1 ? '1 transferred position' : `${positions} transferred positions`} in the target state ` +
+      `(${vacancies} vacant${proposals > 0 ? `, ${proposals} staffing ${proposals === 1 ? 'proposal' : 'proposals'} under § 613a` : ''}), ` +
+      `${poolPersons} in Pool 2, ${blocks} functional ${blocks === 1 ? 'block' : 'blocks'} in the TOM. ` +
+      'The current state of the buyer branch is still empty; Bank SE remains unchanged.',
+    buyerXmlSaved: (fileName: string) =>
+      `Buyer XML “${fileName}” saved (browser download folder): the data set of the buyer branch (current state, target state, pool, TOM, ` +
+      'decisions) as a separate file in the format of the transition export. “Load buyer XML” reads it in again; “Open XML” opens it as a project of its own.',
+    buyerLoaded: (fileName: string, istPositions: number, sollPositions: number, poolPersons: number, blocks: number) =>
+      `“${fileName}” loaded as the buyer branch: ${istPositions} ${istPositions === 1 ? 'position' : 'positions'} in the current state, ` +
+      `${sollPositions} ${sollPositions === 1 ? 'position' : 'positions'} in the target state, ${poolPersons} in the pool, ` +
+      `${blocks} functional ${blocks === 1 ? 'block' : 'blocks'} in the TOM. Bank SE remains unchanged.`,
+    buyerLoadedIgnored:
+      'The file contains further project data (buyer branch, scenarios, perimeter or departures): only its main data set was taken ' +
+      'over. “Open XML” loads a complete project.',
+    postingNone:
+      'There is no mandatory posting case: without newly created positions to fill there is no request letter (§ 93 BetrVG).',
+
+    tomSeeded: (changed: number, skipped: number) =>
+      `Perimeter applied to the TOM: ${changed} functional ${changed === 1 ? 'block' : 'blocks'} updated (remaining, transfer, reduction).` +
+      `${skipped > 0 ? ` ${skipped} functional ${skipped === 1 ? 'block' : 'blocks'} could not be applied (the current state has changed or the TSA capacity exceeds the remaining volume) and ${skipped === 1 ? 'remains' : 'remain'} unchanged.` : ''}` +
+      ' “Undo” reverts the change in a single step.',
+    tomSeedNothing: (skipped: number) =>
+      skipped === 0
+        ? 'The TOM remains unchanged: the triage results in no change to the functional blocks (or no unit has been triaged yet).'
+        : `Nothing applied: ${skipped} functional ${skipped === 1 ? 'block' : 'blocks'} with a triage could not be applied ` +
+          '(the current state has changed or the TSA capacity exceeds the remaining volume).',
+    focusNotFound: (id: string) => `Position ${id} no longer exists in the plan of Bank SE: the focus was not set.`,
+
     mergeNothing: 'Merging changed nothing: the data set already matches the partial states.',
     merged: (count: number) => `${count} partial ${count === 1 ? 'state' : 'states'} merged.`,
     mergedWarnings: (warnings: number) => `Please check ${warnings} ${warnings === 1 ? 'warning' : 'warnings'}.`,
@@ -521,6 +606,9 @@ export const en: typeof de = {
     applyTom: (withPool: boolean) =>
       `${withPool ? 'The target organisation and the employee pool will be' : 'The target organisation will be'} replaced by the state derived from the TOM: planned changes in the target state will be ` +
       'lost. “Undo” restores the previous state. Continue?',
+    replaceBuyer:
+      'The existing buyer branch will be replaced: everything recorded there (current state, target state, pool, TOM, decisions) will be ' +
+      'lost, and “Undo” does not restore it. Bank SE remains unchanged. Continue?',
   },
 
   errors: {
@@ -529,6 +617,8 @@ export const en: typeof de = {
     partialXml: 'The partial XML could not be created.',
     partialXmls: 'The partial XML files could not be created.',
     carveOutXml: 'The transition XML could not be created.',
+    buyerCreate: 'The buyer branch could not be created.',
+    buyerXml: 'The buyer XML could not be created.',
     applyTom: 'The target state could not be derived from the TOM.',
     merge: 'Merging was not possible.',
     xml: 'The XML file could not be created. Please save the current state as Markdown (.md).',
@@ -588,6 +678,7 @@ export const fr: typeof de = {
     openTemplate: 'Choisir un modèle de décision (.md) à ouvrir',
     openXml: 'Choisir un jeu de données XML (.xml) à ouvrir',
     openPartial: 'Choisir des fichiers XML partiels à fusionner',
+    openBuyer: 'Choisir un XML de l’acquéreur (.xml) à charger',
   },
 
   notice: { close: 'Fermer le message' },
@@ -666,6 +757,11 @@ export const fr: typeof de = {
       `Cas type chargé\u00A0: ${positions} ${positions < 2 ? 'poste' : 'postes'} avec ${persons} ${persons < 2 ? 'personne' : 'personnes'}, ` +
       `${blocks} ${blocks < 2 ? 'bloc fonctionnel' : 'blocs fonctionnels'}. La situation cible démarre comme une copie de la situation actuelle\u00A0; ` +
       `«\u00A0${applyLabel}\u00A0» la crée à partir du TOM préparé.`,
+    sampleLoadedCockpit: (positions: number, persons: number, blocks: number, cockpitLabel: string) =>
+      `Cas type chargé\u00A0: ${positions} ${positions < 2 ? 'poste' : 'postes'} avec ${persons} ${persons < 2 ? 'personne' : 'personnes'}, ` +
+      `${blocks} ${blocks < 2 ? 'bloc fonctionnel' : 'blocs fonctionnels'}. La situation cible avec le Pool 1 et le Pool 2, le TOM avec TSA, ` +
+      'un scénario et la date de transfert sont préparés\u00A0; la succursale de l’acquéreur peut être créée à partir du plan de Bank SE ' +
+      `dans l’onglet «\u00A0${cockpitLabel}\u00A0».`,
     openedFile: (fileName: string) => `«\u00A0${fileName}\u00A0» chargé.`,
     openedPartial: (fileName: string, rootId: string) =>
       `«\u00A0${fileName}\u00A0» chargé. Il s’agit d’un état partiel${rootId ? ` (racine ${rootId})` : ''}\u00A0: les points de contrôle ` +
@@ -749,6 +845,38 @@ export const fr: typeof de = {
       `${files} ${files < 2 ? 'fichier XML partiel enregistré' : 'fichiers XML partiels enregistrés'} (dossier de téléchargement du navigateur). ` +
       'Le jeu de données complet reste inchangé\u00A0; «\u00A0Fusionner des XML partiels\u00A0» réintègre les parties modifiées.',
 
+    includesBuyer: 'Le fichier contient aussi la succursale de l’acquéreur.',
+    buyerCreated: (positions: number, vacancies: number, proposals: number, poolPersons: number, blocks: number) =>
+      'Succursale de l’acquéreur créée à partir du plan de Bank SE\u00A0: ' +
+      `${positions} ${positions < 2 ? 'poste transféré' : 'postes transférés'} dans la situation cible ` +
+      `(${vacancies} ${vacancies < 2 ? 'vacant' : 'vacants'}${proposals > 0 ? `, ${proposals} ${proposals < 2 ? 'proposition d’affectation' : 'propositions d’affectation'} selon le § 613a` : ''}), ` +
+      `${poolPersons} dans le Pool 2, ${blocks} ${blocks < 2 ? 'bloc fonctionnel' : 'blocs fonctionnels'} dans le TOM. ` +
+      'La situation actuelle de la succursale de l’acquéreur est encore vide\u00A0; Bank SE reste inchangée.',
+    buyerXmlSaved: (fileName: string) =>
+      `XML de l’acquéreur «\u00A0${fileName}\u00A0» enregistré (dossier de téléchargement du navigateur)\u00A0: le jeu de données de la succursale ` +
+      'de l’acquéreur (situation actuelle, situation cible, pool, TOM, décisions) comme fichier distinct au format de l’export de transition. ' +
+      '«\u00A0Charger le XML de l’acquéreur\u00A0» le relit\u00A0; «\u00A0Ouvrir un XML\u00A0» l’ouvre comme projet distinct.',
+    buyerLoaded: (fileName: string, istPositions: number, sollPositions: number, poolPersons: number, blocks: number) =>
+      `«\u00A0${fileName}\u00A0» chargé comme succursale de l’acquéreur\u00A0: ${istPositions} ${istPositions < 2 ? 'poste' : 'postes'} dans la situation actuelle, ` +
+      `${sollPositions} ${sollPositions < 2 ? 'poste' : 'postes'} dans la situation cible, ${poolPersons} dans le pool, ` +
+      `${blocks} ${blocks < 2 ? 'bloc fonctionnel' : 'blocs fonctionnels'} dans le TOM. Bank SE reste inchangée.`,
+    buyerLoadedIgnored:
+      'Le fichier contient d’autres données du projet (succursale de l’acquéreur, scénarios, périmètre ou départs)\u00A0: seul son jeu de ' +
+      'données principal a été repris. «\u00A0Ouvrir un XML\u00A0» charge un projet complet.',
+    postingNone:
+      'Il n’y a aucun cas de publication obligatoire\u00A0: sans postes nouvellement créés à pourvoir, il n’y a pas de courrier de demande (§ 93 BetrVG).',
+
+    tomSeeded: (changed: number, skipped: number) =>
+      `Périmètre appliqué au TOM\u00A0: ${changed} ${changed < 2 ? 'bloc fonctionnel mis à jour' : 'blocs fonctionnels mis à jour'} (maintien, transfert, réduction).` +
+      `${skipped > 0 ? ` ${skipped} ${skipped < 2 ? 'bloc fonctionnel n’a' : 'blocs fonctionnels n’ont'} pas pu être ${skipped < 2 ? 'appliqué' : 'appliqués'} (la situation actuelle a changé ou la capacité TSA dépasse le maintien) et ${skipped < 2 ? 'reste inchangé' : 'restent inchangés'}.` : ''}` +
+      ' «\u00A0Défaire\u00A0» annule l’application en une seule étape.',
+    tomSeedNothing: (skipped: number) =>
+      skipped === 0
+        ? 'Le TOM reste inchangé\u00A0: le triage n’entraîne aucune modification des blocs fonctionnels (ou aucune unité n’a encore fait l’objet d’un triage).'
+        : `Rien n’a été appliqué\u00A0: ${skipped} ${skipped < 2 ? 'bloc fonctionnel avec triage n’a' : 'blocs fonctionnels avec triage n’ont'} pas pu être ${skipped < 2 ? 'appliqué' : 'appliqués'} ` +
+          '(la situation actuelle a changé ou la capacité TSA dépasse le maintien).',
+    focusNotFound: (id: string) => `Le poste ${id} n’existe plus dans le plan de Bank SE\u00A0: le ciblage n’a pas été défini.`,
+
     mergeNothing: 'La fusion n’a rien modifié\u00A0: le jeu de données correspond déjà aux états partiels.',
     merged: (count: number) => `${count} ${count < 2 ? 'état partiel fusionné' : 'états partiels fusionnés'}.`,
     mergedWarnings: (warnings: number) =>
@@ -789,6 +917,9 @@ export const fr: typeof de = {
     applyTom: (withPool: boolean) =>
       `${withPool ? 'L’organisation cible et le pool de collaborateurs seront remplacés' : 'L’organisation cible sera remplacée'} par l’état dérivé du TOM\u00A0: les modifications planifiées dans la situation cible seront ` +
       'perdues. «\u00A0Défaire\u00A0» rétablit l’état précédent. Continuer\u00A0?',
+    replaceBuyer:
+      'La succursale de l’acquéreur existante sera remplacée\u00A0: tout ce qui y est saisi (situation actuelle, situation cible, pool, TOM, ' +
+      'décisions) sera perdu et «\u00A0Défaire\u00A0» ne le rétablit pas. Bank SE reste inchangée. Continuer\u00A0?',
   },
 
   errors: {
@@ -797,6 +928,8 @@ export const fr: typeof de = {
     partialXml: 'Le XML partiel n’a pas pu être créé.',
     partialXmls: 'Les fichiers XML partiels n’ont pas pu être créés.',
     carveOutXml: 'Le XML de transition n’a pas pu être créé.',
+    buyerCreate: 'La succursale de l’acquéreur n’a pas pu être créée.',
+    buyerXml: 'Le XML de l’acquéreur n’a pas pu être créé.',
     applyTom: 'La situation cible n’a pas pu être dérivée du TOM.',
     merge: 'La fusion n’a pas été possible.',
     xml: 'Le fichier XML n’a pas pu être créé. Veuillez enregistrer l’état en Markdown (.md).',
@@ -841,6 +974,8 @@ export const exemptions: AreaExemptions = {
     },
     'notices.csvSaved': { args: ['S1', 31, true], placeholders: ['S1', '31'] },
     'notices.carveOutSaved': { args: ['S1', 31, 32, true, 33, 34], placeholders: ['S1', '31', '32', '33', '34'] },
+    'notices.buyerCreated': { args: [31, 32, 33, 34, 35], placeholders: ['31', '32', '33', '34', '35'] },
+    'notices.tomSeeded': { args: [31, 32], placeholders: ['31', '32'] },
     'confirms.replaceReturn': { args: [true], placeholders: [] },
     'confirms.copyIstToSoll': { args: [true, true], placeholders: [] },
     'confirms.adoptSoll': { args: [true, true, true, true], placeholders: [] },

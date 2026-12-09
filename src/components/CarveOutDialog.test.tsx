@@ -68,11 +68,11 @@ describe('CarveOutDialog: Übergangs-Export', () => {
     container.remove()
   })
 
-  const show = (locale: Locale = 'de', state: XmlBoardState = board()) =>
+  const show = (locale: Locale = 'de', state: XmlBoardState = board(), mode?: 'export' | 'buyer') =>
     act(() =>
       root.render(
         <I18nProvider locale={locale} storage={null}>
-          <CarveOutDialog state={state} onConfirm={onConfirm} onClose={onClose} />
+          <CarveOutDialog state={state} mode={mode} onConfirm={onConfirm} onClose={onClose} />
         </I18nProvider>,
       ),
     )
@@ -246,6 +246,68 @@ describe('CarveOutDialog: Übergangs-Export', () => {
 
     act(() => option('Also take over removed positions (net reduction)').click())
     expect(summary()).toContain('3 positions (3.0 FTE) will be transferred')
+  })
+
+  describe('Anlass „Käufer-Niederlassung“ (Cockpit)', () => {
+    it('zeigt auf Deutsch Überschrift, Erläuterung, Hinweis und Bestätigung des Anlasses; Einstellungen und Vorschau bleiben', () => {
+      show('de', board(), 'buyer')
+
+      expect(container.querySelector('h2')?.textContent).toBe('Käufer-Niederlassung aus dem Plan der Bank SE ableiten')
+      expect(container.querySelector('dialog')?.getAttribute('aria-labelledby')).toBe(container.querySelector('h2')?.id)
+      expect(container.textContent).toContain(MESSAGES.de.transfer.carveOut.buyer.intro)
+      expect(container.textContent).not.toContain('Erzeugt einen eigenen Datenstand für den neuen Arbeitgeber')
+      expect(container.querySelector('section')?.getAttribute('aria-label')).toBe('Vorschau der Käufer-Niederlassung')
+      expect(container.textContent).toContain(
+        'Die Käufer-Niederlassung entsteht als zweiter Datenstand im Projekt; eine vorhandene wird nach Rückfrage ersetzt.',
+      )
+      // Es entsteht keine Datei: Der Dateiname gehört nur zum Export.
+      expect(fileLine()).toBeUndefined()
+      expect(container.textContent).not.toContain(FILE_NAME)
+      expect([...container.querySelectorAll('legend')].map((legend) => legend.textContent)).toEqual([
+        'Besetzung der übertragenen Stellen',
+        'Welche Personen kommen in Frage?',
+      ])
+      expect(summary()).toBe('2 Stellen (2,0 FTE) werden übertragen, davon 2 Stellen mit Besetzungsvorschlag (2 Personen); Ziel-TOM mit 2 Funktionsblöcken.')
+      expect(button('Käufer-Niederlassung ableiten').disabled).toBe(false)
+      expect(button('Übergangs-XML speichern')).toBeUndefined()
+    })
+
+    it('gibt die Einstellungen wie beim Export weiter und sperrt die Bestätigung, wenn nichts zu übertragen ist', () => {
+      show('de', board(), 'buyer')
+      act(() => option('Direkt besetzt (§ 613a-Übergang)').click())
+      act(() => button('Käufer-Niederlassung ableiten').click())
+
+      expect(onConfirm).toHaveBeenCalledExactlyOnceWith({ ...DEFAULT_CARVE_OUT_OPTIONS, occupancyMode: 'assigned' })
+
+      show('de', unchanged(), 'buyer')
+      const derive = button('Käufer-Niederlassung ableiten')
+      expect(derive.disabled).toBe(true)
+      expect(derive.title).toBe('Es gibt nichts zu übertragen: siehe Hinweise in der Vorschau')
+    })
+
+    it.each(['en', 'fr'] as const)('schreibt den Anlass in der Sprache (%s), ohne deutschen Text', (locale) => {
+      const buyer = MESSAGES[locale].transfer.carveOut.buyer
+      show(locale, board(), 'buyer')
+
+      expect(container.querySelector('h2')?.textContent).toBe(buyer.title)
+      expect(container.textContent).toContain(buyer.intro)
+      expect(container.textContent).toContain(buyer.note)
+      expect(container.querySelector('section')?.getAttribute('aria-label')).toBe(buyer.previewLabel)
+      expect(button(buyer.save).disabled).toBe(false)
+      expect(fileLine()).toBeUndefined()
+      expectNoGerman(container, locale)
+
+      act(() => button(buyer.save).click())
+      expect(onConfirm).toHaveBeenCalledExactlyOnceWith(DEFAULT_CARVE_OUT_OPTIONS)
+    })
+
+    it('bleibt im Anlass „Export“, solange er nicht ausdrücklich gewählt ist', () => {
+      show('de', board(), 'export')
+
+      expect(container.querySelector('h2')?.textContent).toBe('Gestrichene / Übergangs-Stellen exportieren (Neuer AG)')
+      expect(button('Übergangs-XML speichern')).toBeDefined()
+      expect(fileLine()).toBe(`Dateiname: ${FILE_NAME} · Beim Öffnen entsteht ein neues Projekt mit leerem IST.`)
+    })
   })
 
   it('zeigt Fehler beim Vorbereiten des Exports als Meldung (Ausnahmen der Hilfsfunktion bleiben deutsch)', () => {

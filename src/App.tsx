@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useMemo, useRef, useState, type ChangeEvent } from 'react'
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type ChangeEvent } from 'react'
 import {
   ArrowLeft,
   ArrowRight,
@@ -16,6 +16,7 @@ import { CarveOutDialog } from './components/CarveOutDialog.tsx'
 import { ConsentDecisions } from './components/ConsentDecisions.tsx'
 import { DocumentViewerModal } from './components/DocumentViewerModal.tsx'
 import { EditDialog, type ManagerOption } from './components/EditDialog.tsx'
+import { EntitySwitch } from './components/EntitySwitch.tsx'
 import { ExportButtons } from './components/ExportButtons.tsx'
 import { FillVacancyDialog, type FillCandidate, type FillChoice } from './components/FillVacancyDialog.tsx'
 import { GovernancePanel } from './components/GovernancePanel.tsx'
@@ -23,6 +24,7 @@ import { HearingDeadlineFields } from './components/HearingDeadlineFields.tsx'
 import { HelpDialog } from './components/HelpDialog.tsx'
 import { LanguageSwitch } from './components/LanguageSwitch.tsx'
 import { MergeDialog, type MergeFile } from './components/MergeDialog.tsx'
+import { OrgExplorer } from './components/OrgExplorer.tsx'
 import { OrgTreeView, type TreeEditing } from './components/OrgTreeView.tsx'
 import { PoolAssignDialog, type AssignCandidate } from './components/PoolAssignDialog.tsx'
 import { PoolPanel, type PoolTarget } from './components/PoolPanel.tsx'
@@ -30,6 +32,9 @@ import { PptxDesignDialog } from './components/PptxDesignDialog.tsx'
 import { PptxExportDialog } from './components/PptxExportDialog.tsx'
 import { QuickInputPanel } from './components/QuickInputPanel.tsx'
 import { ReleasePersonDialog } from './components/ReleasePersonDialog.tsx'
+import { RestructuringCockpit, type CockpitSectionId } from './components/RestructuringCockpit.tsx'
+import { ScenarioBar } from './components/ScenarioBar.tsx'
+import { ScenarioComparePanel } from './components/ScenarioComparePanel.tsx'
 import { FocusNote, PartialNote, type ExportScope } from './components/ScopeNotes.tsx'
 import { SplitDialog } from './components/SplitDialog.tsx'
 import { SummaryBar } from './components/SummaryBar.tsx'
@@ -39,8 +44,27 @@ import { BUTTON_SECONDARY, BUTTON_SMALL, CARD, INPUT, LABEL } from './components
 import { VersionBadge } from './components/VersionBadge.tsx'
 import { ViewTabs, type ViewTab } from './components/ViewTabs.tsx'
 import { formatFteFor, formatPercentFor, useI18n, type Locale } from './i18n/index.ts'
-import { SAMPLE_CHOICES, SAMPLE_HYBRID_BANK, SAMPLE_PART_TIME_BANK, SAMPLE_QUICK_INPUT, type SampleId } from './sampleData.ts'
-import type { BrDecision, DiffFinding, EmployeeNode, MeetingMeta, OrgTree, PoolPerson, TomCapability, TransferConsent } from './types.ts'
+import {
+  SAMPLE_CHOICES,
+  SAMPLE_HYBRID_BANK,
+  SAMPLE_PART_TIME_BANK,
+  SAMPLE_QUICK_INPUT,
+  SAMPLE_TSA_BANK,
+  sampleMeta,
+  type SampleId,
+} from './sampleData.ts'
+import type {
+  BrDecision,
+  Departure,
+  DiffFinding,
+  EmployeeNode,
+  MeetingMeta,
+  OrgTree,
+  PoolPerson,
+  RestructuringScenario,
+  TomCapability,
+  TransferConsent,
+} from './types.ts'
 import {
   LOCATION_LABELS,
   STAFF_REDUCTION_THRESHOLD,
@@ -52,6 +76,7 @@ import {
 } from './utils/betrvg.ts'
 import {
   acceptSuggestion,
+  addScenario,
   adoptSollAsIst,
   applyMerge,
   applyTom,
@@ -65,17 +90,26 @@ import {
   editTom,
   movePoolPerson,
   objectTransfer,
+  recordDeparture,
   redoBoard,
   releaseSollPerson,
+  removeDeparture,
+  removeScenario,
   replaceSoll,
   sameTree,
   setPoolConsent,
   setPoolTarget,
+  switchScenario,
   undoBoard,
+  updateDeparture,
+  updateScenario,
   type Board,
+  type BoardExtras,
+  type ScenarioInit,
+  type ScenarioPatch,
 } from './utils/board.ts'
 import { buildCopyText } from './utils/buildInfo.ts'
-import { extractCarveOutXml, type CarveOutOptions } from './utils/carveOut.ts'
+import { carveOutFileName, extractCarveOutXml, type CarveOutOptions } from './utils/carveOut.ts'
 import { clipboardMessage } from './utils/clipboardMessage.ts'
 import { csvFileName, exportOrgToCsv, exportTomToCsv } from './utils/csvExport.ts'
 import { NO_DECISIONS, decisionsFor, hasDecisions, withDecision, type DecisionMap } from './utils/decisions.ts'
@@ -104,13 +138,45 @@ import {
   levelMisfitNotice,
 } from './utils/governanceCheck.ts'
 import { exportToMeetingMarkdown, importFromMeetingMarkdown } from './utils/markdownExport.ts'
-import { EMPTY_META, listConsentCases, meetingFileName } from './utils/meetingDocument.ts'
+import { buildPostingLetter, buildPostingMonitor, calculateMandateTracker } from './utils/mandate.ts'
+import { EMPTY_META, listConsentCases, meetingFileName, todayIso } from './utils/meetingDocument.ts'
 import { getNodeOccupants, occupancyOf, occupantName, sameOccupants } from './utils/occupancy.ts'
 import { copyFormattedEmailToClipboard, downloadOutlookDraft } from './utils/outlookExport.ts'
+import { pruneUnitTags, type UnitTagPatch } from './utils/perimeter.ts'
 import type { ReleaseMode } from './utils/pool.ts'
 import { clearStoredDesign, loadStoredDesign, storeDesign } from './utils/pptxDesignStore.ts'
 import { orgChartFileName, type PowerPointScope } from './utils/pptxFileName.ts'
 import type { PptxDesignProfile } from './utils/pptxTheme.ts'
+import {
+  NO_BOARDS,
+  NO_METAS,
+  NO_SAVED,
+  applyMandatePatch,
+  boardExtrasOf,
+  buyerXmlState,
+  cockpitDocumentData,
+  compareScenariosOf,
+  csvCockpitOptions,
+  defaultTsaMonthsOf,
+  deriveBuyer,
+  entityFromState,
+  entityState,
+  evaluateCockpit,
+  isEntityDirty,
+  isProjectDirty,
+  markSaved,
+  projectXmlState,
+  seedTomFromTags,
+  tagUnits,
+  tomCsvOptions,
+  updateEntity,
+  type Entity,
+  type EntityBoard,
+  type MandateFields,
+  type MandatePatch,
+  type PerEntity,
+  type SavedEntity,
+} from './utils/projectState.ts'
 import {
   localizeBuildIssue,
   parseQuickInput,
@@ -118,6 +184,7 @@ import {
   summarizeWarnings,
   type QuickInputIssue,
 } from './utils/quickInput.ts'
+import { calculateFunctionBalance } from './utils/reconciliation.ts'
 import { isTextEntryTarget, shortcutAction } from './utils/shortcuts.ts'
 import {
   capabilityHeads,
@@ -130,6 +197,7 @@ import {
   type TomApplyMode,
   type TomCapabilityEdit,
 } from './utils/tom.ts'
+import { DEFAULT_TSA_MONTHS, computeTsaOverview } from './utils/tsa.ts'
 import { effectiveDepartments, flattenTree, indexTree, isInSubtree } from './utils/tree.ts'
 import {
   addNode,
@@ -190,6 +258,38 @@ interface Notice {
   text: string
 }
 
+/**
+ * Die Aktionen der Projektebene für das Restrukturierungs-Cockpit und seine Einbettungen (Organisationsexplorer, Szenario-Leiste);
+ * `App` bündelt sie als `cockpitActions`. Alle Änderungen wirken auf die Bank SE (Sitzungsdaten bzw. Board), unabhängig von der
+ * aktiven Gesellschaft – bis auf den Wechsel der Gesellschaft und die Aktionen der Käufer-Niederlassung.
+ */
+interface CockpitActions {
+  /** Wechselt die Gesellschaft der Reiter (zur Käufer-Niederlassung nur, wenn es sie gibt) */
+  switchEntity: (next: Entity) => void
+  /** Stichtag, Wahlvorstand bestellt, Mandat verlängert; ein leerer Wert entfernt die Angabe */
+  changeMandate: (patch: MandatePatch) => void
+  addDeparture: (departure: Departure) => void
+  changeDeparture: (index: number, patch: Partial<Departure>) => void
+  deleteDeparture: (index: number) => void
+  /** Triage und/oder Reifegrad der Einheiten `ids` im IST der Bank SE; `null` löscht die eigene Angabe */
+  changeUnitTags: (ids: readonly string[], patch: UnitTagPatch) => void
+  /** „Perimeter in TOM übernehmen“ (mit Meldung); die Rückfrage stellt der Aufrufer */
+  seedTom: () => void
+  createScenario: (init?: ScenarioInit) => void
+  activateScenario: (id: string) => void
+  changeScenario: (id: string, patch: ScenarioPatch, coalesceKey?: string) => void
+  deleteScenario: (id: string) => void
+  /** Öffnet die Übergangs-Einstellungen; ihre Bestätigung legt die Käufer-Niederlassung an bzw. ersetzt sie (nach Rückfrage) */
+  requestBuyerBoard: () => void
+  exportBuyerXml: () => void
+  /** Öffnet die Dateiauswahl für „Käufer-XML laden“ */
+  chooseBuyerFile: () => void
+  /** Zeigt die Aufforderung zur internen Ausschreibung (§ 93 BetrVG) für die Pflichtfälle der Käufer-Niederlassung */
+  showPostingLetter: () => void
+  /** „Zu den Beschlüssen der Käufer-Niederlassung“ (§ 99 BetrVG): wechselt zur Käufer-Niederlassung und öffnet das Organigramm mit der Beschlussfassung */
+  showBuyerDecisions: () => void
+}
+
 const NOTICE_STYLES: Record<Notice['kind'], { box: string; icon: LucideIcon }> = {
   success: { box: 'border-emerald-300 bg-emerald-50 text-emerald-900', icon: Check },
   warning: { box: 'border-amber-300 bg-amber-50 text-amber-900', icon: TriangleAlert },
@@ -215,12 +315,30 @@ function percentText(value: number, locale: Locale): string {
 
 const NO_NODES: readonly EmployeeNode[] = []
 
+/** Noch keine Szenarien bzw. kein erfasstes Ausscheiden: stabile Werte, damit die Komponenten nicht ohne Anlass neu zeichnen. */
+const NO_SCENARIOS: readonly RestructuringScenario[] = []
+const NO_DEPARTURES: readonly Departure[] = []
+
 export default function App() {
   const { locale, t } = useI18n()
   const texts = t.app
-  const [board, setBoard] = useState<Board | null>(null)
-  const [meta, setMeta] = useState<MeetingMeta>(EMPTY_META)
-  const [saved, setSaved] = useState<{ board: Board | null; meta: MeetingMeta }>({ board: null, meta: EMPTY_META })
+  /** Die beiden Gesellschaften des Projekts: Bank SE und – sobald angelegt oder geladen – Käufer-Niederlassung, je mit eigenem Board */
+  const [boards, setBoards] = useState<PerEntity<Board | null>>(NO_BOARDS)
+  const [metas, setMetas] = useState<PerEntity<MeetingMeta>>(NO_METAS)
+  /** Welche Gesellschaft die Reiter zeigen und bearbeiten */
+  const [entity, setEntity] = useState<Entity>('bank')
+  /** Stand je Gesellschaft beim letzten Sichern; Grundlage der Frage, ob es ungesicherte Änderungen gibt */
+  const [saved, setSaved] = useState<PerEntity<SavedEntity>>(NO_SAVED)
+  /**
+   * Das Board und die Sitzungsdaten der aktiven Gesellschaft: Alle Aktionen der Reiter arbeiten darauf. `setBoard` und `setMeta`
+   * ändern die Gesellschaft, die beim Aufruf aktiv war (auch eine Funktion als Wert wird erst im Zustand angewendet).
+   */
+  const board = boards[entity]
+  const meta = metas[entity]
+  const setBoard = (update: Board | null | ((current: Board | null) => Board | null)) =>
+    setBoards((current) => updateEntity(current, entity, update))
+  const setMeta = (update: MeetingMeta | ((current: MeetingMeta) => MeetingMeta)) =>
+    setMetas((current) => updateEntity(current, entity, update))
   const [inputText, setInputText] = useState('')
   const [inputIssues, setInputIssues] = useState<QuickInputIssue[]>([])
   const [inputOpen, setInputOpen] = useState(true)
@@ -234,14 +352,18 @@ export default function App() {
   const [draggedPoolPerson, setDraggedPoolPerson] = useState<number | null>(null)
   const [draggedSollNode, setDraggedSollNode] = useState<ReleaseRequest | null>(null)
   const [notice, setNotice] = useState<Notice | null>(null)
-  /** Markdown der Beschlussvorlage, solange die Druckvorschau geöffnet ist */
-  const [preview, setPreview] = useState<string | null>(null)
+  /** Die Beschlussvorlage (Markdown) und die Sitzungsdaten der Gesellschaft, zu der sie gehört, solange die Druckvorschau geöffnet ist */
+  const [preview, setPreview] = useState<{ markdown: string; meta: MeetingMeta } | null>(null)
   const [wordBusy, setWordBusy] = useState(false)
   const [pptxBusy, setPptxBusy] = useState(false)
   /** Dialog „PowerPoint-Export“ geöffnet: der vorgewählte Umfang (der gewählte Menüeintrag) und die Sitzungsdaten für die Dateinamen */
   const [pptxDialog, setPptxDialog] = useState<{ scope: PowerPointScope; meta: MeetingMeta } | null>(null)
-  /** Aktiver Reiter: Organigramm (IST / SOLL) oder TOM-Designer */
+  /** Aktiver Reiter: Organigramm (IST / SOLL), TOM-Designer oder Restrukturierungs-Cockpit */
   const [tab, setTab] = useState<ViewTab>('org')
+  /** Aufgeklappte Abschnitte des Cockpits; sie bleiben über den Wechsel der Reiter erhalten (`undefined`: die Voreinstellung des Cockpits) */
+  const [cockpitSections, setCockpitSections] = useState<readonly CockpitSectionId[] | undefined>(undefined)
+  /** Zählt die geöffneten Projekte (`openBoard`, nicht der Wechsel der Gesellschaft): Mit jedem beginnt der Organisationsexplorer neu */
+  const [project, setProject] = useState(0)
   /** Ergebnis der letzten Überführung des TOM ins SOLL; gilt nur, solange das Board unverändert ist */
   const [applied, setApplied] = useState<{ board: Board; notice: TomApplyNotice } | null>(null)
   /** Suche und Filter über den Bäumen (IST und SOLL); die Leiste setzt sie im Hintergrund, damit das Tippen flüssig bleibt */
@@ -255,13 +377,17 @@ export default function App() {
   /** Zugeklappte Äste je Baum (IDs der Stellen) */
   const [istCollapsed, setIstCollapsed] = useState<ReadonlySet<string>>(NO_COLLAPSED)
   const [sollCollapsed, setSollCollapsed] = useState<ReadonlySet<string>>(NO_COLLAPSED)
-  /** Umfang der geöffneten Teil-XML; null bei einem Gesamtstand */
-  const [partialScope, setPartialScope] = useState<XmlScope | null>(null)
+  /** Umfang der geöffneten Teil-XML der Bank SE; null bei einem Gesamtstand. Die Käufer-Niederlassung hat nie einen Teilstand. */
+  const [bankScope, setBankScope] = useState<XmlScope | null>(null)
   /** Gewählte Teil-XML-Dateien, solange der Dialog zum Zusammenführen offen ist */
   const [mergeFiles, setMergeFiles] = useState<MergeFile[] | null>(null)
   const [splitOpen, setSplitOpen] = useState(false)
   /** Einstellungsdialog „Gestrichene / Übergangs-Stellen exportieren (Neuer AG)“ geöffnet */
   const [carveOutOpen, setCarveOutOpen] = useState(false)
+  /** Wozu der Dialog dient: den Übergangs-Export der aktiven Gesellschaft speichern oder die Käufer-Niederlassung aus der Bank SE ableiten */
+  const [carveOutMode, setCarveOutMode] = useState<'export' | 'buyer'>('export')
+  /** Aufforderung zur internen Stellenausschreibung (§ 93 BetrVG) als Markdown, solange das Schreiben angezeigt wird */
+  const [letter, setLetter] = useState<string | null>(null)
   /** Kurzanleitung mit Farblegende geöffnet */
   const [helpOpen, setHelpOpen] = useState(false)
   /** Design einer lokalen PowerPoint-Vorlage für die PowerPoint-Exporte (Schrift, Farben, sicherer Bereich) und ob es gemerkt ist */
@@ -273,8 +399,13 @@ export default function App() {
   const fileInputRef = useRef<HTMLInputElement>(null)
   const xmlInputRef = useRef<HTMLInputElement>(null)
   const mergeInputRef = useRef<HTMLInputElement>(null)
+  const buyerInputRef = useRef<HTMLInputElement>(null)
 
-  const dirty = board !== null && (board !== saved.board || meta !== saved.meta)
+  /** Umfang der Teil-XML, die die aktive Gesellschaft geöffnet hat: Nur die Bank SE kann einen Teilstand sein. */
+  const partialScope = entity === 'bank' ? bankScope : null
+  /** Ungesicherte Änderungen in einer der beiden Gesellschaften (auch eine neue Käufer-Niederlassung zählt) bzw. in der aktiven */
+  const dirty = isProjectDirty(boards, metas, saved)
+  const activeDirty = isEntityDirty(entity, boards, metas, saved)
 
   useEffect(() => {
     if (!dirty) return
@@ -438,7 +569,10 @@ export default function App() {
     }
   }, [shown?.focusNodes, untitledPosition])
 
-  /** Der gesamte Datenstand für Zerlegen, Zusammenführen und XML; eine geöffnete Teil-XML behält ihren Umfang. */
+  /**
+   * Der Datenstand der aktiven Gesellschaft für Zerlegen, Zusammenführen, Teil-XML und den Übergangs-Export; eine geöffnete
+   * Teil-XML behält ihren Umfang. „XML speichern“ sichert dagegen das ganze Projekt (`projectXmlState`).
+   */
   const boardDecisions = board?.decisions
   const masterState = useMemo<XmlBoardState | null>(
     () =>
@@ -455,6 +589,11 @@ export default function App() {
         : null,
     [istTree, sollTree, poolPersons, capabilities, boardDecisions, meta, partialScope],
   )
+
+  /** Der Datenstand der Bank SE, auch wenn die Käufer-Niederlassung aktiv ist: Grundlage der Käufer-Niederlassung (Ableitung aus dem Plan) */
+  const bankBoard = boards.bank
+  const bankMeta = metas.bank
+  const bankState = useMemo(() => (bankBoard ? entityState(bankBoard, bankMeta) : null), [bankBoard, bankMeta])
 
   /** Bilanz, Köpfe sowie veraltete Funktionsblöcke des TOM */
   const tomView = useMemo(() => {
@@ -473,6 +612,78 @@ export default function App() {
   /** Hinweis zu Betriebsänderung und Sozialplan in der Sprache der Oberfläche (die Beschlussvorlage erzeugt ihn selbst, deutsch) */
   const tomAlertNote = useMemo(() => (tomView ? tomAlert(tomView.summary, locale) : null), [tomView, locale])
 
+  /** Standard-Laufzeit des TSA im TOM: der Parameter des aktiven Szenarios, sonst 36 Monate */
+  const defaultTsaMonths = board ? defaultTsaMonthsOf(board) : DEFAULT_TSA_MONTHS
+  /**
+   * TSA-Lebenszyklus und Funktionsbilanz (Mindestbedarf, Lücken am Tag 1 und nach dem TSA-Ende) des TOM. Nur der Reiter
+   * „TOM-Designer“ zeigt sie; die Texte der Bilanz entstehen beim Berechnen, deshalb hängt sie an der Sprache.
+   */
+  const tomBalances = useMemo(
+    () =>
+      tab === 'tom' && capabilities
+        ? {
+            tsaOverview: computeTsaOverview(capabilities, { defaultMonths: defaultTsaMonths }),
+            functionBalance: calculateFunctionBalance(capabilities, locale),
+          }
+        : null,
+    [tab, capabilities, defaultTsaMonths, locale],
+  )
+
+  /**
+   * Angaben der Sitzungsdaten der Bank SE zum Übergangsmandat (Stichtag, Wahlvorstand bestellt, Mandat verlängert): Die
+   * Auswertungen des Cockpits hängen nur daran, nicht an Titel, Datum oder Tagesordnungspunkt der Sitzung.
+   */
+  const { transferDate, electionCommitteeAppointed, mandateExtended } = bankMeta
+  const mandateMeta = useMemo<MandateFields>(
+    () => ({ transferDate, electionCommitteeAppointed, mandateExtended }),
+    [transferDate, electionCommitteeAppointed, mandateExtended],
+  )
+  /** Fristenwächter für den Umschalter der Gesellschaften: billig und deshalb stets berechnet; das Cockpit rechnet erst im aktiven Reiter */
+  const mandate = useMemo(() => calculateMandateTracker(mandateMeta, todayIso(), locale), [mandateMeta, locale])
+
+  /**
+   * Auswertung des Cockpits: die drei Bilanzen mit dem TSA-Lebenszyklus, der Fristenwächter und die Käufer-Niederlassung. Sie
+   * gilt für das Projekt (Bank SE und Käufer-Niederlassung), nicht für die aktive Gesellschaft, rechnet nur im aktiven Reiter
+   * „Restrukturierungs-Cockpit“ und folgt der Sprache (die Hinweise der Bilanzen entstehen beim Berechnen).
+   */
+  const buyerBoard = boards.buyer
+  const cockpit = useMemo(
+    () =>
+      tab === 'cockpit'
+        ? evaluateCockpit({ bank: bankBoard, buyer: buyerBoard }, mandateMeta, todayIso(), locale)
+        : null,
+    [tab, bankBoard, buyerBoard, mandateMeta, locale],
+  )
+
+  /**
+   * Daten des Organisationsexplorers im Cockpit (er zeigt immer die Bank SE): Triage der Einheiten ohne Angaben zu entfallenen
+   * Stellen, die Abteilungen beider Bäume und die Frage, ob sich der Perimeter ins TOM übernehmen lässt (triagierte Einheiten
+   * und Funktionsblöcke mit Quellstellen).
+   */
+  const bankIst = bankBoard?.ist
+  const bankSoll = bankBoard?.soll
+  const bankTags = bankBoard?.unitTags
+  const bankTom = bankBoard?.tom
+  const explorerData = useMemo(() => {
+    if (tab !== 'cockpit' || !bankIst || !bankSoll) return null
+    const tags = pruneUnitTags(bankTags ?? {}, bankIst)
+    return {
+      tags,
+      istDepartments: effectiveDepartments(bankIst),
+      sollDepartments: effectiveDepartments(bankSoll),
+      canSeedTom: Object.keys(tags).length > 0 && (bankTom ?? []).some((capability) => capability.sourceNodeIds.length > 0),
+    }
+  }, [tab, bankIst, bankSoll, bankTags, bankTom])
+
+  /**
+   * Vergleich zweier Szenarien der Bank SE für Szenario-Leiste und Szenario-Vergleich. Die Funktion wechselt mit dem Board und
+   * der Sprache; so rechnen die Anzeigen nach jeder Änderung und jedem Sprachwechsel neu.
+   */
+  const compareScenarioPair = useCallback(
+    (aId: string, bId: string) => (bankBoard ? compareScenariosOf(bankBoard, aId, bId, locale) : null),
+    [bankBoard, locale],
+  )
+
   const confirmDiscard = () => !dirty || window.confirm(texts.confirms.discard)
 
   /** Hängt den Hinweis zur großen Organisation an eine Meldung an: Deren Bäume sind nach dem Laden zunächst nur zum Teil aufgeklappt. */
@@ -485,24 +696,15 @@ export default function App() {
   const failureText = (error: unknown, action: string) =>
     error instanceof Error ? texts.errors.withOriginal(action, error.message) : action
 
-  /** Öffnet eine Organisation; gibt an, ob sie so groß ist, dass die Bäume zunächst nur zum Teil aufgeklappt sind. */
-  const openBoard = (
-    ist: OrgTree,
-    soll: OrgTree,
-    nextMeta: MeetingMeta,
-    sollPool: readonly PoolPerson[] = [],
-    tom: readonly TomCapability[] = [],
-    scope: XmlScope | null = null,
-    decisions?: DecisionMap,
-  ): boolean => {
-    const next = createBoard(ist, soll, sollPool, tom, decisions)
+  /**
+   * Setzt zurück, was zur angezeigten Organisation gehört: Änderungsergebnis des TOM, Editoren und Rückfragen, gezogene Kacheln,
+   * Suche und Filter, Fokus, zugeklappte Äste und die Dialoge zum Zerlegen, Zusammenführen und Übergangs-Export. Gibt an, ob die
+   * Organisation so groß ist, dass die Bäume zunächst nur zum Teil aufgeklappt sind.
+   */
+  const resetView = (ist: OrgTree, soll: OrgTree): boolean => {
     const istClosed = initialCollapsed(ist)
     const sollClosed = initialCollapsed(soll)
-    setBoard(next)
-    setMeta(nextMeta)
-    setSaved({ board: next, meta: nextMeta })
     setApplied(null)
-    setTab('org')
     setEditor(null)
     setFillRequest(null)
     setReleaseRequest(null)
@@ -515,19 +717,60 @@ export default function App() {
     setExportScope('full')
     setIstCollapsed(istClosed.size > 0 ? istClosed : NO_COLLAPSED)
     setSollCollapsed(sollClosed.size > 0 ? sollClosed : NO_COLLAPSED)
-    setPartialScope(scope)
     setMergeFiles(null)
     setSplitOpen(false)
     setCarveOutOpen(false)
-    setInputOpen(false)
     return istClosed.size > 0 || sollClosed.size > 0
+  }
+
+  /**
+   * Öffnet eine Organisation als neues Projekt: Sie wird die Bank SE; eine bisherige Käufer-Niederlassung entfällt, es sei denn,
+   * `buyer` bringt eine mit (aus der Datei). `extras` sind die Angaben des Cockpits (Szenarien, Einheiten, Ausscheiden). Gibt an,
+   * ob die Organisation so groß ist, dass die Bäume zunächst nur zum Teil aufgeklappt sind.
+   */
+  const openBoard = (
+    ist: OrgTree,
+    soll: OrgTree,
+    nextMeta: MeetingMeta,
+    sollPool: readonly PoolPerson[] = [],
+    tom: readonly TomCapability[] = [],
+    scope: XmlScope | null = null,
+    decisions?: DecisionMap,
+    extras?: BoardExtras,
+    buyer?: EntityBoard,
+  ): boolean => {
+    const next = createBoard(ist, soll, sollPool, tom, decisions, extras)
+    const nextBoards: PerEntity<Board | null> = { bank: next, buyer: buyer?.board ?? null }
+    const nextMetas: PerEntity<MeetingMeta> = { bank: nextMeta, buyer: buyer?.meta ?? EMPTY_META }
+    setBoards(nextBoards)
+    setMetas(nextMetas)
+    setSaved(markSaved(NO_SAVED, nextBoards, nextMetas, ['bank', 'buyer']))
+    setEntity('bank')
+    setTab('org')
+    setProject((count) => count + 1)
+    setBankScope(scope)
+    setCarveOutMode('export')
+    setInputOpen(false)
+    return resetView(ist, soll)
+  }
+
+  /**
+   * Wechselt die Gesellschaft, die die Reiter zeigen und bearbeiten. Der Reiter bleibt; was zur angezeigten Organisation gehört
+   * (Suche, Fokus, zugeklappte Äste, offene Editoren und Dialoge), beginnt wie nach dem Öffnen neu. Zur Käufer-Niederlassung
+   * lässt sich nur wechseln, wenn es sie gibt.
+   */
+  const switchEntity = (next: Entity) => {
+    const target = boards[next]
+    if (next === entity || target === null) return
+    setEntity(next)
+    resetView(target.ist, target.soll)
   }
 
   const loadIst = () => {
     const result = parseQuickInput(inputText, locale)
     setInputIssues(result.issues)
     if (result.issues.length > 0 || !confirmDiscard()) return
-    const large = openBoard(result.tree, result.tree, meta)
+    const large = openBoard(result.tree, result.tree, bankMeta)
     const loaded = withLargeNotice(texts.notices.istLoaded(flattenTree(result.tree).length), large)
     setNotice(
       result.warnings.length === 0
@@ -538,7 +781,7 @@ export default function App() {
 
   const startEmpty = () => {
     if (!confirmDiscard()) return
-    openBoard([], [], meta)
+    openBoard([], [], bankMeta)
     setInputIssues([])
     setNotice({ kind: 'success', text: texts.notices.emptyCreated })
   }
@@ -583,7 +826,11 @@ export default function App() {
     setInputOpen(false)
   }
 
-  /** Das Beispiel „PWM“ landet als Text im Eingabefeld, die Musterfälle öffnen sofort eine vollständige Sitzung. */
+  /**
+   * Das Beispiel „PWM“ landet als Text im Eingabefeld, die Musterfälle öffnen sofort eine vollständige Sitzung. Der Musterfall mit
+   * TSA kommt fertig geplant (SOLL mit Pool 1 und Pool 2, TOM, Szenario, Einheiten, Ausscheiden, Stichtag) und öffnet wie eine
+   * XML-Datei des ganzen Projekts; danach steht das Restrukturierungs-Cockpit vorn.
+   */
   const loadSample = (id: SampleId) => {
     if (id === 'pwm') {
       setInputText(SAMPLE_QUICK_INPUT)
@@ -591,14 +838,28 @@ export default function App() {
       return
     }
     if (!confirmDiscard()) return
-    const { ist, meta: sampleMeta, tom } = id === 'partTimeBank' ? SAMPLE_PART_TIME_BANK : SAMPLE_HYBRID_BANK
-    openBoard(ist, ist, sampleMeta, [], tom)
-    setTab('tom')
+    const sample = id === 'tsaBank' ? SAMPLE_TSA_BANK : id === 'partTimeBank' ? SAMPLE_PART_TIME_BANK : SAMPLE_HYBRID_BANK
+    const { ist, tom } = sample
+    const planned = sample.soll !== undefined
+    openBoard(
+      ist,
+      sample.soll ?? ist,
+      sampleMeta(sample, todayIso()),
+      sample.sollPool ?? [],
+      tom,
+      null,
+      undefined,
+      boardExtrasOf(sample),
+    )
+    setTab(planned ? 'cockpit' : 'tom')
     setInputIssues([])
+    const positions = flattenTree(ist).length
     const heads = flattenTree(ist).reduce((sum, node) => sum + getNodeOccupants(node).length, 0)
     setNotice({
       kind: 'success',
-      text: texts.notices.sampleLoaded(flattenTree(ist).length, heads, tom.length, t.tom.apply.button.label),
+      text: planned
+        ? texts.notices.sampleLoadedCockpit(positions, heads, tom.length, t.tabs.cockpit)
+        : texts.notices.sampleLoaded(positions, heads, tom.length, t.tom.apply.button.label),
     })
   }
 
@@ -612,7 +873,19 @@ export default function App() {
       const scope = imported.scope?.type === 'partial' ? imported.scope : null
       // Ein Übergangs-Export für den neuen Arbeitgeber (carveout) ist ein eigenes Projekt: leeres IST, übertragene Stellen im SOLL.
       const carveOut = imported.scope?.type === 'carveout'
-      const large = openBoard(imported.ist, imported.soll, imported.meta, imported.sollPool, imported.tom, scope, imported.decisions)
+      // Eine XML-Datei kann das ganze Projekt enthalten: die Angaben des Cockpits der Bank SE und die Käufer-Niederlassung.
+      const large = openBoard(
+        imported.ist,
+        imported.soll,
+        imported.meta,
+        imported.sollPool,
+        imported.tom,
+        scope,
+        imported.decisions,
+        boardExtrasOf(imported),
+        imported.buyer && entityFromState(imported.buyer),
+      )
+      const withBuyer = (text: string) => (imported.buyer ? `${text} ${texts.notices.includesBuyer}` : text)
       setInputIssues([])
       if (carveOut) {
         const positions = flattenTree(imported.soll)
@@ -636,8 +909,8 @@ export default function App() {
       }
       setNotice(
         scope
-          ? { kind: 'warning', text: withLargeNotice(texts.notices.openedPartial(file.name, scope.rootId ?? ''), large) }
-          : { kind: 'success', text: withLargeNotice(texts.notices.openedFile(file.name), large) },
+          ? { kind: 'warning', text: withLargeNotice(withBuyer(texts.notices.openedPartial(file.name, scope.rootId ?? '')), large) }
+          : { kind: 'success', text: withLargeNotice(withBuyer(texts.notices.openedFile(file.name)), large) },
       )
     } catch (error) {
       setNotice({ kind: 'error', text: failureText(error, texts.errors.readFile) })
@@ -682,12 +955,18 @@ export default function App() {
   const changeTree = (side: Side, update: (tree: OrgTree) => OrgTree) =>
     side === 'ist' ? changeIst(update) : changeSoll(update)
 
-  const undo = () => setBoard((current) => (current ? undoBoard(current) : current))
-  const redo = () => setBoard((current) => (current ? redoBoard(current) : current))
+  /** Nimmt die letzte Änderung der Gesellschaft `target` zurück bzw. stellt sie wieder her (jede Gesellschaft hat ihren eigenen Verlauf) */
+  const undoOn = (target: Entity) =>
+    setBoards((current) => updateEntity(current, target, (value) => (value ? undoBoard(value) : value)))
+  const redoOn = (target: Entity) =>
+    setBoards((current) => updateEntity(current, target, (value) => (value ? redoBoard(value) : value)))
+  const undo = () => undoOn(entity)
+  const redo = () => redoOn(entity)
 
   /**
    * Tastenkürzel: Strg+Z (Rückgängig), Strg+Y bzw. Strg+Umschalt+Z (Wiederholen) und Strg+F (Suchfeld über den Bäumen). In
-   * Eingabefeldern und bei geöffnetem Dialog bleiben sie dem Browser, denn dort gilt Rückgängig für den Text.
+   * Eingabefeldern und bei geöffnetem Dialog bleiben sie dem Browser, denn dort gilt Rückgängig für den Text. Rückgängig und
+   * Wiederholen wirken auf die aktive Gesellschaft; im Cockpit auf die Bank SE, denn dort ändern alle Eingaben deren Board.
    */
   const handleShortcut = useEffectEvent((event: KeyboardEvent) => {
     const action = shortcutAction(event)
@@ -703,8 +982,9 @@ export default function App() {
       return
     }
     event.preventDefault()
-    if (action === 'undo') undo()
-    else redo()
+    const target = tab === 'cockpit' ? 'bank' : entity
+    if (action === 'undo') undoOn(target)
+    else redoOn(target)
   })
 
   useEffect(() => {
@@ -722,7 +1002,7 @@ export default function App() {
   const adoptSollAsBaseline = () => {
     if (!board || sameTree(board.ist, clearAllSuggestions(board.soll))) return
     const question = texts.confirms.adoptSoll(
-      dirty,
+      activeDirty,
       board.sollPool.length > 0,
       board.tom.length > 0,
       hasDecisions(board.decisions),
@@ -796,15 +1076,100 @@ export default function App() {
     }
   }
 
+  // -------------------------------------------------------------------------------------------------------------------
+  // Restrukturierungs-Cockpit (Projektebene): Angaben, die zur Bank SE gehören und über beide Gesellschaften hinweg gelten.
+  // Sie wirken stets auf das Board bzw. die Sitzungsdaten der Bank SE, auch wenn die Käufer-Niederlassung aktiv ist.
+
+  /** Ändert das Board der Bank SE, unabhängig von der aktiven Gesellschaft; die Funktion bekommt den Stand beim Anwenden. */
+  const changeBank = (update: (bank: Board) => Board) =>
+    setBoards((current) => updateEntity(current, 'bank', (bank) => (bank ? update(bank) : bank)))
+
+  /**
+   * Angaben zum Übergangsmandat des Projekts (Stichtag Day 1, Wahlvorstand bestellt, Mandat verlängert): Sie stehen in den
+   * Sitzungsdaten der Bank SE. Ein leerer Wert (kein Datum, kein Haken) entfernt die Angabe wie beim Kennzeichen „Übergangsmandat“.
+   */
+  const changeMandate = (patch: MandatePatch) =>
+    setMetas((current) => {
+      const next = applyMandatePatch(current.bank, patch)
+      return next === current.bank ? current : { ...current, bank: next }
+    })
+
+  /** Erfasst eine Person als geordnet ausscheidend (Rente, Altersteilzeit, Aufhebungsvertrag …): der vierte Zustand der Personenbilanz. */
+  const addDeparture = (departure: Departure) => changeBank((bank) => recordDeparture(bank, departure))
+
+  /** Ändert Grund oder Anmerkung eines erfassten Ausscheidens; `index` ist die Stelle in der Liste des Boards. */
+  const changeDeparture = (index: number, patch: Partial<Departure>) =>
+    changeBank((bank) => updateDeparture(bank, index, patch))
+
+  const deleteDeparture = (index: number) => changeBank((bank) => removeDeparture(bank, index))
+
+  /**
+   * Setzt Triage (Perimeter) und/oder Reifegrad der Einheiten `ids` im IST der Bank SE; `null` löscht die eigene Angabe. Ein
+   * Schritt für „Rückgängig“; Angaben zu Stellen, die keine Einheit sind, entfallen dabei (siehe `tagUnits`).
+   */
+  const changeUnitTags = (ids: readonly string[], patch: UnitTagPatch) =>
+    changeBank((bank) => tagUnits(bank, ids, patch))
+
+  /**
+   * „Perimeter in TOM übernehmen“: belegt Verbleib, Übergang und Abbau der Funktionsblöcke der Bank SE aus der Triage vor
+   * (siehe `seedTomFromPerimeter`), ein Schritt für „Rückgängig“. Die Meldung nennt, wie viele Funktionsblöcke sich geändert
+   * haben und wie viele sich nicht übernehmen ließen.
+   */
+  const seedTom = () => {
+    const bank = boards.bank
+    if (!bank) return
+    const { board: seeded, changed, skipped } = seedTomFromTags(bank)
+    if (changed === 0) {
+      setNotice({ kind: skipped > 0 ? 'warning' : 'success', text: texts.notices.tomSeedNothing(skipped) })
+      return
+    }
+    changeBank(() => seeded)
+    setNotice({ kind: skipped > 0 ? 'warning' : 'success', text: texts.notices.tomSeeded(changed, skipped) })
+  }
+
+  /**
+   * Szenarien der Bank SE (TOM-Varianten, z. B. Management-Plan und BR-Gegenentwurf): Sie entstehen nur auf ausdrücklichen
+   * Wunsch. Gibt es noch keines, legt `createScenario` zuerst den „Management-Plan“ aus dem TOM an. Jede Aktion ist ein Schritt
+   * für „Rückgängig“; das SOLL bleibt dabei unverändert und folgt dem TOM erst mit „In SOLL-Organisation & Pool überführen“.
+   */
+  const createScenario = (init: ScenarioInit = {}) => {
+    const today = todayIso()
+    changeBank((bank) => addScenario(bank, init, today, locale))
+  }
+
+  const activateScenario = (id: string) => changeBank((bank) => switchScenario(bank, id))
+
+  const changeScenario = (id: string, patch: ScenarioPatch, coalesceKey?: string) =>
+    changeBank((bank) => updateScenario(bank, id, patch, coalesceKey))
+
+  const deleteScenario = (id: string) => changeBank((bank) => removeScenario(bank, id))
+
   /**
    * Daten der Exporte: der Gesamtstand oder – wenn unter einem Fokus „Fokus-Ausschnitt“ gewählt ist – nur der Teilbaum.
-   * Im Ausschnitt rechnen die Prüfpunkte nur über den Teilbaum, und der Titel trägt den Zusatz „Ausschnitt“.
+   * Im Ausschnitt rechnen die Prüfpunkte nur über den Teilbaum, und der Titel trägt den Zusatz „Ausschnitt“. Die Exporte gelten
+   * für die aktive Gesellschaft: Beschlussvorlage 1 für die Bank SE, Beschlussvorlage 2 für die Käufer-Niederlassung. Mit
+   * `forEntity` entsteht der Gesamtstand dieser Gesellschaft, auch wenn sie nicht aktiv ist (Fokus und Ausschnitt gehören zur
+   * aktiven). `cockpit` sind die Auswertungen des Abschnitts „Bilanzen & TSA-Restrukturierung“ der Beschlussvorlage; sie
+   * gelten für den ganzen Datenstand und fehlen daher im Ausschnitt und bei einer geöffneten Teil-XML.
    */
-  const exportData = () => {
-    if (!board || !view || !masterState) return null
-    const focus = exportScope === 'focus' ? (shown?.focus ?? null) : null
+  const exportData = (forEntity?: Entity) => {
+    const target = forEntity ?? entity
+    const targetBoard = boards[target]
+    if (!targetBoard || !view || !masterState) return null
+    const targetMeta = metas[target]
+    const focus = forEntity === undefined && exportScope === 'focus' ? (shown?.focus ?? null) : null
     if (focus === null) {
-      return { ist: board.ist, soll: board.soll, diff: view.diff, meta, tom: board.tom, decisions: board.decisions, excerpt: false }
+      return {
+        ist: targetBoard.ist,
+        soll: targetBoard.soll,
+        diff: target === entity ? view.diff : analyzeDiff(targetBoard.ist, targetBoard.soll, targetBoard.sollPool),
+        meta: targetMeta,
+        tom: targetBoard.tom,
+        decisions: targetBoard.decisions,
+        cockpit: bankScope === null ? cockpitDocumentData(boards, bankMeta, target, todayIso()) : undefined,
+        excerpt: false,
+        focus: null,
+      }
     }
     const { state } = extractPartialState(masterState, focus)
     const root = flattenTree(state.soll)[0] ?? flattenTree(state.ist)[0]
@@ -819,28 +1184,47 @@ export default function App() {
       // Der Ausschnitt trägt nur die Beschlüsse zu seinen eigenen Maßnahmen, nicht die zu Personen anderer Bereiche; die Schlüssel
       // der Fälle sind sprachunabhängig.
       decisions: decisionsFor(
-        board.decisions,
+        targetBoard.decisions,
         listConsentCases(state.ist, state.soll, diff).map((item) => item.key),
       ),
+      cockpit: undefined,
       excerpt: true,
+      focus,
     }
   }
 
-  /** Beschlussvorlage zum aktuellen Stand bzw. Ausschnitt; null, solange keine Organisation geladen ist. */
-  const currentDocument = () => {
-    const data = exportData()
+  /** Beschlussvorlage zum aktuellen Stand bzw. Ausschnitt (mit `forEntity`: zum Gesamtstand dieser Gesellschaft); null, solange keine Organisation geladen ist. */
+  const currentDocument = (forEntity?: Entity) => {
+    const data = exportData(forEntity)
     if (!data) return null
     return {
       markdown: exportToMeetingMarkdown(data.ist, data.soll, data.diff, {
         meta: data.meta,
         tom: data.tom,
         decisions: data.decisions,
+        cockpit: data.cockpit,
       }),
       meta: data.meta,
       excerpt: data.excerpt,
     }
   }
 
+  /** Druckvorschau der Beschlussvorlage der aktiven Gesellschaft (unter einem Fokus mit „Fokus-Ausschnitt“ nur der Teilbaum). */
+  const openPreview = () => {
+    const doc = currentDocument()
+    setPreview(doc && { markdown: doc.markdown, meta })
+  }
+
+  /** Druckvorschau der Beschlussvorlage 1 (Bank SE) bzw. 2 (Käufer-Niederlassung), ohne die aktive Gesellschaft zu wechseln. */
+  const openDocument = (target: Entity) => {
+    const doc = currentDocument(target)
+    if (doc) setPreview({ markdown: doc.markdown, meta: metas[target] })
+  }
+
+  /** Hält den jetzigen Stand der genannten Gesellschaften als gesichert fest (Aufruf im Ereignis, in dem die Datei entstanden ist). */
+  const markAsSaved = (...entities: Entity[]) => setSaved((current) => markSaved(current, boards, metas, entities))
+
+  /** Die Markdown-Datei enthält den Datenstand der aktiven Gesellschaft; nur diese gilt danach als gesichert. */
   const exportMarkdown = () => {
     const doc = currentDocument()
     if (doc === null) return
@@ -850,7 +1234,7 @@ export default function App() {
       setNotice({ kind: 'success', text: texts.notices.templateExcerptSaved(fileName) })
       return
     }
-    setSaved({ board, meta })
+    markAsSaved(entity)
     setNotice({ kind: 'success', text: texts.notices.templateSaved(fileName) })
   }
 
@@ -878,7 +1262,11 @@ export default function App() {
     }
   }
 
-  /** Sichert den gesamten Datenstand (IST, SOLL, Pool und TOM) lokal als XML-Datei; unter einem Fokus auf Wunsch nur den Ausschnitt. */
+  /**
+   * Sichert das ganze Projekt lokal als XML-Datei: die Bank SE (IST, SOLL, Pool, TOM, Beschlüsse und die Angaben des Cockpits:
+   * Szenarien, Einheiten, Ausscheiden) und, wenn es sie gibt, die Käufer-Niederlassung – auch bei aktiver Käufer-Niederlassung.
+   * Danach gelten beide Gesellschaften als gesichert. Unter einem Fokus sichert es auf Wunsch nur den Ausschnitt der aktiven.
+   */
   const exportXml = () => {
     if (!board || !masterState) return
     if (exportScope === 'focus' && shown?.focus) {
@@ -886,11 +1274,14 @@ export default function App() {
       return
     }
     try {
-      const fileName = partialScope ? partialFileName(masterState) : xmlFileName(meta)
-      const xml = exportToXml(masterState)
+      const project = projectXmlState(boards, metas, bankScope)
+      if (project === null) return
+      const fileName = bankScope ? partialFileName(project) : xmlFileName(bankMeta)
+      const xml = exportToXml(project)
       downloadBlob(fileName, new Blob([xml], { type: 'application/xml;charset=utf-8' }))
-      setSaved({ board, meta })
-      setNotice({ kind: 'success', text: texts.notices.xmlSaved(fileName) })
+      markAsSaved('bank', 'buyer')
+      const message = texts.notices.xmlSaved(fileName)
+      setNotice({ kind: 'success', text: project.buyer ? `${message} ${texts.notices.includesBuyer}` : message })
     } catch (error) {
       console.error(error)
       setNotice({ kind: 'error', text: texts.errors.xml })
@@ -903,12 +1294,18 @@ export default function App() {
    */
   const exportCsvData = () => {
     const data = exportData()
-    if (!data) return
+    if (!data || !board) return
     try {
       // HR erhält die Befunde zur Kompetenzordnung für alle Standorte; die außerhalb der BR-Zuständigkeit sind in der Datei
       // gekennzeichnet (wie die Befunde zum Gesetz), die Oberfläche zeigt nur die im Zuständigkeitsbereich.
       const governance = checkGovernance(data.ist, data.soll)
-      const csv = exportOrgToCsv({ ist: data.ist, soll: data.soll, sollPool: data.diff.pool }, data.diff, governance)
+      // Perimeter, Reifegrad und TSA je Stelle stehen nur in der Datei, wenn das Projekt solche Angaben hat (sonst wie bisher).
+      const csv = exportOrgToCsv(
+        { ist: data.ist, soll: data.soll, sollPool: data.diff.pool },
+        data.diff,
+        governance,
+        csvCockpitOptions(board, data.focus),
+      )
       const fileName = csvFileName('daten', data.meta)
       downloadBlob(fileName, new Blob([csv], { type: 'text/csv;charset=utf-8' }))
       // Kopfzeile und abschließender Zeilenumbruch gehören nicht zu den Datenzeilen.
@@ -923,14 +1320,15 @@ export default function App() {
   /** TOM-Bilanz als CSV: je Funktionsblock IST, Verbleib, Übergang, Abbau und Aufbau, dazu eine Summenzeile. */
   const exportCsvTom = () => {
     const data = exportData()
-    if (!data) return
+    if (!data || !board) return
     if (data.tom.length === 0) {
       setNotice({ kind: 'warning', text: texts.notices.csvTomEmpty })
       return
     }
     try {
       const heads = capabilityHeads(data.ist, data.tom)
-      const csv = exportTomToCsv(data.tom, summarizeTom(data.tom, heads), heads)
+      // Mit Szenarien nennt die Datei das aktive Szenario; ohne Szenarien und ohne TSA bleibt sie wie bisher.
+      const csv = exportTomToCsv(data.tom, summarizeTom(data.tom, heads), heads, tomCsvOptions(board))
       const fileName = csvFileName('tom', data.meta)
       downloadBlob(fileName, new Blob([csv], { type: 'text/csv;charset=utf-8' }))
       setNotice({ kind: 'success', text: texts.notices.csvTomSaved(fileName, data.tom.length) })
@@ -941,11 +1339,25 @@ export default function App() {
   }
 
   /**
+   * Der Dialog der Übergangs-Einstellungen ist zugleich der der Käufer-Niederlassung: Je nach Anlass (`mode`) speichert er den
+   * Übergangs-Export der aktiven Gesellschaft oder leitet die Käufer-Niederlassung aus dem Plan der Bank SE ab.
+   */
+  const openCarveOut = (mode: 'export' | 'buyer') => {
+    setCarveOutMode(mode)
+    setCarveOutOpen(true)
+  }
+
+  /**
    * Übergangs-Export für den neuen Arbeitgeber (§ 613a BGB, § 21a BetrVG): speichert die übertragenen Stellen samt
    * Besetzungsvorschlägen, Pool 2 und Ziel-TOM als eigenen Datenstand mit leerem IST. Der aktuelle Stand bleibt unverändert.
+   * Im Anlass „Käufer-Niederlassung“ entsteht stattdessen das Board der Käufer-Niederlassung (`createBuyerBoard`).
    */
   const confirmCarveOut = (options: CarveOutOptions) => {
     setCarveOutOpen(false)
+    if (carveOutMode === 'buyer') {
+      createBuyerBoard(options)
+      return
+    }
     if (!masterState) return
     try {
       // Die Hinweise erscheinen in der Oberfläche und folgen deren Sprache; Datei und Dateiname bleiben deutsch.
@@ -970,6 +1382,127 @@ export default function App() {
     }
   }
 
+  // -------------------------------------------------------------------------------------------------------------------
+  // Käufer-Niederlassung: das zweite Board des Projekts (anlegen, als eigene XML sichern, laden)
+
+  /**
+   * Setzt die Käufer-Niederlassung ein (neu angelegt oder aus einer Datei geladen). Sie gilt als ungesichert, bis „XML speichern“
+   * das Projekt oder „Käufer-XML exportieren“ sie sichert. Ist sie gerade aktiv, beginnt die Ansicht ihrer Organisation neu.
+   */
+  const replaceBuyer = (next: EntityBoard) => {
+    setBoards((current) => ({ ...current, buyer: next.board }))
+    setMetas((current) => ({ ...current, buyer: next.meta }))
+    if (entity === 'buyer') resetView(next.board.ist, next.board.soll)
+  }
+
+  /**
+   * Legt die Käufer-Niederlassung aus dem Plan der Bank SE an (Optionen des Übergangs-Exports, siehe `openCarveOut`): leeres IST,
+   * übergehende Stellen im SOLL, Pool 2 und Ziel-TOM; danach ist sie frei bearbeitbar. Die Bank SE bleibt unverändert. Eine
+   * vorhandene Käufer-Niederlassung wird erst nach Rückfrage ersetzt: Ihre Eingaben gehen verloren, „Rückgängig“ stellt sie nicht wieder her.
+   */
+  const createBuyerBoard = (options: CarveOutOptions) => {
+    if (!bankState) return
+    if (boards.buyer && !window.confirm(texts.confirms.replaceBuyer)) return
+    try {
+      // Die Hinweise erscheinen in der Oberfläche und folgen deren Sprache; Daten und Sitzungsdaten der Käufer-Niederlassung bleiben deutsch.
+      const { board: created, meta: createdMeta, notes, counts } = deriveBuyer(bankState, options, locale)
+      replaceBuyer({ board: created, meta: createdMeta })
+      const message = texts.notices.buyerCreated(
+        counts.positions,
+        counts.vacancies,
+        counts.proposals,
+        counts.poolPersons,
+        counts.capabilities,
+      )
+      setNotice({
+        kind: notes.length > 0 ? 'warning' : 'success',
+        text: notes.length > 0 ? `${message} ${notes.join(' ')}` : message,
+      })
+    } catch (error) {
+      console.error(error)
+      setNotice({ kind: 'error', text: failureText(error, texts.errors.buyerCreate) })
+    }
+  }
+
+  /**
+   * Sichert die Käufer-Niederlassung als eigene XML-Datei im Format des Übergangs-Exports (leeres oder gepflegtes IST, SOLL, Pool,
+   * TOM, Beschlüsse); sie lässt sich mit „Käufer-XML laden“ wieder einlesen oder als eigenes Projekt öffnen. Danach gilt die
+   * Käufer-Niederlassung als gesichert.
+   */
+  const exportBuyerXml = () => {
+    const buyerBoard = boards.buyer
+    if (!buyerBoard) return
+    try {
+      const buyerMeta = metas.buyer
+      const fileName = carveOutFileName(buyerMeta)
+      downloadBlob(
+        fileName,
+        new Blob([exportToXml(buyerXmlState(buyerBoard, buyerMeta))], { type: 'application/xml;charset=utf-8' }),
+      )
+      markAsSaved('buyer')
+      setNotice({ kind: 'success', text: texts.notices.buyerXmlSaved(fileName) })
+    } catch (error) {
+      console.error(error)
+      setNotice({ kind: 'error', text: texts.errors.buyerXml })
+    }
+  }
+
+  /**
+   * Lädt den Datenstand der Käufer-Niederlassung aus einer XML-Datei (Käufer-XML oder Übergangs-Export) und ersetzt damit die
+   * Käufer-Niederlassung, nach Rückfrage, wenn es schon eine gibt. Eine darin enthaltene Käufer-Niederlassung und die Angaben
+   * des Cockpits der Bank SE (Szenarien, Einheiten, Ausscheiden) bleiben unberücksichtigt; die Meldung weist darauf hin.
+   */
+  const loadBuyerXml = async (file: File) => {
+    if (!bankBoard) return
+    try {
+      const imported = importFromXml(await file.text())
+      if (boards.buyer && !window.confirm(texts.confirms.replaceBuyer)) return
+      replaceBuyer(entityFromState(imported))
+      const message = texts.notices.buyerLoaded(
+        file.name,
+        flattenTree(imported.ist).length,
+        flattenTree(imported.soll).length,
+        imported.sollPool.length,
+        imported.tom.length,
+      )
+      const ignored =
+        imported.buyer !== undefined ||
+        imported.scenarios !== undefined ||
+        imported.unitTags !== undefined ||
+        imported.departures !== undefined
+      setNotice({
+        kind: ignored ? 'warning' : 'success',
+        text: ignored ? `${message} ${texts.notices.buyerLoadedIgnored}` : message,
+      })
+    } catch (error) {
+      setNotice({ kind: 'error', text: failureText(error, texts.errors.readFile) })
+    }
+  }
+
+  const openBuyerFile = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0]
+    event.target.value = ''
+    if (file) await loadBuyerXml(file)
+  }
+
+  /** Öffnet die Dateiauswahl für „Käufer-XML laden“ (das Dateifeld ist verborgen, wie die der Kopfzeile). */
+  const chooseBuyerFile = () => buyerInputRef.current?.click()
+
+  /**
+   * Zeigt die Aufforderung zur internen Stellenausschreibung (§ 93 BetrVG) für die Pflichtfälle der Käufer-Niederlassung im
+   * Dokumentenfenster (Markdown aus `buildPostingLetter`; das Schreiben ist deutsch). Ohne Pflichtfälle gibt es kein Schreiben.
+   */
+  const showPostingLetter = () => {
+    const buyerBoard = boards.buyer
+    if (!buyerBoard) return
+    const posting = buildPostingLetter(buildPostingMonitor(buyerBoard.soll), metas.buyer)
+    if (posting === null) {
+      setNotice({ kind: 'warning', text: texts.notices.postingNone })
+      return
+    }
+    setLetter(posting.markdown)
+  }
+
   const exportWord = async () => {
     const data = exportData()
     if (!data || wordBusy) return
@@ -977,7 +1510,15 @@ export default function App() {
     try {
       // Die Word-Bibliothek ist groß und wird erst beim ersten Export nachgeladen.
       const { downloadWordDocument } = await import('./utils/wordExport.ts')
-      const fileName = await downloadWordDocument(data.ist, data.soll, data.diff, data.meta, data.tom, data.decisions)
+      const fileName = await downloadWordDocument(
+        data.ist,
+        data.soll,
+        data.diff,
+        data.meta,
+        data.tom,
+        data.decisions,
+        data.cockpit,
+      )
       setNotice({ kind: 'success', text: texts.notices.wordSaved(fileName) })
     } catch (error) {
       console.error(error)
@@ -1087,6 +1628,39 @@ export default function App() {
   const changeFocus = (nodeId: string | null) => {
     setFocusId(nodeId)
     if (nodeId === null) setExportScope('full')
+  }
+
+  /**
+   * „Im Organigramm anzeigen“ des Organisationsexplorers: Er zeigt den Plan der Bank SE. Die Aktion wechselt zur Bank SE (falls
+   * nötig), fokussiert die Einheit und öffnet den Reiter „Organigramm“. Gibt es die Stelle nicht mehr (z. B. nach „Rückgängig“),
+   * bleibt alles, wie es ist, und eine Meldung nennt es.
+   */
+  const focusFromExplorer = (nodeId: string) => {
+    const bank = boards.bank
+    if (!bank) return
+    const exists = (tree: OrgTree) => flattenTree(tree).some((node) => node.id === nodeId)
+    if (!exists(bank.ist) && !exists(bank.soll)) {
+      setNotice({ kind: 'warning', text: texts.notices.focusNotFound(nodeId) })
+      return
+    }
+    switchEntity('bank')
+    changeFocus(nodeId)
+    setTab('org')
+  }
+
+  /** „Zum TOM-Designer“ im Cockpit: Das TOM mit TSA, Laufzeit und Mindestbedarf ist das der Bank SE. */
+  const showBankTom = () => {
+    switchEntity('bank')
+    setTab('tom')
+  }
+
+  /**
+   * „Zu den Beschlüssen der Käufer-Niederlassung“ im Cockpit: Die Beschlussfassung zu den § 99-Maßnahmen steht im Organigramm
+   * der Gesellschaft; die Aktion wechselt zur Käufer-Niederlassung (die es dafür geben muss) und öffnet den Reiter „Organigramm“.
+   */
+  const showBuyerDecisions = () => {
+    switchEntity('buyer')
+    setTab('org')
   }
 
   /** Liest die gewählten Teil-XML-Dateien und öffnet den Dialog; unlesbare Dateien erscheinen dort mit ihrer Fehlermeldung. */
@@ -1586,9 +2160,8 @@ export default function App() {
     }
   }
 
-  const setMetaField = (
-    field: Exclude<keyof MeetingMeta, 'transitionMandate' | 'hearingReceivedDate' | 'hearingComplete'>,
-  ) => (event: ChangeEvent<HTMLInputElement>) => setMeta((current) => ({ ...current, [field]: event.target.value }))
+  const setMetaField = (field: 'title' | 'division' | 'meetingDate' | 'agendaItem') => (event: ChangeEvent<HTMLInputElement>) =>
+    setMeta((current) => ({ ...current, [field]: event.target.value }))
 
   /** Übergangsmandat (§ 21a BetrVG): Das Kennzeichen steht nur, wenn es gesetzt ist; ohne Haken fehlt es ganz. */
   const setTransitionMandate = (event: ChangeEvent<HTMLInputElement>) =>
@@ -1615,6 +2188,32 @@ export default function App() {
     })
   }
 
+  /** Datenstand, aus dem der Dialog der Übergangs-Einstellungen rechnet: der der aktiven Gesellschaft bzw. – für die Käufer-Niederlassung – der der Bank SE */
+  const carveOutSource = carveOutMode === 'buyer' ? bankState : masterState
+
+  /**
+   * Aktionen des Restrukturierungs-Cockpits (Projektebene), gebündelt für die Komponenten, die sie aufrufen (Cockpit,
+   * Organisationsexplorer, Szenario-Leiste, Umschalter der Gesellschaft); alle Änderungen wirken auf die Bank SE, außer denen
+   * der Käufer-Niederlassung.
+   */
+  const cockpitActions: CockpitActions = {
+    switchEntity,
+    changeMandate,
+    addDeparture,
+    changeDeparture,
+    deleteDeparture,
+    changeUnitTags,
+    seedTom,
+    createScenario,
+    activateScenario,
+    changeScenario,
+    deleteScenario,
+    requestBuyerBoard: () => openCarveOut('buyer'),
+    exportBuyerXml,
+    chooseBuyerFile,
+    showPostingLetter,
+    showBuyerDecisions,
+  }
   const noticeStyle = notice ? NOTICE_STYLES[notice.kind] : null
 
   // Nur eine besetzte SOLL-Kachel oder eine Person darauf lässt sich in den Pool legen: Die Stelle wird vakant bzw. der
@@ -1655,7 +2254,7 @@ export default function App() {
               pptxBusy={pptxBusy}
               onOpenMarkdown={() => fileInputRef.current?.click()}
               onOpenXml={() => xmlInputRef.current?.click()}
-              onPreview={() => setPreview(currentDocument()?.markdown ?? null)}
+              onPreview={openPreview}
               onWord={exportWord}
               onPowerPoint={openPowerPointDialog}
               onPowerPointDesign={() => setDesignOpen(true)}
@@ -1669,7 +2268,7 @@ export default function App() {
               onFocusXml={exportFocusXml}
               onSplitXml={() => setSplitOpen(true)}
               onMergeXml={() => mergeInputRef.current?.click()}
-              onCarveOutXml={() => setCarveOutOpen(true)}
+              onCarveOutXml={() => openCarveOut('export')}
               onCsvData={exportCsvData}
               onCsvTom={exportCsvTom}
               canExportTomCsv={(board?.tom.length ?? 0) > 0}
@@ -1700,6 +2299,14 @@ export default function App() {
               className="hidden"
               aria-label={texts.files.openPartial}
               onChange={openMergeFiles}
+            />
+            <input
+              ref={buyerInputRef}
+              type="file"
+              accept=".xml,application/xml,text/xml"
+              className="hidden"
+              aria-label={texts.files.openBuyer}
+              onChange={openBuyerFile}
             />
           </div>
         </div>
@@ -1760,6 +2367,14 @@ export default function App() {
 
         {board && view && shown && checks && (
           <>
+            <EntitySwitch
+              entity={entity}
+              hasBuyer={boards.buyer !== null}
+              mandate={mandate}
+              onChange={cockpitActions.switchEntity}
+              onOpenCockpit={() => setTab('cockpit')}
+            />
+
             <section aria-label={texts.meeting.region} className={`${CARD} grid gap-3 px-4 py-3 sm:grid-cols-2 xl:grid-cols-4`}>
               <label>
                 <span className={LABEL}>{texts.meeting.title.label}</span>
@@ -2020,7 +2635,7 @@ export default function App() {
                     </section>
                   </div>
                 </>
-              ) : (
+              ) : tab === 'tom' ? (
                 tomView && (
                   <>
                     {shown.focus && (
@@ -2053,8 +2668,72 @@ export default function App() {
                       onApply={applyTomPlan}
                       onDismissApplied={() => setApplied(null)}
                       onShowOrg={() => setTab('org')}
+                      defaultTsaMonths={defaultTsaMonths}
+                      tsaOverview={tomBalances?.tsaOverview}
+                      functionBalance={tomBalances?.functionBalance}
+                      scenarioBar={
+                        entity === 'bank' ? (
+                          <ScenarioBar
+                            scenarios={board.scenarios ?? NO_SCENARIOS}
+                            activeScenarioId={board.activeScenarioId}
+                            onSwitch={cockpitActions.activateScenario}
+                            onCreate={cockpitActions.createScenario}
+                            onUpdate={cockpitActions.changeScenario}
+                            onRemove={cockpitActions.deleteScenario}
+                            compare={compareScenarioPair}
+                          />
+                        ) : undefined
+                      }
                     />
                   </>
+                )
+              ) : (
+                cockpit &&
+                explorerData &&
+                bankBoard && (
+                  <RestructuringCockpit
+                    reconciliation={cockpit.reconciliation}
+                    meta={mandateMeta}
+                    mandate={cockpit.mandate}
+                    buyer={cockpit.buyer}
+                    departures={cockpit.input.departures ?? NO_DEPARTURES}
+                    scenarioName={cockpit.scenarioName}
+                    explorer={
+                      <OrgExplorer
+                        key={project}
+                        ist={bankBoard.ist}
+                        soll={bankBoard.soll}
+                        tags={explorerData.tags}
+                        istDepartments={explorerData.istDepartments}
+                        sollDepartments={explorerData.sollDepartments}
+                        onSetTags={cockpitActions.changeUnitTags}
+                        onFocus={focusFromExplorer}
+                        onSeedTom={cockpitActions.seedTom}
+                        canSeedTom={explorerData.canSeedTom}
+                      />
+                    }
+                    scenarioCompare={
+                      <ScenarioComparePanel
+                        embedded
+                        scenarios={bankBoard.scenarios ?? NO_SCENARIOS}
+                        activeScenarioId={bankBoard.activeScenarioId}
+                        compare={compareScenarioPair}
+                      />
+                    }
+                    openSections={cockpitSections}
+                    onOpenSectionsChange={setCockpitSections}
+                    onMetaChange={cockpitActions.changeMandate}
+                    onCreateBuyer={cockpitActions.requestBuyerBoard}
+                    onExportBuyer={cockpitActions.exportBuyerXml}
+                    onLoadBuyer={cockpitActions.chooseBuyerFile}
+                    onShowPostingLetter={cockpitActions.showPostingLetter}
+                    onOpenDocument={openDocument}
+                    onShowBuyerDecisions={cockpitActions.showBuyerDecisions}
+                    onAddDeparture={cockpitActions.addDeparture}
+                    onUpdateDeparture={cockpitActions.changeDeparture}
+                    onRemoveDeparture={cockpitActions.deleteDeparture}
+                    onShowTom={showBankTom}
+                  />
                 )
               )}
             </ViewTabs>
@@ -2072,10 +2751,18 @@ export default function App() {
       {splitOpen && masterState && (
         <SplitDialog state={masterState} onConfirm={confirmSplit} onClose={() => setSplitOpen(false)} />
       )}
-      {carveOutOpen && masterState && (
-        <CarveOutDialog state={masterState} onConfirm={confirmCarveOut} onClose={() => setCarveOutOpen(false)} />
+      {carveOutOpen && carveOutSource && (
+        <CarveOutDialog
+          state={carveOutSource}
+          mode={carveOutMode}
+          onConfirm={confirmCarveOut}
+          onClose={() => setCarveOutOpen(false)}
+        />
       )}
-      {preview !== null && <DocumentViewerModal meta={meta} markdown={preview} onClose={() => setPreview(null)} />}
+      {preview !== null && (
+        <DocumentViewerModal meta={preview.meta} markdown={preview.markdown} onClose={() => setPreview(null)} />
+      )}
+      {letter !== null && <DocumentViewerModal meta={metas.buyer} markdown={letter} onClose={() => setLetter(null)} />}
       {helpOpen && <HelpDialog onClose={() => setHelpOpen(false)} />}
       {pptxDialog !== null && (
         <PptxExportDialog

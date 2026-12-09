@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { I18nProvider } from '../i18n/I18nProvider.tsx'
 import type { Locale } from '../i18n/locale.ts'
+import { MESSAGES } from '../i18n/messages.ts'
 import { countGermanFragments, expectNoGerman } from '../i18n/testDom.ts'
 import { HelpDialog } from './HelpDialog.tsx'
 
@@ -83,6 +84,7 @@ describe('HelpDialog', () => {
       'In drei Schritten zur Beschlussvorlage',
       'Farben im Organigramm',
       'Tastenkürzel',
+      'Restrukturierungs-Cockpit & TSA',
       'PowerPoint im Firmendesign',
     ])
     expect(texts('ol strong')).toEqual(['IST erfassen:', 'SOLL planen:', 'Prüfen, beschließen und weitergeben:'])
@@ -112,11 +114,44 @@ describe('HelpDialog', () => {
     expect(countGermanFragments(dialog())).toBeGreaterThan(0)
   })
 
+  it('beschreibt auf Deutsch das Restrukturierungs-Cockpit: Gesellschaften, Bilanzen, TSA, Explorer mit Tasten, Frist des Übergangsmandats', () => {
+    show()
+
+    const section = container.querySelector('section[aria-labelledby$="-cockpit"]')!
+
+    expect(texts('section[aria-labelledby$="-cockpit"] strong')).toEqual([
+      'Bank SE und Käufer-Niederlassung:',
+      'Drei Bilanzen:',
+      'TSA und Mindestbedarf:',
+      'Szenarien:',
+      'Organisationsexplorer:',
+      'Übergangsmandat:',
+      'Ausschreibung (§ 93 BetrVG):',
+      'Beschlussvorlage 1 und 2:',
+    ])
+    // Rechtshinweis: höchstens sechs Monate, durch Vereinbarung um bis zu sechs weitere verlängerbar
+    expect(section.textContent).toContain(
+      'Das Mandat endet spätestens sechs Monate nach dem Stichtag; durch Betriebsvereinbarung oder Tarifvertrag lässt es sich um bis zu sechs weitere Monate verlängern',
+    )
+    // Die Tasten des Explorers stehen wie in seinem eigenen Hinweis, damit beide nicht auseinanderlaufen.
+    expect(section.textContent).toContain(MESSAGES.de.explorer.grid.keysEdit)
+    expect(section.textContent).toContain('Beschlussvorlage 1 gehört zur Bank SE, Beschlussvorlage 2 zur Käufer-Niederlassung')
+    expect(section.textContent).toContain('IST = Verbleib + TSA + Übergang + Abbau')
+    // Die Kurzliste der Kürzel bleibt unberührt: Der Abschnitt nutzt weder Definitionsliste noch Tastensymbole.
+    expect(section.querySelector('dt, dd, kbd')).toBeNull()
+  })
+
   describe.each([
     {
       locale: 'en' as const,
       title: 'Quick guide & colour legend',
-      headings: ['Three steps to the resolution template', 'Colours in the org chart', 'Keyboard shortcuts', 'PowerPoint in the corporate design'],
+      headings: [
+        'Three steps to the resolution template',
+        'Colours in the org chart',
+        'Keyboard shortcuts',
+        'Restructuring cockpit & TSA',
+        'PowerPoint in the corporate design',
+      ],
       steps: ['Record the current state:', 'Plan the target state:', 'Review, decide and share:'],
       firstStep:
         'Record the current state: Paste positions via quick input, CSV or from Excel – or start with an empty organisation and create tiles in the current tree. ' +
@@ -136,6 +171,18 @@ describe('HelpDialog', () => {
         'Close menu or dialog',
       ],
       powerpoint: ['Load design:', 'Template logo and master:'],
+      cockpit: [
+        'Bank SE and buyer branch:',
+        'Three balances:',
+        'TSA and minimum demand:',
+        'Scenarios:',
+        'Organisation explorer:',
+        'Transitional mandate:',
+        'Job posting (§ 93 BetrVG):',
+        'Resolution templates 1 and 2:',
+      ],
+      mandateNote:
+        'The mandate ends at the latest six months after the transfer date; a works agreement or collective agreement can extend it by up to six further months, i.e. to twelve at most.',
       reuse: 'Home → New Slide → “Reuse Slides …”, choose the exported file and leave “Keep source formatting” switched off.',
       menu: '“Export / Share” → “Load PowerPoint design from template …”',
       privacy:
@@ -147,7 +194,13 @@ describe('HelpDialog', () => {
     {
       locale: 'fr' as const,
       title: 'Guide rapide & légende des couleurs',
-      headings: ['En trois étapes vers le modèle de décision', 'Couleurs dans l’organigramme', 'Raccourcis clavier', 'PowerPoint dans le design de l’entreprise'],
+      headings: [
+        'En trois étapes vers le modèle de décision',
+        'Couleurs dans l’organigramme',
+        'Raccourcis clavier',
+        'Cockpit de restructuration & TSA',
+        'PowerPoint dans le design de l’entreprise',
+      ],
       steps: ['Saisir la situation actuelle\u00A0:', 'Planifier la situation cible\u00A0:', 'Vérifier, décider et partager\u00A0:'],
       firstStep:
         'Saisir la situation actuelle\u00A0: Coller les postes par saisie rapide, CSV ou depuis Excel – ou démarrer avec une organisation vide et créer des tuiles dans l’arbre actuel. ' +
@@ -167,6 +220,18 @@ describe('HelpDialog', () => {
         'Fermer le menu ou la boîte de dialogue',
       ],
       powerpoint: ['Charger le design\u00A0:', 'Logo et masque du modèle\u00A0:'],
+      cockpit: [
+        'Bank SE et succursale de l’acquéreur\u00A0:',
+        'Trois bilans\u00A0:',
+        'TSA et besoin minimal\u00A0:',
+        'Scénarios\u00A0:',
+        'Explorateur de l’organisation\u00A0:',
+        'Mandat transitoire\u00A0:',
+        'Publications de postes (§ 93 BetrVG)\u00A0:',
+        'Modèles de décision 1 et 2\u00A0:',
+      ],
+      mandateNote:
+        'Le mandat prend fin au plus tard six mois après la date du transfert\u00A0; un accord d’entreprise ou une convention collective peut le prolonger de six mois supplémentaires au plus, soit douze mois au maximum.',
       reuse:
         'Accueil → Nouvelle diapositive → «\u00A0Réutiliser les diapositives …\u00A0», choisir le fichier exporté et laisser «\u00A0Conserver la mise en forme source\u00A0» désactivé.',
       menu: '«\u00A0Export / Partage\u00A0» → «\u00A0Charger le design PowerPoint depuis un modèle …\u00A0»',
@@ -200,6 +265,17 @@ describe('HelpDialog', () => {
       expect(texts('section[aria-labelledby$="-pptx"] strong')).toEqual(expected.powerpoint)
       expect(container.textContent).toContain(expected.reuse)
       expect(container.textContent).toContain(expected.menu)
+      expectNoGerman(dialog(), locale)
+    })
+
+    it('beschreibt das Restrukturierungs-Cockpit in der Sprache: Punkte, Frist des Übergangsmandats und die Tasten des Explorers', () => {
+      show(locale)
+
+      const section = container.querySelector('section[aria-labelledby$="-cockpit"]')!
+      expect(texts('section[aria-labelledby$="-cockpit"] strong')).toEqual(expected.cockpit)
+      expect(section.textContent).toContain(expected.mandateNote)
+      expect(section.textContent).toContain(MESSAGES[locale].explorer.grid.keysEdit)
+      expect(section.querySelector('dt, dd, kbd')).toBeNull()
       expectNoGerman(dialog(), locale)
     })
 

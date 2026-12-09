@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import { SAMPLE_HYBRID_BANK } from '../sampleData.ts'
 import { analyzeDiff } from './betrvg.ts'
+import { assembleCockpitData } from './cockpitDocument.ts'
+import { bankEntity, cockpitInput } from './cockpitTestData.ts'
 import { exportToMeetingMarkdown } from './markdownExport.ts'
 import { buildEmailHtml, renderMarkdownHtml, stripFrontmatter } from './markdownHtml.ts'
+import { DOCUMENT_TEXT } from './meetingDocument.ts'
 import { releasePerson } from './pool.ts'
 import { IST, META, buildSoll } from './testScenario.ts'
 import { applyTomToSoll } from './tom.ts'
@@ -171,6 +174,86 @@ describe('renderMarkdownHtml', () => {
     const email = renderMarkdownHtml(markdown, 'email')
     expect(email).not.toContain('<blockquote')
     expect(email).toMatch(/<td style="[^"]*background-color:#fffbeb;[^"]*">\s*<p style="[^"]*"><strong>Betriebsänderung/)
+  })
+
+  it('setzt die Warnkästen des Cockpit-Abschnitts gelb ab; Abschnitt und Organigramm folgen der Nummerierung', () => {
+    const bank = bankEntity()
+    const markdown = exportToMeetingMarkdown(bank.ist, bank.soll, analyzeDiff(bank.ist, bank.soll, bank.sollPool), {
+      meta: META,
+      createdAt: '2027-02-09',
+      tom: bank.tom,
+      cockpit: assembleCockpitData(cockpitInput('bank')),
+    })
+
+    const document = renderMarkdownHtml(markdown, 'document')
+    expect(document).toContain('<h2>8. Bilanzen &amp; TSA-Restrukturierung (§ 613a BGB, § 21a BetrVG, 36M-TSA)</h2>')
+    // Mit TOM- und Cockpit-Abschnitt trägt das Organigramm die Nummer 9; der Cockpit-Abschnitt beginnt nicht auf neuer Seite.
+    expect(document.match(/<h2 class="page-break">[^<]+/g)).toEqual([
+      '<h2 class="page-break">2. Zustimmungspflichtige Einzelmaßnahmen (§ 99 BetrVG)',
+      '<h2 class="page-break">9. Organisationsstruktur (SOLL-Zustand)',
+    ])
+    const segment = document.slice(document.indexOf('<h2>8. Bilanzen'), document.indexOf('<h2 class="page-break">9.'))
+    expect(count(segment, '<blockquote class="notice-amber">')).toBe(4)
+    expect(count(segment, '<blockquote>')).toBe(0)
+    expect(segment).toContain(
+      '<p>⚠ Prozessrisiko / Überlastungsgefahr (§ 87 Abs. 1 Nr. 7 BetrVG): In Funktion Kreditabwicklung fehlen 2,0 FTE zur operativen Mindestabdeckung.</p>',
+    )
+    // Mehrere Aussagen eines Kastens stehen in einem Zitatblock.
+    expect(segment).toMatch(/<blockquote class="notice-amber">\s*<p>⚠ Prozessrisiko \/ Überlastungsgefahr[^<]*<\/p>\s*<p>⚠ Prozessrisiko nach TSA-Ende/)
+    expect(segment).toContain('<th align="right">Köpfe</th>')
+    expect(segment).toContain('<td align="right"><strong>11</strong></td>')
+    // Die Voraussetzungen des Übergangsmandats erscheinen wie die übrigen Ankreuzfelder.
+    expect(count(segment, '<span class="box">&#9744;</span> ')).toBe(2)
+
+    const email = renderMarkdownHtml(markdown, 'email')
+    expect(email).not.toContain('<blockquote')
+    expect(email).not.toContain('class=')
+    expect(count(email, 'border-left:4px solid #b45309;')).toBe(5)
+  })
+
+  it('beginnt das Organigramm ohne TOM-Abschnitt, aber mit Cockpit-Abschnitt als Abschnitt 8 auf neuer Seite; rot bleibt dem Warnkasten zur Regelungsabrede', () => {
+    const soll = addNode(IST, 'P002', 'P007', {
+      name: 'Gregor Exempel',
+      title: 'Referent Regulatorik',
+      grade: 10,
+      location: 'SBR',
+      department: '',
+      isInternal: true,
+    })
+    const markdown = exportToMeetingMarkdown(IST, soll, analyzeDiff(IST, soll), {
+      meta: META,
+      createdAt: '2027-02-09',
+      cockpit: assembleCockpitData(cockpitInput('buyer')),
+    })
+
+    const document = renderMarkdownHtml(markdown, 'document')
+    expect(document).toContain('<h2>7. Übergangsmandat und Aufbau der Käufer-Niederlassung (§ 21a BetrVG, § 93 BetrVG, § 613a BGB)</h2>')
+    expect(document.match(/<h2 class="page-break">[^<]+/g)?.at(-1)).toBe('<h2 class="page-break">8. Organisationsstruktur (SOLL-Zustand)')
+    // Genau ein roter Zitatblock: der Sonderprüfhinweis in der Management Summary
+    expect(count(document, '<blockquote>')).toBe(1)
+    expect(document).toMatch(/<blockquote>\s*<p><strong>Rechtlicher Sonderprüfhinweis:/)
+    expect(count(document, '<blockquote class="notice-amber">')).toBe(2)
+  })
+
+  it('führt den Hinweis zur Käufer-Niederlassung in Abschnitt 6 von Vorschau und E-Mail im kursiven Absatz der Einleitung, nur für die Käufer-Niederlassung', () => {
+    const soll = buildSoll()
+    const markdown = (role?: 'bank' | 'buyer') =>
+      exportToMeetingMarkdown(IST, soll, analyzeDiff(IST, soll), {
+        meta: META,
+        createdAt: '2027-02-09',
+        cockpit: role === undefined ? undefined : assembleCockpitData(cockpitInput(role)),
+      })
+
+    for (const mode of ['document', 'email'] as const) {
+      expect(renderMarkdownHtml(markdown('buyer'), mode)).toContain(
+        `<em>${DOCUMENT_TEXT.governanceIntro} ${DOCUMENT_TEXT.governanceBuyerNote}</em></p>`,
+      )
+      for (const role of [undefined, 'bank'] as const) {
+        const html = renderMarkdownHtml(markdown(role), mode)
+        expect(html).toContain(`<em>${DOCUMENT_TEXT.governanceIntro}</em></p>`)
+        expect(html).not.toContain('Hinweis zur Käufer-Niederlassung')
+      }
+    }
   })
 
   it('übernimmt HTML, Links und Bilder aus dem Markdown nur als Text', () => {
