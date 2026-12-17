@@ -1,5 +1,12 @@
 import type { FindingKind, MeetingMeta, TomSummary } from '../types.ts'
-import { BR_LOCATIONS, CONSENT_KINDS, MAX_DIRECT_REPORTS, STAFF_REDUCTION_THRESHOLD, countStaffReduction, type ContinuedEmployment } from './betrvg.ts'
+import {
+  BR_LOCATIONS,
+  MAX_DIRECT_REPORTS,
+  STAFF_REDUCTION_THRESHOLD,
+  countStaffReduction,
+  isConsentFinding,
+  type ContinuedEmployment,
+} from './betrvg.ts'
 import { sumFte } from './fte.ts'
 import { countSeverities } from './governanceCheck.ts'
 import { ISO_DATE, type LabeledValue, type MeetingDocument, type TomRow } from './meetingDocument.ts'
@@ -54,8 +61,9 @@ export function summaryRows(doc: MeetingDocument, locale: Locale): LabeledValue[
   const see = text.seeSection
   const { summary } = doc.diff
 
-  // Zustimmungspflichtige Einzelmaßnahmen (§ 99 BetrVG) im Zuständigkeitsbereich, wie in der Beschlussvorlage.
-  const consent = doc.entries.filter(({ finding }) => finding.brRelevant && CONSENT_KINDS.includes(finding.kind))
+  // Zustimmungspflichtige Einzelmaßnahmen (§ 99 BetrVG) im Zuständigkeitsbereich, wie in der Beschlussvorlage; Maßnahmen
+  // für leitende Angestellte sind Mitteilungen nach § 105 BetrVG und zählen nicht mit.
+  const consent = doc.entries.filter(({ finding }) => finding.brRelevant && isConsentFinding(finding))
   const ofKind = (kind: FindingKind) => consent.filter(({ finding }) => finding.kind === kind).length
   const breakdown = [
     [ofKind('VERSETZUNG_99'), text.count.transfer],
@@ -84,6 +92,10 @@ export function summaryRows(doc: MeetingDocument, locale: Locale): LabeledValue[
     { label: text.labels.vacancies, value: amount(doc.vacancies.length) },
     { label: text.labels.spans(MAX_DIRECT_REPORTS), value: amount(doc.spans.length) },
     { label: text.labels.hints, value: amount(doc.hints.length) },
+    // Nur mit leitenden Angestellten: Wer keine Stelle so kennzeichnet, sieht keine zusätzliche Zeile.
+    ...(doc.executive.length > 0
+      ? [{ label: text.labels.executive, value: text.executive(text.count.measure(doc.executive.length), see(5)) }]
+      : []),
     // Nur mit Personen im Pool: Wer den Pool nicht nutzt, sieht keine zusätzliche Zeile.
     ...(poolPersons > 0
       ? [

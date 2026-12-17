@@ -19,11 +19,11 @@ const kindOf = (leaf: Leaf | undefined) => (leaf instanceof RegExp ? 'regexp' : 
 const SAME_AS_GERMAN: Readonly<Record<'en' | 'fr', Readonly<Record<'ui' | 'pptx', readonly string[]>>>> = {
   en: {
     ui: ['locations.FRA', 'locations.DUS', 'locations.HAM', 'locations.ESS', 'locations.MUE', 'locations.BRE', 'locations.ROT', 'locations.SBR', 'locations.PAR', 'locations.TUN'],
-    pptx: ['document.untitled', 'objects.person', 'objects.pool', 'tile.fteUnit', 'summary.title', 'summary.consent', 'summary.governance', 'summary.tomHeads'],
+    pptx: ['document.untitled', 'objects.person', 'objects.pool', 'tile.fteUnit', 'summary.title', 'summary.consent', 'summary.executive', 'summary.governance', 'summary.tomHeads'],
   },
   fr: {
     ui: ['locations.DUS', 'locations.ESS', 'locations.MUE', 'locations.ROT', 'locations.PAR', 'locations.TUN'],
-    pptx: ['objects.pool', 'summary.consent', 'summary.governance', 'summary.tomHeads'],
+    pptx: ['objects.pool', 'summary.consent', 'summary.executive', 'summary.governance', 'summary.tomHeads'],
   },
 }
 

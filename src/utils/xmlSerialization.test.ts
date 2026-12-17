@@ -107,7 +107,7 @@ describe('XML-Speicherung: exportToXml und importFromXml', () => {
 
   it('schreibt optionale Angaben nur, wenn sie gesetzt sind', () => {
     const plain = exportToXml({ meta: META, ist: IST, soll: IST, sollPool: [], tom: [] }, { createdAt: CREATED })
-    expect(plain).not.toMatch(/personnelNumber|structureRole|fte=|manager|<source|<rationale|<poolPerson|<capability/)
+    expect(plain).not.toMatch(/personnelNumber|structureRole|isExecutive|fte=|manager|<source|<rationale|<poolPerson|<capability/)
     expect(plain).toMatch(/<tom\s*\/>/)
     expect(plain).toMatch(/<sollPool\s*\/>/)
 
@@ -237,6 +237,19 @@ describe('XML-Speicherung: Fehlerfälle', () => {
     expect(() => importFromXml(file('<istOrg><node location="FRA"/></istOrg><sollOrg/>'))).toThrow('Stelle 1: Das Attribut „id“ fehlt.')
     expect(importFromXml(org('fte="1"')).ist[1]).not.toHaveProperty('fte')
     expect(importFromXml(org('structureRole="Teamleiter" fte="0.5"')).ist[1]).toMatchObject({ structureRole: 'teamleitung', fte: 0.5 })
+    expect(() => importFromXml(org('isExecutive="ja"'))).toThrow('Stelle 2: „isExecutive“ muss true oder false sein.')
+    expect(importFromXml(org('isExecutive="false"')).ist[1]).not.toHaveProperty('isExecutive')
+  })
+
+  it('speichert die Kennzeichnung als Stelle leitender Angestellter und stellt sie wieder her', () => {
+    const soll = updateNode(buildSoll(), 'P002', { isExecutive: true })
+    const xml = exportToXml({ meta: META, ist: IST, soll, sollPool: [], tom: [] }, { createdAt: CREATED })
+
+    expect(xml).toContain('<node id="P002" name="Bernd" title="Head of Ordering" grade="12" location="FRA" department="Ordering" isInternal="true" isExecutive="true">')
+    expect(xml.match(/isExecutive=/g)).toHaveLength(1)
+    const imported = importFromXml(xml)
+    expect(imported.soll).toEqual(soll)
+    expect(imported.ist).toEqual(IST)
   })
 
   it('meldet doppelte Kennungen und Personalnummern wie die übrigen Importe', () => {

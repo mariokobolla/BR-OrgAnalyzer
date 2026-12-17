@@ -24,6 +24,7 @@ export type NodeAttributes = Pick<
   | 'personnelNumber'
   | 'title'
   | 'structureRole'
+  | 'isExecutive'
   | 'fte'
   | 'positionCapacity'
   | 'occupants'
@@ -57,6 +58,8 @@ function normalizeTree(tree: OrgTree): OrgTree {
       node.title = node.title.trim()
       // Ohne gültige Strukturrolle gilt „automatisch aus dem Titel ableiten“: Das Feld fehlt dann ganz.
       if (!isStructureRole(node.structureRole)) delete node.structureRole
+      // Ebenso die Kennzeichnung leitender Angestellter: Sie steht nur, wenn sie zutrifft.
+      if (node.isExecutive !== true) delete node.isExecutive
       node.location = normalizeLocation(node.location)
       node.isBrRelevant = isBrLocation(node.location)
       const department = node.department.trim()
@@ -175,6 +178,8 @@ export function toRecords(tree: OrgTree): NodeRecord[] {
     title: node.title,
     // Nur gesetzte Strukturrollen aufnehmen, damit Datensätze ohne sie unverändert bleiben.
     ...(node.structureRole ? { structureRole: node.structureRole } : {}),
+    // Ebenso die Kennzeichnung leitender Angestellter (§ 5 Abs. 3 BetrVG).
+    ...(node.isExecutive ? { isExecutive: true } : {}),
     // Ebenso der Stellenanteil: Er steht nur bei Teilzeitstellen im Datensatz.
     ...(node.fte !== undefined ? { fte: node.fte } : {}),
     // Kapazität und Besetzungen nur, wenn sie vom Standard abweichen bzw. mehrere Personen die Stelle teilen.

@@ -74,6 +74,8 @@ export const de = {
     outsideBr: (location: string) => `${location} – außerhalb der BR-Zuständigkeit`,
     internal: { tag: 'INT', title: 'Intern' },
     external: { tag: 'EXT', title: 'Extern' },
+    /** Stelle für leitende Angestellte (§ 5 Abs. 3 BetrVG) */
+    executive: { tag: 'LA', title: 'Leitende Angestellte (§ 5 Abs. 3 BetrVG): Mitteilung nach § 105 BetrVG statt § 99 BetrVG' },
     grade: { label: (id: string) => `Grade von ${id}`, title: 'Grade', none: 'G –' },
   },
 
@@ -210,6 +212,10 @@ export const en: typeof de = {
     outsideBr: (location: string) => `${location} – outside works council (BR) jurisdiction`,
     internal: { tag: 'INT', title: 'Internal' },
     external: { tag: 'EXT', title: 'External' },
+    executive: {
+      tag: 'EXEC',
+      title: 'Executive employees (§ 5 para. 3 BetrVG): notification under § 105 BetrVG instead of § 99 BetrVG',
+    },
     grade: { label: (id: string) => `Grade of ${id}`, title: 'Grade', none: 'G –' },
   },
 
@@ -341,6 +347,10 @@ export const fr: typeof de = {
     outsideBr: (location: string) => `${location} – hors compétence du comité d’entreprise (BR)`,
     internal: { tag: 'INT', title: 'Interne' },
     external: { tag: 'EXT', title: 'Externe' },
+    executive: {
+      tag: 'CD',
+      title: 'Cadres dirigeants (§ 5 al. 3 BetrVG)\u00A0: information selon le § 105 BetrVG au lieu du § 99 BetrVG',
+    },
     grade: { label: (id: string) => `Grade de ${id}`, title: 'Grade', none: 'G –' },
   },
 

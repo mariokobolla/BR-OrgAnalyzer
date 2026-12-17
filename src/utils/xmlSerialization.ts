@@ -57,7 +57,8 @@ import { MAX_FILE_TSA_MONTHS, ownTsaMonths, usesTsaFields } from './tsaFields.ts
  * einen eigenen Datenstand.
  *
  * Die Unterstellung ergibt sich aus der Schachtelung der `node`-Elemente. Optionale Angaben stehen nur, wenn sie gesetzt
- * sind (Personalnummer, Strukturrolle, Stellenanteil unter 1,0, Stellenkapazität, Hinweis, Übergang, Zustimmung,
+ * sind (Personalnummer, Strukturrolle, Kennzeichnung als Stelle leitender Angestellter `isExecutive`, Stellenanteil unter
+ * 1,0, Stellenkapazität, Hinweis, Übergang, Zustimmung,
  * Widerspruch, Zielstelle, Übergangsmandat, Eingang der Unterrichtung nach § 99 Abs. 3 BetrVG und der Vermerk einer
  * unvollständigen Unterrichtung). Teilen sich mehrere Personen eine Stelle (n:1), stehen sie als
  * `<occupant name="…" fte="0.6" …/>` unter dem `node`; bei einer Person bleibt das kompakte Format. Besetzungsvorschläge
@@ -278,6 +279,8 @@ function nodeElement(doc: XMLDocument, node: EmployeeNode): Element {
     fte: node.fte,
     positionCapacity: node.positionCapacity,
     structureRole: node.structureRole,
+    // Stelle einer/eines leitenden Angestellten (§ 5 Abs. 3 BetrVG): nur, wenn gekennzeichnet.
+    isExecutive: node.isExecutive ? true : undefined,
   })
   // Mehrere Personen auf einer Stelle (n:1): je eine Besetzung; bei einer Person bleibt das kompakte Format.
   for (const person of node.occupants ?? []) created.appendChild(occupantElement(doc, 'occupant', person))
@@ -645,12 +648,14 @@ function readOrg(section: Element | undefined, key: string): OrgTree {
       const occupants = readOccupants(item, where)
       const suggestedOccupants = readOccupants(item, where, 'suggestedOccupant')
       const personnelNumber = attribute(item, 'personnelNumber')
+      const executive = readBoolean(attribute(item, 'isExecutive'), false, where, 'isExecutive')
       records.push({
         id,
         name: attribute(item, 'name'),
         ...(personnelNumber === '' ? {} : { personnelNumber }),
         title: attribute(item, 'title'),
         ...(role === null ? {} : { structureRole: role }),
+        ...(executive ? { isExecutive: true } : {}),
         ...(fte === undefined ? {} : { fte }),
         ...(positionCapacity === undefined ? {} : { positionCapacity }),
         ...(occupants === undefined ? {} : { occupants }),

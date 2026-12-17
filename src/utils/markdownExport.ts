@@ -85,6 +85,8 @@ function recordToYaml(record: NodeRecord) {
     titel: record.title,
     // Ebenso die Strukturrolle: Fehlt sie, wird sie beim Prüfen aus dem Titel abgeleitet.
     ...(record.structureRole ? { strukturrolle: record.structureRole } : {}),
+    // Stelle einer/eines leitenden Angestellten (§ 5 Abs. 3 BetrVG): nur, wenn gekennzeichnet.
+    ...(record.isExecutive ? { leitend: true } : {}),
     // Ebenso der Stellenanteil: Er steht nur bei Teilzeitstellen im Frontmatter.
     ...(record.fte !== undefined ? { fte: record.fte } : {}),
     // Die Kapazität der Stelle steht nur, wenn sie vom Anteil der einen Person bzw. vom Standard 1,0 abweicht.
@@ -351,7 +353,12 @@ function renderSpans(document: MeetingDocument): string[] {
 
 function renderHints(document: MeetingDocument): string[] {
   const lines = [`## ${SECTION_TITLES.hints}`, '']
-  if (document.hints.length === 0 && document.pool.length === 0 && document.transferPool.length === 0) {
+  if (
+    document.hints.length === 0 &&
+    document.executive.length === 0 &&
+    document.pool.length === 0 &&
+    document.transferPool.length === 0
+  ) {
     lines.push(DOCUMENT_TEXT.hintsEmpty)
   }
   for (const hint of document.hints) {
@@ -359,6 +366,15 @@ function renderHints(document: MeetingDocument): string[] {
       `- **${esc(hint.label)}** – ${hint.measure} (${esc(hint.before)} → ${esc(hint.after)}). ${hint.assessment}`,
     )
     if (hint.inquiry) lines.push(`  - [ ] ${DOCUMENT_TEXT.inquiryCheck}`)
+  }
+
+  if (document.executive.length > 0) {
+    lines.push('', `### ${DOCUMENT_TEXT.executiveTitle}`, '', DOCUMENT_TEXT.executiveIntro, '')
+    for (const hint of document.executive) {
+      lines.push(
+        `- **${esc(hint.label)}** – ${hint.measure} (${esc(hint.before)} → ${esc(hint.after)}). ${hint.assessment}`,
+      )
+    }
   }
 
   if (document.pool.length > 0) {
@@ -482,7 +498,12 @@ function renderCockpit(document: MeetingDocument): string[] {
 function renderTree(document: MeetingDocument): string[] {
   const lines = [`## ${document.titles.tree}`, '', '```text', ...document.tree]
   if (document.removed.length > 0) lines.push('', DOCUMENT_TEXT.removedTitle, ...document.removed)
-  lines.push('```', '', 'Legende: `[+]` neu · `[~]` geändert · `[-]` entfällt · `[INT]`/`[EXT]` intern/extern · `[G…]` Grade')
+  lines.push(
+    '```',
+    '',
+    'Legende: `[+]` neu · `[~]` geändert · `[-]` entfällt · `[INT]`/`[EXT]` intern/extern · `[LA]` leitende Angestellte · ' +
+      '`[G…]` Grade',
+  )
   return lines
 }
 
@@ -612,6 +633,7 @@ function readTree(value: unknown, key: string): OrgTree {
       ...(personnelNumber === '' ? {} : { personnelNumber }),
       title: readString(item.titel),
       ...(structureRole === null ? {} : { structureRole }),
+      ...(item.leitend === true ? { isExecutive: true } : {}),
       ...(fte === undefined ? {} : { fte }),
       ...(positionCapacity === undefined ? {} : { positionCapacity }),
       ...(occupants === undefined ? {} : { occupants }),

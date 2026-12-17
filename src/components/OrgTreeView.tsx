@@ -350,6 +350,11 @@ export function OrgTreeView({
               >
                 {employment.tag}
               </span>
+              {node.isExecutive && (
+                <span className={`${TAG} bg-slate-100 text-slate-800 ring-slate-500`} title={labels.tile.executive.title}>
+                  {labels.tile.executive.tag}
+                </span>
+              )}
               {editing ? (
                 <select
                   aria-label={labels.tile.grade.label(node.id)}

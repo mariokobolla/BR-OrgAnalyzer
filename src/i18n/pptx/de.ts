@@ -87,6 +87,8 @@ export const de = {
     free: (share: string) => `frei ${share}`,
     occupiedFree: (occupied: string, free: string) => `${occupied} besetzt · ${free} frei`,
     fteUnit: 'FTE',
+    /** Kürzel für eine Stelle leitender Angestellter (§ 5 Abs. 3 BetrVG) */
+    executive: 'LA',
   },
 
   /** Kurze Badges über der Person in der Kachel (Kurzform der Prüfpunkte) */
@@ -104,6 +106,8 @@ export const de = {
     partVacancy: 'Teilvakanz § 93',
     partVacancyShare: (share: string) => `Teilvakanz ${share} § 93`,
     arrival: 'Zugang § 99',
+    /** Maßnahme auf der Stelle einer/eines leitenden Angestellten: Mitteilung statt Zustimmung */
+    executive: 'Mitteilung § 105',
     span: (directReports: number) => `Führungsspanne ${directReports}`,
     removed: 'Besetzung entfällt',
     external: 'Fremdpersonal § 92',
@@ -158,9 +162,10 @@ export const de = {
       scope: 'Umfang',
       jurisdiction: 'Zuständigkeitsbereich des Betriebsrats',
       consent: 'Zustimmungspflichtige Maßnahmen (§ 99 BetrVG)',
-      vacancies: 'Neue / unbesetzte Stellen (Ausschreibung § 93 BetrVG prüfen)',
+      vacancies: 'Neue oder geänderte Vakanzen (Ausschreibung § 93 BetrVG prüfen)',
       spans: (max: number) => `Kritische Führungsspannen (mehr als ${max} direkte Mitarbeitende)`,
       hints: 'Weitere Prüfhinweise (Wegfall, geänderte Stellen, Fremdpersonal)',
+      executive: 'Leitende Angestellte – Mitteilung nach § 105 BetrVG',
       pool: 'Mitarbeiter-Pool (ohne Stelle / Verbleib ungeklärt)',
       staffReduction: 'Personalabbau: Verbleibsanfragen (Orientierungswert § 111 BetrVG)',
       tom: 'TOM- und FTE-Bilanz (Makro-Übersicht)',
@@ -184,10 +189,12 @@ export const de = {
       note: (n: number) => `${n} ${n === 1 ? 'Hinweis' : 'Hinweise'}`,
       warning: (n: number) => `${n} ${n === 1 ? 'Warnung' : 'Warnungen'}`,
       head: (n: number) => `${n} ${n === 1 ? 'Kopf' : 'Köpfe'}`,
+      measure: (n: number) => `${n} ${n === 1 ? 'Maßnahme' : 'Maßnahmen'}`,
     },
     scope: (positions: string, positionsBefore: number) => `${positions} im SOLL (IST: ${positionsBefore})`,
     jurisdiction: (positions: string, locations: string) => `${positions} an den Standorten ${locations}`,
     consent: (cases: string, parts: string) => `${cases} (${parts})`,
+    executive: (measures: string, seeSection: string) => `${measures} – ${seeSection}`,
     poolTransfers: (persons: string) => `${persons} mit vorgesehenem Übergang nach § 613a BGB`,
     poolObjections: (persons: string) => `${persons} mit Widerspruch nach § 613a Abs. 6 BGB`,
     poolDetail: (parts: string) => ` (davon ${parts})`,

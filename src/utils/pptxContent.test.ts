@@ -6,7 +6,7 @@ import { agendaLabel, buildMeetingDocument, type LabeledValue, type MeetingDocum
 import { agendaLabelFor, metaLine, subjectFor, summaryRows, tomAlertFor, tomSection } from './pptxContent.ts'
 import { IST, META, buildSoll } from './testScenario.ts'
 import { applyTomToSoll, tomAlert } from './tom.ts'
-import { addNode } from './treeEdit.ts'
+import { addNode, updateNode } from './treeEdit.ts'
 
 function documentFor(
   ist: OrgTree,
@@ -29,6 +29,8 @@ const hybridPlan = applyTomToSoll(SAMPLE_HYBRID_BANK.ist, SAMPLE_HYBRID_BANK.tom
 
 const plain = documentFor(IST, buildSoll())
 const obs = documentFor(IST, withObs)
+// David (P004) ist leitender Angestellter: Seine Versetzung ist eine Mitteilung nach § 105 BetrVG.
+const executive = documentFor(updateNode(IST, 'P004', { isExecutive: true }), updateNode(buildSoll(), 'P004', { isExecutive: true }))
 const partTime = documentFor(SAMPLE_PART_TIME_BANK.ist, partTimePlan.soll, {
   pool: partTimePlan.sollPool,
   tom: SAMPLE_PART_TIME_BANK.tom,
@@ -43,6 +45,7 @@ const hybrid = documentFor(SAMPLE_HYBRID_BANK.ist, hybridPlan.soll, {
 const SCENARIOS = [
   ['ohne TOM, mit Maßnahmen nach § 99 und § 93', plain],
   ['mit Konflikt zur Regelungsabrede (OBS)', obs],
+  ['mit einer Mitteilung nach § 105 BetrVG (leitende Angestellte)', executive],
   ['Teilzeit-Bank mit Pool 1, Pool 2 und TOM in Köpfen', partTime],
   ['Bank mit Teilbetriebsübergang und TOM', hybrid],
 ] as const
@@ -84,7 +87,7 @@ describe('pptxContent: Englisch und Französisch', () => {
       ['Scope', '7 positions in the target state (current: 6)'],
       ['Works council jurisdiction', '5 positions at the locations FRA, DUS, HAM, ESS, HAN, MUE, BRE, ROT'],
       ['Measures requiring consent (§ 99 BetrVG)', '2 cases (1 transfer, 1 higher grading)'],
-      ['New / vacant positions (check internal posting, § 93 BetrVG)', '1'],
+      ['New or changed vacancies (check internal posting, § 93 BetrVG)', '1'],
       ['Critical spans of control (more than 8 direct reports)', 'none'],
       ['Further review items (removals, changed positions, external staff)', 'none'],
       ['Staff reduction: retention enquiries (guideline value § 111 BetrVG)', 'none'],
@@ -92,6 +95,18 @@ describe('pptxContent: Englisch und Französisch', () => {
       ['Group agreement conflict (Regelungsabrede, OBS Saarbrücken)', 'none'],
       ['Changes outside works council jurisdiction (for information only)', '1'],
     ])
+  })
+
+  it('führt Maßnahmen für leitende Angestellte als eigene Zeile statt bei den Maßnahmen nach § 99 (Englisch und Französisch)', () => {
+    const en = new Map(rowPairs(summaryRows(executive, 'en')) as [string, string][])
+    expect(en.get('Measures requiring consent (§ 99 BetrVG)')).toBe('1 case (1 higher grading)')
+    expect(en.get('Executive employees – notification under § 105 BetrVG')).toBe('1 measure – see resolution template, section 5')
+
+    const fr = new Map(rowPairs(summaryRows(executive, 'fr')) as [string, string][])
+    expect(fr.get('Cadres dirigeants – information selon le § 105 BetrVG')).toBe('1 mesure – voir le modèle de décision, section 5')
+    expect(rowPairs(summaryRows(plain, 'en')).map(([label]) => label)).not.toContain(
+      'Executive employees – notification under § 105 BetrVG',
+    )
   })
 
   it('schreibt Zahlen französisch mit Komma und übersetzt Pool, Verbleibsanfragen und TOM-Zeile (Französisch)', () => {

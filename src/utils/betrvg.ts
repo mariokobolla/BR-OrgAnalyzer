@@ -6,9 +6,12 @@ import type {
   FindingKind,
   OrgTree,
   PoolPerson,
+  PositionOccupant,
   RegradeFinding,
+  StructureRole,
   TransferReason,
 } from '../types.ts'
+import { structureRoleOf } from './structureRole.ts'
 import { effectiveDepartments, flattenTree } from './tree.ts'
 import {
   directReportHeads,
@@ -70,6 +73,14 @@ export const CONSENT_KINDS: readonly FindingKind[] = [
   'EINGRUPPIERUNG',
   'ZUGANG_99',
 ]
+
+/**
+ * Zustimmungspflichtige Maßnahme (§ 99 BetrVG): eine der CONSENT_KINDS, die keine/n leitende/n Angestellte/n betrifft. Für
+ * leitende Angestellte (§ 5 Abs. 3 BetrVG) gilt stattdessen die Mitteilung nach § 105 BetrVG.
+ */
+export function isConsentFinding(finding: DiffFinding): boolean {
+  return CONSENT_KINDS.includes(finding.kind) && finding.executive !== true
+}
 
 /** Verweigerungsgrund des Betriebsrats nach § 99 Abs. 2 BetrVG. */
 export interface Section99Reason {
@@ -445,8 +456,11 @@ function seatsOf(nodes: readonly EmployeeNode[]): Seat[] {
  * 1. Personalnummer, sofern sie im IST und im SOLL genau einmal vorkommt;
  * 2. normalisierter Name, sofern er unter den übrigen Personen in beiden Ständen genau einmal vorkommt und sich
  *    die Personalnummern nicht widersprechen (gleicher Name mit anderer Personalnummer ist eine andere Person);
- * 3. Stelle: dieselbe Stelle mit demselben Namen, wenn der Name nicht eindeutig ist.
- * Personen ohne Zuordnung sind Zugänge bzw. – im IST – Abgänge.
+ * 3. Stelle: dieselbe Stelle mit demselben Namen, wenn der Name nicht eindeutig ist;
+ * 4. dieselbe Person (siehe `isSamePerson`) unter den übrigen Stellen, in Baumreihenfolge: So wechselt auch eine Person,
+ *    die mehrere Stellen innehat (Personalunion) und deren Name deshalb mehrfach vorkommt, von einer Stelle auf eine andere.
+ * Personen ohne Zuordnung sind Zugänge bzw. – im IST – Abgänge; ob sie auf einer weiteren Stelle bleiben (Personalunion),
+ * prüft `analyzeDiff`.
  */
 function matchPersons(oldSeats: readonly Seat[], newSeats: readonly Seat[]): Map<string, Seat> {
   const pairs = new Map<string, Seat>()
@@ -480,7 +494,29 @@ function matchPersons(oldSeats: readonly Seat[], newSeats: readonly Seat[]): Map
     )
     if (old) pair(seat, old)
   }
+
+  const restOld = oldSeats.filter((seat) => !takenOld.has(seat.key))
+  for (const seat of freeNew) {
+    if (pairs.has(seat.key)) continue
+    const old = restOld.find((candidate) => !takenOld.has(candidate.key) && isSamePerson(candidate, seat))
+    if (old) pair(seat, old)
+  }
   return pairs
+}
+
+/** Strukturrollen mit Leitungsfunktion; die Team-/Sachgebietsleitung zählt mit, weil sie die Eingruppierung prägen kann. */
+const LEADING_ROLES: ReadonlySet<StructureRole> = new Set<StructureRole>([
+  'bereichsleitung',
+  'abteilungsleitung',
+  'gruppenleitung',
+  'teamleitung',
+])
+
+/** Die Stelle führt: Ihr sind Stellen unterstellt, oder ihre Strukturrolle ist eine Leitung. */
+function leads(node: EmployeeNode): boolean {
+  if (node.children.length > 0) return true
+  const role = structureRoleOf(node)
+  return role !== undefined && LEADING_ROLES.has(role)
 }
 
 function classifyGradeChange(oldGrade: number | null, newGrade: number | null): RegradeFinding['kind'] | null {
@@ -510,8 +546,15 @@ function externalStaffOrigin(
  *
  * Erkannt werden:
  * - Versetzung (§ 99 BetrVG): Wechsel von Führungskraft, Abteilung oder Standort bei gleicher Person
- *   sowie der Wechsel einer Person auf eine andere Stelle (Grund `STELLEN_WECHSEL`)
- * - Höher-/Rückgruppierung (§ 99 BetrVG): Vergleich der Grades, bei Stellenwechsel alte gegen neue Stelle
+ *   sowie der Wechsel einer Person auf eine andere Stelle (Grund `STELLEN_WECHSEL`). Ein Führungswechsel setzt eine andere
+ *   Stelle und eine andere Person der Führungskraft voraus: Dieselbe Person in einer neuen Rolle ist keiner, und eine neue
+ *   Person auf derselben Stelle der Führungskraft ist für sich keine Versetzung (`leaderChanged`, Prüfhinweis)
+ * - Personalunion: Übernimmt eine Person des IST eine weitere Stelle und bleibt auf ihrer bisherigen, ist das keine
+ *   Einstellung, sondern ein Indiz für eine Versetzung (Grund `PERSONALUNION`); gibt sie eine von mehreren Stellen ab, ist
+ *   das keine Verbleibsanfrage (`remainsOnNodeId`)
+ * - Höher-/Rückgruppierung (§ 99 BetrVG): Vergleich der Grades, bei Stellenwechsel alte gegen neue Stelle. Fehlen die
+ *   Grades bei einem Wechsel in eine Leitungsfunktion (auf eine Leitungsstelle, in Personalunion oder durch neue Leitung auf
+ *   derselben Stelle), ist die Ein-/Umgruppierung offen (`EINGRUPPIERUNG` ohne Grades)
  * - Unbesetzte Stellen (§ 93 BetrVG): neu geschaffen, frei geworden oder als Vakanz verändert
  * - Kritische Führungsspannen: mehr als MAX_DIRECT_REPORTS direkte Mitarbeitende
  * - Zugänge (§ 99 BetrVG), Wegfall von Stellen/Besetzungen und geänderte Stellenbezeichnungen
@@ -520,6 +563,8 @@ function externalStaffOrigin(
  * - Mitarbeiter-Pool (`pool`): Eine Person ohne Planstelle ist eine offene Verbleibsanfrage (`VERBLEIB_POOL`). Ihre
  *   bisherige Stelle im IST gilt dann nicht zusätzlich als Wegfall ohne Weiterverwendung (`personInPool`), damit die
  *   Person nur einmal zählt.
+ * - Leitende Angestellte (`EmployeeNode.isExecutive`, § 5 Abs. 3 BetrVG): Ihre Befunde tragen `executive` – Mitteilung nach
+ *   § 105 BetrVG statt Zustimmung nach § 99 BetrVG, keine Verbleibsanfrage; ihre Vakanzen sind keine Ausschreibung (§ 93).
  *
  * Die Ergebnisse sind Prüfhinweise. Ob im Einzelfall tatsächlich eine Versetzung
  * i. S. d. § 95 Abs. 3 BetrVG vorliegt, muss der Betriebsrat rechtlich würdigen.
@@ -557,14 +602,39 @@ export function analyzeDiff(oldTree: OrgTree, newTree: OrgTree, pool: readonly P
   const pooled = (old: Seat | undefined) => old !== undefined && pooledOld.has(old.key)
   const names = (seats: readonly Seat[]) => seats.map(occupantName).join(' / ')
 
+  // Personalunion: Eine Person des IST, die im SOLL auf einer zugeordneten Stelle weiter steht, kann daneben eine weitere
+  // Stelle übernehmen oder eine ihrer Stellen abgeben. Beides ist weder Einstellung noch Abgang aus dem Betrieb. Eine
+  // Person im Mitarbeiter-Pool hat dagegen keine Stelle mehr: Ihre Zuordnung zum Pool geht vor (gleichnamige Personen).
+  const continuingSeats = newSeats.filter((seat) => previousSeat.has(seat.key))
+  const continuingFor = (person: Pick<Seat, 'name' | 'personnelNumber'>, exceptKey?: string) =>
+    continuingSeats.find((other) => other.key !== exceptKey && isSamePerson(other, person))
+  /** Stelle im SOLL, auf der eine Person des IST ohne eigene Zuordnung bleibt (Ende einer Personalunion), samt Erkennung. */
+  const remainingOf = (old: Seat): { remainsOnNodeId?: string; byName?: true } => {
+    const other = pooled(old) ? undefined : continuingFor(old)
+    if (!other) return {}
+    const numbered = normalizePersonnelNumber(old.personnelNumber) !== '' && normalizePersonnelNumber(other.personnelNumber) !== ''
+    return { remainsOnNodeId: other.positionId, ...(numbered ? {} : { byName: true as const }) }
+  }
+
+  /** Personen auf der Stelle der Führungskraft; leer bei oberster Ebene, unbekannter oder vakanter Stelle. */
+  const leadersOf = (managerId: string | null, byId: ReadonlyMap<string, EmployeeNode>): PositionOccupant[] => {
+    const manager = managerId === null ? undefined : byId.get(managerId)
+    return manager ? getNodeOccupants(manager) : []
+  }
+
   /** Unterschiede zwischen einer Stelle im IST und einer im SOLL – auch beim Stellenwechsel einer Person. */
   const compare = (old: EmployeeNode, node: EmployeeNode) => {
     const oldDepartment = oldDepartments.get(old.id) ?? ''
     const newDepartment = newDepartments.get(node.id) ?? ''
     const oldLocation = normalizeLocation(old.location)
     const newLocation = normalizeLocation(node.location)
+    // Maßgeblich ist, wer die Person führt: Dieselbe Person in einer neuen Rolle (z. B. eine neue Leitungsebene in
+    // Personalunion) ist kein Führungswechsel. Bei geteilter Leitung genügt eine Person, die vorher und nachher führt.
+    const oldLeaders = leadersOf(old.managerId, oldById)
+    const newLeaders = leadersOf(node.managerId, newById)
+    const sameLeader = oldLeaders.some((leader) => newLeaders.some((other) => isSamePerson(leader, other)))
     const reasons: TransferReason[] = []
-    if (old.managerId !== node.managerId) reasons.push('MANAGER_WECHSEL')
+    if (old.managerId !== node.managerId && !sameLeader) reasons.push('MANAGER_WECHSEL')
     if (oldDepartment !== newDepartment) reasons.push('ABTEILUNGS_WECHSEL')
     if (oldLocation !== newLocation) reasons.push('STANDORT_WECHSEL')
     return {
@@ -573,22 +643,49 @@ export function analyzeDiff(oldTree: OrgTree, newTree: OrgTree, pool: readonly P
       newDepartment,
       oldLocation,
       newLocation,
+      // Dieselbe Stelle der Führungskraft mit einer anderen Person: für sich keine Versetzung, aber ein Prüfhinweis. Wird die
+      // Stelle der Führungskraft nur vakant, führt niemand Neues; das meldet die Vakanz der Stelle selbst.
+      leaderChanged: old.managerId === node.managerId && !sameLeader && newLeaders.length > 0 ? true : undefined,
       gradeChange: classifyGradeChange(old.grade, node.grade),
       titleChanged: old.title.trim() !== node.title.trim(),
       statusChanged: old.isInternal !== node.isInternal,
     }
   }
 
+  /** Stellen, die die Person im IST innehatte (bei Personalunion mehrere). */
+  const ownPositionsOf = (person: Pick<Seat, 'name' | 'personnelNumber'>) =>
+    oldSeats.filter((old) => isSamePerson(old, person)).map((old) => old.position)
+
+  /**
+   * Hinweise zur Eingruppierung beim Wechsel auf eine andere Stelle: keine Grades erfasst (`gradeUnknown`) und Wechsel in eine
+   * Leitungsfunktion (`intoLeadership`), wenn keine bisherige Stelle der Person geführt hat.
+   */
+  const gradingOf = (previous: readonly EmployeeNode[], node: EmployeeNode) => ({
+    ...(node.grade === null && previous.every((old) => old.grade === null) ? { gradeUnknown: true as const } : {}),
+    ...(leads(node) && !previous.some(leads) ? { intoLeadership: true as const } : {}),
+  })
+
+  /** Stelle einer/eines leitenden Angestellten (§ 5 Abs. 3 BetrVG): Mitteilung nach § 105 statt Zustimmung nach § 99. */
+  const executiveIf = (...positions: (EmployeeNode | undefined)[]) =>
+    positions.some((position) => position?.isExecutive === true) ? { executive: true as const } : {}
+
   /** Bei Stellen mit mehreren Personen nennt ein Befund die betroffene Person. */
   const forPerson = (seat: Seat, multi: boolean) => (multi ? { personName: occupantName(seat) } : {})
 
-  /** Wer die Stelle verlassen hat und wohin: auf eine gemeinsame andere Stelle oder in den Mitarbeiter-Pool. */
+  /**
+   * Wer die Stelle verlassen hat und wohin: auf eine gemeinsame andere Stelle, in den Mitarbeiter-Pool oder – bei einer
+   * Personalunion – auf die Stelle, auf der die Person ohnehin bleibt.
+   */
   const successors = (leaving: readonly Seat[]) => {
     const movedTo = leaving.map((seat) => nextSeat.get(seat.key)?.positionId)
     const unmoved = leaving.filter((seat) => !nextSeat.has(seat.key))
+    const remainsOn = unmoved.map((seat) => remainingOf(seat).remainsOnNodeId)
     return {
       previousPersonName: names(leaving),
       ...(movedTo[0] !== undefined && movedTo.every((id) => id === movedTo[0]) ? { movedToNodeId: movedTo[0] } : {}),
+      ...(unmoved.length === leaving.length && remainsOn[0] !== undefined && remainsOn.every((id) => id === remainsOn[0])
+        ? { remainsOnNodeId: remainsOn[0] }
+        : {}),
       ...(unmoved.length > 0 && unmoved.every(pooled) ? { personInPool: true } : {}),
     }
   }
@@ -599,22 +696,29 @@ export function analyzeDiff(oldTree: OrgTree, newTree: OrgTree, pool: readonly P
     const here = newSeatsAt.get(node.id) ?? []
     const multi = before.length > 1 || here.length > 1
     const base = { nodeId: node.id, brRelevant: node.isBrRelevant || (position?.isBrRelevant ?? false) }
+    // Leitende Angestellte (§ 5 Abs. 3 BetrVG): Für die Besetzung im SOLL zählt die Stelle im SOLL, für bisherige
+    // Besetzungen die Stelle im IST.
+    const executive = executiveIf(node)
     // Bisherige Besetzungen, die nicht mehr auf der Stelle stehen; ihr Weggang ist nur dann ein Wegfall, wenn sie nicht
     // anderswo weitergeführt werden.
     const leaving = before.filter((seat) => nextSeat.get(seat.key)?.positionId !== node.id)
     for (const seat of leaving) {
       if (nextSeat.has(seat.key)) continue
+      // Bleibt die Person auf einer weiteren Stelle, die sie schon im IST innehatte, endet nur die Personalunion.
+      const remaining = remainingOf(seat)
       findings.push({
         ...base,
+        ...executiveIf(position),
         kind: 'WEGFALL',
         positionRemoved: false,
         personName: occupantName(seat),
         ...(multi ? { personIsInternal: seat.isInternal } : {}),
-        ...(pooled(seat) ? { personInPool: true } : {}),
+        ...(pooled(seat) ? { personInPool: true } : remaining),
       })
     }
 
-    if (here.length === 0) {
+    // Die Vakanz einer Stelle für leitende Angestellte begründet keine Ausschreibung nach § 93 BetrVG.
+    if (here.length === 0 && node.isExecutive !== true) {
       // Ohne Stelleninhaber/in gibt es keine personelle Einzelmaßnahme, wohl aber eine zu besetzende Stelle.
       if (!position) {
         findings.push({ ...base, kind: 'NEUE_STELLE_93', origin: 'NEU', previousPersonName: '' })
@@ -633,12 +737,17 @@ export function analyzeDiff(oldTree: OrgTree, newTree: OrgTree, pool: readonly P
       if (person && person.positionId === node.id) {
         const change = compare(person.position, node)
         const who = forPerson(seat, multi)
+        // Übernimmt die Person auf ihrer Stelle eine Leitung (unterstellte Stellen oder Leitungsrolle), ist die Eingruppierung
+        // ebenso neu zu beurteilen wie beim Wechsel auf eine Leitungsstelle.
+        const grading = gradingOf(ownPositionsOf(seat), node)
         if (change.reasons.length > 0) {
           findings.push({
             ...base,
+            ...executive,
             kind: 'VERSETZUNG_99',
             reasons: change.reasons,
             ...who,
+            ...(change.leaderChanged ? { leaderChanged: true } : {}),
             oldManagerId: person.position.managerId,
             newManagerId: node.managerId,
             oldDepartment: change.oldDepartment,
@@ -650,18 +759,25 @@ export function analyzeDiff(oldTree: OrgTree, newTree: OrgTree, pool: readonly P
         if (change.gradeChange) {
           findings.push({
             ...base,
+            ...executive,
             kind: change.gradeChange,
             ...who,
             oldGrade: person.position.grade,
             newGrade: node.grade,
+            ...(grading.intoLeadership ? { intoLeadership: true } : {}),
           })
+        } else if (grading.gradeUnknown && grading.intoLeadership) {
+          findings.push({ ...base, ...executive, kind: 'EINGRUPPIERUNG', ...who, oldGrade: null, newGrade: null, intoLeadership: true })
         }
-        // Ändert sich nur der Arbeitszeitanteil der Person (z. B. 80 % → 60 %), ist das ein Hinweis auf eine geänderte Stelle.
+        // Ändert sich nur der Arbeitszeitanteil der Person (z. B. 80 % → 60 %), ist das ein Hinweis auf eine geänderte Stelle;
+        // ebenso eine neue Person auf derselben Stelle der Führungskraft, wenn sonst nichts auf eine Versetzung deutet.
         const fteChanged = Math.round(person.fte * 100) !== Math.round(seat.fte * 100)
         const statusChanged = person.isInternal !== seat.isInternal
-        if (change.titleChanged || statusChanged || fteChanged) {
+        const leaderOnly = change.leaderChanged === true && change.reasons.length === 0
+        if (change.titleChanged || statusChanged || fteChanged || leaderOnly) {
           findings.push({
             ...base,
+            ...executive,
             kind: 'STELLENAENDERUNG',
             ...who,
             oldTitle: person.position.title.trim(),
@@ -669,19 +785,22 @@ export function analyzeDiff(oldTree: OrgTree, newTree: OrgTree, pool: readonly P
             oldIsInternal: person.isInternal,
             newIsInternal: seat.isInternal,
             ...(fteChanged ? { oldFte: person.fte, newFte: seat.fte } : {}),
+            ...(leaderOnly ? { leaderChanged: true } : {}),
           })
         }
       } else if (person) {
         // Die Person stand im IST auf einer anderen Stelle: Stellenwechsel statt Wegfall und Zugang.
         const change = compare(person.position, node)
-        const moveBase = { nodeId: node.id, brRelevant: node.isBrRelevant || person.position.isBrRelevant }
+        const moveBase = { nodeId: node.id, brRelevant: node.isBrRelevant || person.position.isBrRelevant, ...executive }
         const who = forPerson(seat, multi)
+        const grading = gradingOf(ownPositionsOf(seat), node)
         findings.push({
           ...moveBase,
           kind: 'VERSETZUNG_99',
           reasons: ['STELLEN_WECHSEL', ...change.reasons],
           ...who,
           fromNodeId: person.positionId,
+          ...grading,
           oldManagerId: person.position.managerId,
           newManagerId: node.managerId,
           oldDepartment: change.oldDepartment,
@@ -696,20 +815,58 @@ export function analyzeDiff(oldTree: OrgTree, newTree: OrgTree, pool: readonly P
             ...who,
             oldGrade: person.position.grade,
             newGrade: node.grade,
+            ...(grading.intoLeadership ? { intoLeadership: true } : {}),
           })
+        } else if (grading.gradeUnknown && grading.intoLeadership) {
+          // Wechsel in eine Leitungsfunktion ohne erfasste Grades: Die Ein-/Umgruppierung ist eine eigene Maßnahme (§ 99).
+          findings.push({ ...moveBase, kind: 'EINGRUPPIERUNG', ...who, oldGrade: null, newGrade: null, intoLeadership: true })
         }
       } else {
-        // Andere oder neue Person auf der Stelle: Die Besetzung selbst ist die zu prüfende Maßnahme.
-        const staying = before.filter((old) => nextSeat.get(old.key)?.positionId === node.id)
-        findings.push({
-          ...base,
-          kind: 'ZUGANG_99',
-          isNewPosition: !position,
-          personName: occupantName(seat),
-          ...(multi ? { personIsInternal: seat.isInternal } : {}),
-          previousPersonName: names(leaving),
-          ...(staying.length > 0 ? { sharedWith: names(staying) } : {}),
-        })
+        const concurrent = continuingFor(seat, seat.key)
+        if (concurrent) {
+          // Personalunion: Die Person bleibt auf ihrer bisherigen Stelle und übernimmt diese zusätzlich – keine Einstellung,
+          // sondern die Übertragung zusätzlicher Aufgaben (Indiz für eine Versetzung).
+          const main = concurrent.position
+          const who = forPerson(seat, multi)
+          const grading = gradingOf(ownPositionsOf(seat), node)
+          const unionBase = {
+            nodeId: node.id,
+            brRelevant: base.brRelevant || main.isBrRelevant,
+            ...executiveIf(node, main),
+          }
+          const numbered = normalizePersonnelNumber(seat.personnelNumber) !== '' && normalizePersonnelNumber(concurrent.personnelNumber) !== ''
+          findings.push({
+            ...unionBase,
+            kind: 'VERSETZUNG_99',
+            reasons: ['PERSONALUNION'],
+            ...who,
+            concurrentNodeId: main.id,
+            ...(numbered ? {} : { byName: true }),
+            ...grading,
+            oldManagerId: main.managerId,
+            newManagerId: node.managerId,
+            oldDepartment: newDepartments.get(main.id) ?? '',
+            newDepartment: newDepartments.get(node.id) ?? '',
+            oldLocation: normalizeLocation(main.location),
+            newLocation: normalizeLocation(node.location),
+          })
+          if (grading.gradeUnknown && grading.intoLeadership) {
+            findings.push({ ...unionBase, kind: 'EINGRUPPIERUNG', ...who, oldGrade: null, newGrade: null, intoLeadership: true })
+          }
+        } else {
+          // Andere oder neue Person auf der Stelle: Die Besetzung selbst ist die zu prüfende Maßnahme.
+          const staying = before.filter((old) => nextSeat.get(old.key)?.positionId === node.id)
+          findings.push({
+            ...base,
+            ...executive,
+            kind: 'ZUGANG_99',
+            isNewPosition: !position,
+            personName: occupantName(seat),
+            ...(multi ? { personIsInternal: seat.isInternal } : {}),
+            previousPersonName: names(leaving),
+            ...(staying.length > 0 ? { sharedWith: names(staying) } : {}),
+          })
+        }
       }
     }
 
@@ -732,9 +889,10 @@ export function analyzeDiff(oldTree: OrgTree, newTree: OrgTree, pool: readonly P
     }
 
     // Teilvakanz: Die Stelle bleibt besetzt, aber ein Teil ihrer Kapazität ist neu frei (z. B. 40 % nach dem Weggang einer
-    // Teilzeitkraft). Das ist eine zu besetzende Stelle (§ 93 BetrVG), auch mit Blick auf § 9 TzBfG.
+    // Teilzeitkraft). Das ist eine zu besetzende Stelle (§ 93 BetrVG), auch mit Blick auf § 9 TzBfG – nicht aber bei einer
+    // Stelle für leitende Angestellte.
     const openFte = occupancyOf(node).remainingFte
-    if (here.length > 0 && openFte > (position ? occupancyOf(position).remainingFte : 0)) {
+    if (here.length > 0 && node.isExecutive !== true && openFte > (position ? occupancyOf(position).remainingFte : 0)) {
       findings.push({
         ...base,
         kind: 'NEUE_STELLE_93',
@@ -762,14 +920,17 @@ export function analyzeDiff(oldTree: OrgTree, newTree: OrgTree, pool: readonly P
     const seats = oldSeatsAt.get(old.id) ?? []
     for (const seat of seats.length > 0 ? seats : [undefined]) {
       const movesOn = seat ? nextSeat.get(seat.key) : undefined
+      // Ohne Zuordnung, aber weiter auf einer anderen Stelle: Die Personalunion endet, die Person bleibt.
+      const remaining = seat && !movesOn ? remainingOf(seat) : {}
       findings.push({
         nodeId: old.id,
         brRelevant: old.isBrRelevant,
+        ...executiveIf(old),
         kind: 'WEGFALL',
         positionRemoved: true,
         personName: seat ? occupantName(seat) : '',
         ...(seat && seats.length > 1 ? { personIsInternal: seat.isInternal } : {}),
-        ...(movesOn ? { movedToNodeId: movesOn.positionId } : pooled(seat) ? { personInPool: true } : {}),
+        ...(movesOn ? { movedToNodeId: movesOn.positionId } : pooled(seat) ? { personInPool: true } : remaining),
       })
     }
   }
@@ -780,6 +941,8 @@ export function analyzeDiff(oldTree: OrgTree, newTree: OrgTree, pool: readonly P
     findings.push({
       nodeId: pool[index].oldNodeId,
       brRelevant: node.isBrRelevant,
+      // Leitende Angestellte (§ 5 Abs. 3 BetrVG) erkennt der Pool an ihrer bisherigen Stelle im IST.
+      ...executiveIf(oldById.get(pool[index].oldNodeId)),
       kind: 'VERBLEIB_POOL',
       poolIndex: index,
       personName: displayName(node),
@@ -826,16 +989,20 @@ export function groupFindingsByNode(findings: readonly DiffFinding[]): Map<strin
  * Stelle weitergeführt wird, oder das im Mitarbeiter-Pool ohne Planstelle geführt wird. Bekannte Externe zählen
  * nicht, weil sie nicht in einem Arbeitsverhältnis zum Arbeitgeber stehen, ebenso wenig Personen im Pool, die im
  * Betriebsübergang (§ 613a BGB) übergehen (`transfer`): Ein Übergang ist kein Personalabbau. Wer im Pool liegt, zählt
- * nur dort: Der Wegfall seiner bisherigen Stelle ist dann keine eigene Verbleibsanfrage (`personInPool`).
+ * nur dort: Der Wegfall seiner bisherigen Stelle ist dann keine eigene Verbleibsanfrage (`personInPool`). Keine
+ * Verbleibsanfrage sind auch das Ende einer Personalunion (`remainsOnNodeId`: die Person bleibt auf einer anderen Stelle)
+ * und leitende Angestellte (`executive`, § 5 Abs. 3 BetrVG): Für sie gelten weder § 102 noch § 111 BetrVG.
  * @param oldById Stellen des IST-Zustands; bei „Besetzung entfällt“ steht dort die bisherige Besetzung der Stelle
  */
 export function isStaffReduction(finding: DiffFinding, oldById: ReadonlyMap<string, EmployeeNode>): boolean {
+  if (finding.executive) return false
   if (finding.kind === 'VERBLEIB_POOL') return finding.isInternal && finding.transfer !== true
   return (
     finding.kind === 'WEGFALL' &&
     !finding.personInPool &&
     finding.personName !== '' &&
     finding.movedToNodeId === undefined &&
+    finding.remainsOnNodeId === undefined &&
     (finding.personIsInternal ?? oldById.get(finding.nodeId)?.isInternal) !== false
   )
 }
@@ -861,7 +1028,7 @@ export function continuedEmploymentTitle(locale: Locale = 'de'): string {
 export interface ContinuedEmployment {
   /** Eigenpersonal im Zuständigkeitsbereich, das ohne Planstelle im Mitarbeiter-Pool liegt */
   poolPersons: number
-  /** Unbesetzte interne Stellen im SOLL, auch außerhalb des Zuständigkeitsbereichs */
+  /** Unbesetzte interne Stellen im SOLL, auch außerhalb des Zuständigkeitsbereichs, ohne Stellen leitender Angestellter */
   vacancies: number
   /** Interne Stellen im SOLL, die besetzt sind, aber freie Kapazität haben (Teilvakanz); nur gesetzt, wenn es welche gibt */
   partialVacancies?: number
@@ -878,8 +1045,9 @@ export interface ContinuedEmployment {
  * Stellen unbesetzt sind, spricht das dafür, die Weiterbeschäftigung auf einer freien Stelle zu prüfen (Widerspruch
  * gegen eine Kündigung, § 102 Abs. 3 Nr. 3 BetrVG; Kündigung als letztes Mittel, § 1 Abs. 2 KSchG). Eine freie Stelle
  * kommt auch außerhalb des Zuständigkeitsbereichs in Betracht, deshalb zählen alle internen Vakanzen; ebenso ein freier
- * Stellenanteil auf einer teilweise besetzten Stelle (Teilvakanz). Externe zählen auf keiner Seite. `null`, wenn eine
- * der beiden Seiten leer ist.
+ * Stellenanteil auf einer teilweise besetzten Stelle (Teilvakanz). Externe zählen auf keiner Seite, leitende Angestellte
+ * (§ 5 Abs. 3 BetrVG) weder bei den Personen im Pool noch mit ihren Stellen (Beförderungsstellen sind keine vergleichbaren
+ * freien Arbeitsplätze). `null`, wenn eine der beiden Seiten leer ist.
  * @param findings Befunde des Vergleichs, der mit dem Pool durchgeführt wurde
  * @param newTree SOLL-Zustand
  * @param locale Sprache von Überschrift und Aussage (die Beschlussvorlage nimmt Deutsch)
@@ -891,11 +1059,17 @@ export function checkContinuedEmployment(
 ): ContinuedEmployment | null {
   const poolPersons = findings.filter(
     (finding) =>
-      finding.kind === 'VERBLEIB_POOL' && finding.brRelevant && finding.isInternal && finding.transfer !== true,
+      finding.kind === 'VERBLEIB_POOL' &&
+      finding.brRelevant &&
+      finding.isInternal &&
+      finding.transfer !== true &&
+      finding.executive !== true,
   ).length
   const nodes = flattenTree(newTree)
-  const vacancies = nodes.filter((node) => isVacant(node) && node.isInternal).length
-  const partialVacancies = nodes.filter((node) => node.isInternal && occupancyOf(node).partiallyVacant).length
+  // Stellen leitender Angestellter sind keine vergleichbaren freien Arbeitsplätze (Beförderungsstellen).
+  const candidates = nodes.filter((node) => node.isInternal && node.isExecutive !== true)
+  const vacancies = candidates.filter((node) => isVacant(node)).length
+  const partialVacancies = candidates.filter((node) => occupancyOf(node).partiallyVacant).length
   if (poolPersons === 0 || vacancies + partialVacancies === 0) return null
 
   const texts = HEARING_TEXTS[locale].continued

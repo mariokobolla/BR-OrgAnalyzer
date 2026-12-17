@@ -154,6 +154,15 @@ describe('buildTile: Prüfpunkte im SOLL', () => {
     expect(sollTile(both, 'P003', { width: 1.5 }).lines[0].text.endsWith('…')).toBe(true)
   })
 
+  it('nennt bei leitenden Angestellten die Mitteilung nach § 105 statt § 99 und kennzeichnet die Stelle', () => {
+    const executive = (tree: OrgTree) => updateNode(tree, 'P003', { isExecutive: true })
+    const both = moveNode(updateNode(executive(IST), 'P003', { grade: 10 }), 'P003', 'P001')
+    const tile = sollTile(both, 'P003', { width: 3 }, executive(IST))
+    expect(tile.lines[0].text).toBe('Mitteilung § 105')
+    expect(texts(tile)).toContain('[FRA] [INT] [LA] [G10]')
+    expect(texts(sollTile(both, 'P003', { width: 3, locale: 'en' }, executive(IST)))).toContain('[FRA] [INT] [EXEC] [G10]')
+  })
+
   it('bleibt ohne Prüfpunkt weiß; außerhalb der BR-Zuständigkeit hellgrau', () => {
     expect(sollTile(soll, 'P001').kind).toBe('plain')
     const unchanged = buildTile({ node: indexTree(IST).get('P006') as EmployeeNode, mode: 'soll', findings: [], width: 1.85 })

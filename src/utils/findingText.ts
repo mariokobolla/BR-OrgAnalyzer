@@ -152,12 +152,20 @@ function arrivalRegrading(grade: number | null, locale: Locale): string {
   return grade === null ? t.regradingMissing : t.regrading(formatGrade(grade, locale))
 }
 
-/** Bewertung einer Person im Pool; ein Hinweis zum Grund (z. B. aus der TOM-Planung) steht vorn. */
+/** Satzzeichen am Ende eines Hinweises, auch vor schließenden Anführungszeichen oder Klammern („… laut TOM.“). */
+const SENTENCE_END = /[.!?…:;]["'“”‘’«»)\]]*$/
+
+/**
+ * Bewertung einer Person im Pool; ein Hinweis zum Grund (z. B. aus der TOM-Planung) steht vorn. Er bildet einen eigenen
+ * Satz: Fehlt ihm das Satzzeichen, liefe er sonst ohne Trennung in die Bewertung hinein.
+ */
 function poolAssessment(finding: PoolFinding, locale: Locale): string {
   const t = TEXTS[locale].pool
   const base = finding.transfer ? t.transferAssessment : finding.isInternal ? t.assessment : t.externalAssessment
   const text = finding.objected613a && !finding.transfer ? `${t.objectionAssessment} ${base}` : base
-  return finding.note ? `${finding.note} ${text}` : text
+  const note = finding.note?.trim() ?? ''
+  if (note === '') return text
+  return SENTENCE_END.test(note) ? `${note} ${text}` : `${note}. ${text}`
 }
 
 /** Stand der Person in Pool 2 für den Zustand „nach der Planung“: Zustimmung (sofern nicht offen) und Zielstelle. */
@@ -221,11 +229,40 @@ export function describeFinding(
   newById: NodeIndex,
   locale: Locale = 'de',
 ): FindingText {
-  const text = describeKind(finding, oldById, newById, locale)
+  const kindText = describeKind(finding, oldById, newById, locale)
+  const text = finding.executive ? asExecutive(finding, kindText, locale) : kindText
   const person = finding.kind === 'ZUGANG_99' ? '' : findingPerson(finding)
   if (!person) return text
   const { withPerson } = TEXTS[locale]
   return { ...text, badge: withPerson(person, text.badge), reason: withPerson(person, text.reason) }
+}
+
+/**
+ * Leitende Angestellte (§ 5 Abs. 3 BetrVG): Statt der Zustimmung nach § 99 BetrVG gilt die Mitteilung nach § 105 BetrVG; ein
+ * Wegfall ist keine Verbleibsanfrage. Wechselt die Person nur auf eine andere Stelle oder geht sie über (§ 613a BGB), bleibt
+ * die Einordnung des Befunds bestehen.
+ */
+function asExecutive(finding: DiffFinding, text: FindingText, locale: Locale): FindingText {
+  const t = TEXTS[locale].executive
+  const measure = t.measure(text.measure)
+  switch (finding.kind) {
+    case 'VERSETZUNG_99':
+    case 'ZUGANG_99':
+    case 'HOEHERGRUPPIERUNG':
+    case 'RUECKGRUPPIERUNG':
+    case 'EINGRUPPIERUNG':
+      return { ...text, measure, badge: t.badge(text.measure), assessment: t.assessment }
+    case 'WEGFALL':
+      return finding.movedToNodeId || finding.remainsOnNodeId
+        ? { ...text, measure }
+        : { ...text, measure, assessment: t.departureAssessment }
+    case 'VERBLEIB_POOL':
+      return finding.transfer ? { ...text, measure } : { ...text, measure, assessment: t.departureAssessment }
+    case 'STELLENAENDERUNG':
+      return { ...text, measure, assessment: t.changeAssessment }
+    default:
+      return text
+  }
 }
 
 function describeKind(finding: DiffFinding, oldById: NodeIndex, newById: NodeIndex, locale: Locale): FindingText {
@@ -249,6 +286,17 @@ function describeKind(finding: DiffFinding, oldById: NodeIndex, newById: NodeInd
           reason.push(change.reason(finding.fromNodeId ?? t.states.unknown))
           before.push(change.position(from ? nodeLabel(from, locale) : (finding.fromNodeId ?? t.states.unknown)))
           after.push(change.position(to ? nodeLabel(to, locale) : finding.nodeId))
+        } else if (transferReason === 'PERSONALUNION') {
+          // Die Person bleibt auf ihrer Stelle (im SOLL) und hat diese Stelle zusätzlich inne.
+          const union = transfer.personalUnion
+          const mainId = finding.concurrentNodeId ?? t.states.unknown
+          const main = finding.concurrentNodeId ? newById.get(finding.concurrentNodeId) : undefined
+          const to = newById.get(finding.nodeId)
+          const mainLabel = main ? nodeLabel(main, locale) : mainId
+          badge.push(union.badge(mainId))
+          reason.push(union.reason(mainId))
+          before.push(union.position(mainLabel))
+          after.push(union.positions(mainLabel, to ? nodeLabel(to, locale) : finding.nodeId))
         } else if (transferReason === 'MANAGER_WECHSEL') {
           const change = transfer.managerChange
           badge.push(finding.newManagerId ? change.badge(finding.newManagerId) : change.badgeNone)
@@ -269,13 +317,29 @@ function describeKind(finding: DiffFinding, oldById: NodeIndex, newById: NodeInd
           after.push(change.location(formatLocation(finding.newLocation, locale)))
         }
       }
+      // Eine neue Person auf derselben Stelle der Führungskraft ist kein eigener Anlass, gehört aber zum Gesamtbild.
+      if (finding.leaderChanged) {
+        badge.push(transfer.leaderChange.badge)
+        reason.push(transfer.leaderChange.reason)
+        before.push(transfer.managerChange.manager(managerLabel(finding.oldManagerId, oldById, locale)))
+        after.push(transfer.managerChange.manager(managerLabel(finding.newManagerId, newById, locale)))
+      }
+      const assessment = finding.reasons.includes('PERSONALUNION')
+        ? transfer.personalUnion.assessment
+        : finding.reasons.includes('STELLEN_WECHSEL')
+          ? transfer.positionAssessment
+          : transfer.assessment
+      const notes = [
+        finding.byName ? transfer.personalUnion.byName : '',
+        finding.gradeUnknown ? (finding.intoLeadership ? transfer.gradingLeadership : transfer.gradingUnknown) : '',
+      ].filter(Boolean)
       return {
         measure: transfer.measure,
         badge: transfer.badge(badge.join(' · ')),
         reason: reason.join(' + '),
         before: before.join(t.stateSeparator),
         after: after.join(t.stateSeparator),
-        assessment: finding.reasons.includes('STELLEN_WECHSEL') ? transfer.positionAssessment : transfer.assessment,
+        assessment: [assessment, ...notes].join(' '),
       }
     }
 
@@ -283,6 +347,18 @@ function describeKind(finding: DiffFinding, oldById: NodeIndex, newById: NodeInd
     case 'RUECKGRUPPIERUNG':
     case 'EINGRUPPIERUNG': {
       const regrade = t.regrade
+      // Ohne Grades auf beiden Seiten: Die Ein-/Umgruppierung beim Wechsel in eine Leitungsfunktion ist noch offen.
+      if (finding.kind === 'EINGRUPPIERUNG' && finding.oldGrade === null && finding.newGrade === null) {
+        const pending = regrade.pending
+        return {
+          measure: regrade.measures.EINGRUPPIERUNG,
+          badge: pending.badge,
+          reason: pending.reason,
+          before: formatGrade(null, locale),
+          after: pending.after,
+          assessment: pending.assessment,
+        }
+      }
       return {
         measure: regrade.measures[finding.kind],
         badge: regrade.badge(
@@ -332,9 +408,11 @@ function describeKind(finding: DiffFinding, oldById: NodeIndex, newById: NodeInd
           badge: freed.badge,
           reason: finding.movedToNodeId
             ? freed.reasonMoved(finding.previousPersonName, finding.movedToNodeId)
-            : finding.personInPool
-              ? freed.reasonPool(finding.previousPersonName)
-              : freed.reasonEnds(finding.previousPersonName),
+            : finding.remainsOnNodeId
+              ? freed.reasonRemains(finding.previousPersonName, finding.remainsOnNodeId)
+              : finding.personInPool
+                ? freed.reasonPool(finding.previousPersonName)
+                : freed.reasonEnds(finding.previousPersonName),
           before: t.states.filledBy(finding.previousPersonName),
           after: t.states.vacant,
           assessment: vacancy.assessment,
@@ -412,6 +490,18 @@ function describeKind(finding: DiffFinding, oldById: NodeIndex, newById: NodeInd
 
     case 'WEGFALL': {
       const departure = t.departure
+      if (finding.remainsOnNodeId) {
+        // Ende einer Personalunion: Die Person gibt diese Stelle ab und bleibt auf einer anderen.
+        const union = departure.unionEnds
+        return {
+          measure: finding.positionRemoved ? departure.measurePosition : departure.measureAssignment,
+          badge: union.badge(finding.remainsOnNodeId),
+          reason: union.reason(finding.remainsOnNodeId),
+          before: t.states.filledBy(finding.personName),
+          after: finding.positionRemoved ? t.states.gone : t.states.leftPosition,
+          assessment: finding.byName ? `${union.assessment} ${union.byName}` : union.assessment,
+        }
+      }
       if (finding.movedToNodeId) {
         return {
           measure: departure.measurePosition,
@@ -455,31 +545,47 @@ function describeKind(finding: DiffFinding, oldById: NodeIndex, newById: NodeInd
       const statusChanged = finding.oldIsInternal !== finding.newIsInternal
       const { oldFte, newFte } = finding
       const fteChanged = oldFte !== undefined && newFte !== undefined
+      const leaderChanged = finding.leaderChanged === true
+      // Die Stelle der Führungskraft ist dieselbe; vorher und nachher steht dort eine andere Person.
+      const managerId = newById.get(finding.nodeId)?.managerId ?? oldById.get(finding.nodeId)?.managerId ?? null
       const statusLabel = (isInternal: boolean) => (isInternal ? change.status.internal : change.status.external)
-      const join = (title: string, status: string, fte: string, separator: string) =>
-        [titleChanged ? title : '', statusChanged ? status : '', fteChanged ? fte : ''].filter(Boolean).join(separator)
+      const join = (title: string, status: string, fte: string, leader: string, separator: string) =>
+        [titleChanged ? title : '', statusChanged ? status : '', fteChanged ? fte : '', leaderChanged ? leader : '']
+          .filter(Boolean)
+          .join(separator)
+      const only = (aspect: boolean) =>
+        aspect && [titleChanged, statusChanged, fteChanged, leaderChanged].filter(Boolean).length === 1
       return {
-        measure: fteChanged && !titleChanged && !statusChanged ? change.measureShare : change.measure,
+        measure: only(fteChanged) ? change.measureShare : only(leaderChanged) ? change.measureLeader : change.measure,
         badge: join(
           change.badgeRole,
           change.badgeStatus(statusLabel(finding.oldIsInternal), statusLabel(finding.newIsInternal)),
           change.badgeWorkingTime(formatPercentText(oldFte ?? 1, locale), formatPercentText(newFte ?? 1, locale)),
+          change.badgeLeader,
           ' · ',
         ),
-        reason: join(change.reasonRole, change.reasonStatus, change.reasonWorkingTime, ' + '),
+        reason: join(change.reasonRole, change.reasonStatus, change.reasonWorkingTime, change.reasonLeader, ' + '),
         before: join(
           change.role(finding.oldTitle || t.labels.untitled),
           change.statusState(statusLabel(finding.oldIsInternal)),
           change.workingTime(formatShare(oldFte ?? 1, locale)),
+          change.leader(managerLabel(managerId, oldById, locale)),
           t.stateSeparator,
         ),
         after: join(
           change.role(finding.newTitle || t.labels.untitled),
           change.statusState(statusLabel(finding.newIsInternal)),
           change.workingTime(formatShare(newFte ?? 1, locale)),
+          change.leader(managerLabel(managerId, newById, locale)),
           t.stateSeparator,
         ),
-        assessment: join(change.assessmentRole, change.assessmentStatus, change.assessmentWorkingTime, ' '),
+        assessment: join(
+          change.assessmentRole,
+          change.assessmentStatus,
+          change.assessmentWorkingTime,
+          change.assessmentLeader,
+          ' ',
+        ),
       }
     }
 
@@ -537,7 +643,8 @@ function describeMeasures(findings: readonly DiffFinding[], nodeId: string, loca
   const t = TEXTS[locale].toast
   const measures: string[] = []
   for (const finding of findings) {
-    if (finding.nodeId !== nodeId) continue
+    // Leitende Angestellte (§ 5 Abs. 3 BetrVG): keine zustimmungspflichtige Maßnahme, sondern Mitteilung nach § 105 BetrVG.
+    if (finding.nodeId !== nodeId || finding.executive) continue
     switch (finding.kind) {
       case 'VERSETZUNG_99':
       case 'ZUGANG_99':

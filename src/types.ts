@@ -53,6 +53,13 @@ export interface EmployeeNode {
    */
   structureRole?: StructureRole
   /**
+   * Stelle einer/eines leitenden Angestellten (§ 5 Abs. 3 BetrVG); optional, nur gesetzt, wenn zutreffend. Für Maßnahmen auf
+   * dieser Stelle gilt statt der Zustimmung nach § 99 BetrVG die Mitteilung nach § 105 BetrVG; ihre Vakanz begründet keine
+   * Ausschreibung nach § 93 BetrVG und der Wegfall keine Verbleibsanfrage. Ob der Status vorliegt, richtet sich nach
+   * Arbeitsvertrag und tatsächlicher Stellung (§ 5 Abs. 3 Satz 2 BetrVG), nicht nach der Bezeichnung.
+   */
+  isExecutive?: boolean
+  /**
    * Stellenanteil in FTE (0,1 bis 1,0); optional. Fehlt er, gilt 1,0 (Vollzeit). Nur ein von 1,0 abweichender Wert wird
    * gespeichert, siehe utils/fte.ts. Bei einer einzelnen Besetzung ist er der Arbeitszeitanteil der Person und – ohne
    * `positionCapacity` – zugleich die Kapazität der Stelle; bei einer Vakanz ist er die Kapazität; bei mehreren
@@ -143,13 +150,28 @@ export interface PoolPerson {
   suggestedTargetId?: string
 }
 
-export type TransferReason = 'MANAGER_WECHSEL' | 'ABTEILUNGS_WECHSEL' | 'STANDORT_WECHSEL' | 'STELLEN_WECHSEL'
+/**
+ * Anlass einer Versetzung. MANAGER_WECHSEL: andere Stelle der Führungskraft mit einer anderen Führungsperson (dieselbe Person
+ * in einer neuen Rolle ist kein Führungswechsel). PERSONALUNION: Die Person übernimmt die Stelle zusätzlich und bleibt auf
+ * ihrer bisherigen Stelle (`concurrentNodeId`) – keine Einstellung.
+ */
+export type TransferReason =
+  | 'MANAGER_WECHSEL'
+  | 'ABTEILUNGS_WECHSEL'
+  | 'STANDORT_WECHSEL'
+  | 'STELLEN_WECHSEL'
+  | 'PERSONALUNION'
 
 interface FindingBase {
   /** ID der betroffenen Stelle */
   nodeId: string
   /** Alter oder neuer Standort liegt in der Zuständigkeit des Betriebsrats */
   brRelevant: boolean
+  /**
+   * Betrifft eine/n leitende/n Angestellte/n (§ 5 Abs. 3 BetrVG), siehe EmployeeNode.isExecutive: keine Zustimmung nach
+   * § 99 BetrVG, sondern Mitteilung nach § 105 BetrVG, und keine Verbleibsanfrage. Nur gesetzt, wenn zutreffend.
+   */
+  executive?: true
 }
 
 /** Indiz für eine Versetzung (§ 95 Abs. 3, § 99 BetrVG) */
@@ -160,6 +182,19 @@ export interface TransferFinding extends FindingBase {
   personName?: string
   /** Stelle der Person im IST, wenn sie auf eine andere Stelle wechselt (Grund STELLEN_WECHSEL); `nodeId` ist die neue Stelle */
   fromNodeId?: string
+  /** Bei PERSONALUNION: Stelle im SOLL, auf der die Person weiterhin steht; `nodeId` ist die zusätzliche Stelle */
+  concurrentNodeId?: string
+  /** Bei PERSONALUNION ohne Personalnummer: nur anhand des Namens als dieselbe Person erkannt */
+  byName?: true
+  /**
+   * Die Stelle der Führungskraft bleibt, aber eine andere Person führt sie (z. B. Nachbesetzung). Für sich keine Versetzung,
+   * nur Teil des Gesamtbilds; nur gesetzt, wenn zutreffend.
+   */
+  leaderChanged?: true
+  /** Bei STELLEN_WECHSEL bzw. PERSONALUNION: Für die bisherige und die neue Stelle ist keine Eingruppierung erfasst */
+  gradeUnknown?: true
+  /** Bei STELLEN_WECHSEL bzw. PERSONALUNION: Die neue Stelle führt, keine bisherige Stelle der Person hat geführt */
+  intoLeadership?: true
   oldManagerId: string | null
   newManagerId: string | null
   oldDepartment: string
@@ -168,13 +203,21 @@ export interface TransferFinding extends FindingBase {
   newLocation: string
 }
 
-/** Ein-/Umgruppierung (§ 99 BetrVG); EINGRUPPIERUNG = Richtung nicht bestimmbar */
+/**
+ * Ein-/Umgruppierung (§ 99 BetrVG); EINGRUPPIERUNG = Richtung nicht bestimmbar. Ohne Grades auf beiden Seiten
+ * (`oldGrade` und `newGrade` null) ist es die offene Ein-/Umgruppierung beim Wechsel in eine Leitungsfunktion.
+ */
 export interface RegradeFinding extends FindingBase {
   kind: 'HOEHERGRUPPIERUNG' | 'RUECKGRUPPIERUNG' | 'EINGRUPPIERUNG'
   /** Betroffene Person; nur gesetzt, wenn sich mehrere Personen die Stelle teilen (n:1) */
   personName?: string
   oldGrade: number | null
   newGrade: number | null
+  /**
+   * Wechsel in eine Leitungsfunktion: Die Stelle im SOLL führt (unterstellte Stellen oder Leitungsrolle), keine Stelle der
+   * Person im IST hat geführt – beim Stellenwechsel, bei Personalunion oder auf derselben Stelle
+   */
+  intoLeadership?: true
 }
 
 /** Unbesetzte Stelle oder freie Teilkapazität – interne Ausschreibung prüfen (§ 93 BetrVG) */
@@ -192,6 +235,8 @@ export interface VacancyFinding extends FindingBase {
   openFte?: number
   /** Stelle im SOLL, auf die die bisherige Besetzung wechselt (nur bei FREI_GEWORDEN) */
   movedToNodeId?: string
+  /** Die bisherige Besetzung bleibt im SOLL auf dieser anderen Stelle, die Personalunion endet (nur bei FREI_GEWORDEN) */
+  remainsOnNodeId?: string
   /** Die bisherige Besetzung liegt im Mitarbeiter-Pool (nur bei FREI_GEWORDEN), siehe PoolFinding */
   personInPool?: boolean
 }
@@ -227,6 +272,13 @@ export interface DepartureFinding extends FindingBase {
   personIsInternal?: boolean
   /** Stelle im SOLL, auf der die bisherige Besetzung künftig geführt wird (Stelle entfällt, Person wechselt) */
   movedToNodeId?: string
+  /**
+   * Ende einer Personalunion: Die bisherige Besetzung bleibt im SOLL auf dieser anderen Stelle, die sie schon im IST
+   * innehatte. Keine Verbleibsanfrage.
+   */
+  remainsOnNodeId?: string
+  /** Bei `remainsOnNodeId` ohne Personalnummer: nur anhand des Namens als dieselbe Person erkannt */
+  byName?: true
   /**
    * Die bisherige Besetzung liegt im Mitarbeiter-Pool: Die Verbleibsanfrage steht dort (PoolFinding) und wird nicht
    * zusätzlich gezählt.
@@ -278,7 +330,8 @@ export interface ExternalStaffFinding extends FindingBase {
 }
 
 /**
- * Geänderte Stellenbezeichnung, geänderter Status intern/extern oder geänderter Arbeitszeitanteil bei gleicher Person
+ * Geänderte Stellenbezeichnung, geänderter Status intern/extern, geänderter Arbeitszeitanteil oder eine neue Person auf der
+ * Stelle der Führungskraft – jeweils bei gleicher Person und gleicher Stelle
  */
 export interface PositionChangeFinding extends FindingBase {
   kind: 'STELLENAENDERUNG'
@@ -291,6 +344,11 @@ export interface PositionChangeFinding extends FindingBase {
   /** Arbeitszeitanteil der Person im IST und im SOLL in FTE; nur gesetzt, wenn er sich ändert */
   oldFte?: number
   newFte?: number
+  /**
+   * Die Stelle der Führungskraft bleibt, aber eine andere Person führt sie (z. B. Nachbesetzung): für sich keine
+   * Versetzung (§ 95 Abs. 3 BetrVG); nur gesetzt, wenn zutreffend
+   */
+  leaderChanged?: true
 }
 
 export type DiffFinding =

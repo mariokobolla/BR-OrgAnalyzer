@@ -130,7 +130,7 @@ describe('SummaryBar', () => {
       expect(chips()).toEqual([
         '§ 99 Versetzungen: 1',
         'Höhergruppierungen: 1',
-        'Neue / unbesetzte Stellen (§ 93): 1',
+        'Neue oder geänderte Vakanzen (§ 93): 1',
         'Führungsspannen über 8: 0',
         'Bank-Governance: 0 Hinweise',
       ])
@@ -147,7 +147,7 @@ describe('SummaryBar', () => {
         'Regelungsabrede-Konflikt (OBS Saarbrücken): 2',
         '§ 99 Versetzungen: 1',
         'Höhergruppierungen: 1',
-        'Neue / unbesetzte Stellen (§ 93): 1',
+        'Neue oder geänderte Vakanzen (§ 93): 1',
         'Führungsspannen über 8: 0',
         'Pool 1 (Verbleib ungeklärt): 1',
         'Weiterbeschäftigung prüfen: 1 in Pool 1 · 1 Vakanz',
@@ -177,6 +177,21 @@ describe('SummaryBar', () => {
       expect(chipAt(4).title).toBe(`${continuedFor('de').text} Details in Pool 1 unter dem SOLL-Baum.`)
       expect(chipAt(5).title).toContain('0 Warnungen, 1 Hinweis.')
     })
+
+    it('zählt Maßnahmen für leitende Angestellte als Mitteilung nach § 105 und nicht bei den Zählern nach § 99', () => {
+      // Delta (P004) ist leitende Angestellte und wechselt die Führungskraft.
+      const executive = (tree: OrgTree) => updateNode(tree, 'P004', { isExecutive: true })
+      show({ diff: analyzeDiff(executive(IST), executive(SOLL)) })
+
+      expect(chips()).toEqual([
+        '§ 99 Versetzungen: 0',
+        'Höhergruppierungen: 1',
+        'Neue oder geänderte Vakanzen (§ 93): 1',
+        'Führungsspannen über 8: 0',
+        '§ 105 Mitteilungen (leitende Angestellte): 1',
+        'Bank-Governance: 0 Hinweise',
+      ])
+    })
   })
 
   describe.each([
@@ -188,7 +203,7 @@ describe('SummaryBar', () => {
         'Group agreement conflict (Regelungsabrede, OBS Saarbrücken): 2',
         '§ 99 transfers: 1',
         'Higher gradings: 1',
-        'New / vacant positions (§ 93): 1',
+        'New or changed vacancies (§ 93): 1',
         'Spans of control over 8: 0',
         'Pool 1 (retention unresolved): 1',
         'Check continued employment: 1 in Pool 1 · 1 vacancy',
@@ -214,7 +229,7 @@ describe('SummaryBar', () => {
         'Conflit avec l’accord de groupe (Regelungsabrede, OBS Sarrebruck)\u00A0: 2',
         'Mutations § 99\u00A0: 1',
         'Reclassements à la hausse\u00A0: 1',
-        'Postes nouveaux / vacants (§ 93)\u00A0: 1',
+        'Vacances nouvelles ou modifiées (§ 93)\u00A0: 1',
         'Périmètres d’encadrement de plus de 8\u00A0: 0',
         'Pool 1 (maintien non résolu)\u00A0: 1',
         'Vérifier le maintien dans l’emploi\u00A0: 1 dans le Pool 1 · 1 vacance',

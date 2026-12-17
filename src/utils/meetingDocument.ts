@@ -23,6 +23,7 @@ import {
   countStaffReduction,
   displayName,
   groupFindingsByNode,
+  isConsentFinding,
   isStaffReduction,
   isVacant,
   type ContinuedEmployment,
@@ -227,6 +228,11 @@ export interface MeetingDocument {
   vacancies: VacancyRow[]
   spans: SpanRow[]
   hints: Hint[]
+  /**
+   * Maßnahmen, die leitende Angestellte (§ 5 Abs. 3 BetrVG) betreffen, im Zuständigkeitsbereich des Betriebsrats: keine
+   * Zustimmung nach § 99 BetrVG und keine Verbleibsanfrage, sondern Mitteilung nach § 105 BetrVG. Steht in Abschnitt 5.
+   */
+  executive: Hint[]
   outside: Hint[]
   /**
    * Pool 1 (ohne Stelle, Verbleib ungeklärt beim Alt-Arbeitgeber) im Zuständigkeitsbereich des Betriebsrats, auch mit
@@ -399,6 +405,9 @@ export const CASE_FIELDS = {
   voteBlank: 'Ja ___ · Nein ___ · Enthaltung ___',
 } as const
 
+/** Überschrift der Mitteilungen nach § 105 BetrVG in Abschnitt 5; benennt auch die Zeile der Management Summary. */
+export const EXECUTIVE_TITLE = 'Leitende Angestellte – Mitteilung nach § 105 BetrVG'
+
 export const DOCUMENT_TEXT = {
   summaryIntro: 'Automatisch ermittelt aus dem Vergleich der IST- mit der SOLL-Organisation.',
   consentEmpty: 'Im Zuständigkeitsbereich des Betriebsrats wurden keine zustimmungspflichtigen Maßnahmen erkannt.',
@@ -406,7 +415,13 @@ export const DOCUMENT_TEXT = {
   consentDeadline:
     'Eine Zustimmungsverweigerung muss dem Arbeitgeber innerhalb einer Woche nach Unterrichtung schriftlich und ' +
     'unter Angabe von Gründen mitgeteilt werden, sonst gilt die Zustimmung als erteilt (§ 99 Abs. 3 BetrVG).',
-  vacanciesEmpty: 'Im Zuständigkeitsbereich des Betriebsrats wurden keine neuen oder unbesetzten Stellen erkannt.',
+  // Abschnitt 3 führt nur Vakanzen, die die Planung schafft oder ändert: Neu besetzte Stellen stehen bei den
+  // Einzelmaßnahmen, unveränderte Vakanzen zählen nur beim Hinweis zur Weiterbeschäftigung.
+  vacanciesEmpty:
+    'Im Zuständigkeitsbereich des Betriebsrats wurden keine neuen oder geänderten Vakanzen erkannt; Vakanzen, die ' +
+    'unverändert aus dem IST fortbestehen, zählen hier nicht. Stellen, die mit der Planung neu besetzt werden (auch neu ' +
+    'geschaffene), stehen bei den zustimmungspflichtigen Einzelmaßnahmen (§ 99 BetrVG); dort ist mitzuprüfen, ob sie ' +
+    'intern ausgeschrieben wurden.',
   vacanciesIntro:
     'Der Betriebsrat kann verlangen, dass zu besetzende Arbeitsplätze vor ihrer Besetzung innerhalb des Betriebs ' +
     'ausgeschrieben werden (§ 93 BetrVG). Unterbleibt eine erforderliche Ausschreibung, kann er die Zustimmung zur ' +
@@ -417,6 +432,13 @@ export const DOCUMENT_TEXT = {
     '(Unterrichtungs- und Beratungsrechte, §§ 90, 92 BetrVG).',
   hintsEmpty: 'Keine weiteren Prüfhinweise im Zuständigkeitsbereich des Betriebsrats.',
   inquiryCheck: 'Verbleibsanfrage gestellt',
+  executiveTitle: EXECUTIVE_TITLE,
+  executiveIntro:
+    'Personelle Maßnahmen, die leitende Angestellte (§ 5 Abs. 3 BetrVG) betreffen, bedürfen nicht der Zustimmung nach ' +
+    '§ 99 BetrVG und sind keine Verbleibsanfragen; der Arbeitgeber muss sie dem Betriebsrat rechtzeitig mitteilen (§ 105 ' +
+    'BetrVG). Aufgeführt sind Maßnahmen auf Stellen, die im Datenstand als Stellen leitender Angestellter gekennzeichnet ' +
+    'sind. Ob der Status vorliegt, richtet sich nach Arbeitsvertrag und tatsächlicher Stellung (§ 5 Abs. 3 Satz 2 BetrVG); ' +
+    'liegt er nicht vor, gilt § 99 BetrVG.',
   // Beginnt mit dem Titel des Mitarbeiter-Pools, der auch die Zeile der Management Summary benennt.
   poolTitle: `${POOL_TITLE} – Pool 1: offene Verbleibsanfragen (Alt-AG)`,
   poolIntro:
@@ -473,7 +495,8 @@ export const DOCUMENT_TEXT = {
   tomTotal: 'Summe',
   outsideTitle: 'Änderungen außerhalb der BR-Zuständigkeit (nur zur Information)',
   removedTitle: 'Entfallene Stellen:',
-  treeLegend: 'Legende: [+] neu · [~] geändert · [-] entfällt · [INT]/[EXT] intern/extern · [G…] Grade',
+  treeLegend:
+    'Legende: [+] neu · [~] geändert · [-] entfällt · [INT]/[EXT] intern/extern · [LA] leitende Angestellte · [G…] Grade',
   notesHint: 'Hier Notizen und Abstimmungsergebnisse eintragen.',
   disclaimer:
     'Diese Vorlage ist eine automatische Vorprüfung auf Basis der erfassten Organisationsdaten und ersetzt keine ' +
@@ -603,9 +626,12 @@ function collectEntries(
   return { entries, poolFindings }
 }
 
-/** Zustimmungspflichtige Maßnahme (§ 99 BetrVG) im Zuständigkeitsbereich des Betriebsrats: ein Fall in Abschnitt 2. */
+/**
+ * Zustimmungspflichtige Maßnahme (§ 99 BetrVG) im Zuständigkeitsbereich des Betriebsrats: ein Fall in Abschnitt 2. Maßnahmen
+ * für leitende Angestellte (§ 5 Abs. 3 BetrVG) gehören nicht dazu; sie stehen als Mitteilung nach § 105 BetrVG in Abschnitt 5.
+ */
 function isConsentEntry({ finding }: DocumentEntry): boolean {
-  return finding.brRelevant && CONSENT_KINDS.includes(finding.kind)
+  return finding.brRelevant && isConsentFinding(finding)
 }
 
 /** Wortlaut der Gründe einer Verweigerung samt Begründung, z. B. „Nr. 5: Unterbliebene … – Begründung: …“. */
@@ -832,6 +858,8 @@ function summarize(
     vacancies: number
     spans: number
     hints: number
+    /** Mitteilungen nach § 105 BetrVG (leitende Angestellte) */
+    executive: number
     outside: number
     inquiries: number
     pool: { persons: number; transfers: number; objections: number; continued: ContinuedEmployment | null }
@@ -868,7 +896,7 @@ function summarize(
       value: consent.length === 0 ? 'keine' : `${count(consent.length, 'Fall', 'Fälle')} (${parts.join(', ')})`,
     },
     {
-      label: 'Neue / unbesetzte Stellen (Ausschreibung § 93 BetrVG prüfen)',
+      label: 'Neue oder geänderte Vakanzen (Ausschreibung § 93 BetrVG prüfen)',
       value: amount(amounts.vacancies),
     },
     {
@@ -876,6 +904,10 @@ function summarize(
       value: amount(amounts.spans),
     },
     { label: 'Weitere Prüfhinweise (Wegfall, geänderte Stellen, Fremdpersonal)', value: amount(amounts.hints) },
+    // Nur mit leitenden Angestellten: Vorlagen ohne sie behalten ihre Zeilen.
+    ...(amounts.executive > 0
+      ? [{ label: EXECUTIVE_TITLE, value: `${count(amounts.executive, 'Maßnahme', 'Maßnahmen')} – siehe Abschnitt 5` }]
+      : []),
     // Nur mit Personen im Pool: Wer den Pool nicht nutzt, sieht keine zusätzliche Zeile.
     ...(amounts.pool.persons > 0
       ? [
@@ -925,10 +957,14 @@ function summarize(
 function treeHints(findings: readonly DiffFinding[]): string[] {
   const hints: string[] = []
   for (const finding of findings) {
+    // Leitende Angestellte (§ 5 Abs. 3 BetrVG): Statt der Zustimmung nach § 99 gilt die Mitteilung nach § 105 BetrVG.
+    if (finding.executive && CONSENT_KINDS.includes(finding.kind)) hints.push('MITTEILUNG § 105')
     switch (finding.kind) {
       case 'VERSETZUNG_99':
         if (finding.reasons.includes('STELLEN_WECHSEL')) hints.push(`STELLENWECHSEL VON ${finding.fromNodeId ?? '?'}`)
+        if (finding.reasons.includes('PERSONALUNION')) hints.push(`PERSONALUNION MIT ${finding.concurrentNodeId ?? '?'}`)
         if (finding.reasons.includes('MANAGER_WECHSEL')) hints.push('NEUE FÜHRUNGSKRAFT')
+        if (finding.leaderChanged) hints.push('NEUE FÜHRUNGSPERSON')
         if (finding.reasons.includes('ABTEILUNGS_WECHSEL')) hints.push('NEUE ABTEILUNG')
         if (finding.reasons.includes('STANDORT_WECHSEL')) hints.push('NEUER STANDORT')
         break
@@ -939,23 +975,29 @@ function treeHints(findings: readonly DiffFinding[]): string[] {
         hints.push(`RÜCKGRUPPIERUNG G${finding.oldGrade}→G${finding.newGrade}`)
         break
       case 'EINGRUPPIERUNG':
-        hints.push('EINGRUPPIERUNG GEÄNDERT')
+        hints.push(finding.oldGrade === null && finding.newGrade === null ? 'EIN-/UMGRUPPIERUNG OFFEN' : 'EINGRUPPIERUNG GEÄNDERT')
         break
       case 'NEUE_STELLE_93':
         hints.push('AUSSCHREIBUNG § 93 PRÜFEN')
         break
       case 'ZUGANG_99':
-        hints.push('ZUGANG § 99')
+        if (!finding.executive) hints.push('ZUGANG § 99')
         break
       case 'WEGFALL':
-        hints.push('BISHERIGE BESETZUNG ENTFÄLLT')
+        hints.push(finding.remainsOnNodeId ? `PERSONALUNION ENDET, BLEIBT AUF ${finding.remainsOnNodeId}` : 'BISHERIGE BESETZUNG ENTFÄLLT')
         break
       case 'FREMDPERSONAL_92':
         hints.push('FREMDPERSONAL § 92')
         break
-      case 'STELLENAENDERUNG':
-        hints.push('STELLE GEÄNDERT')
+      case 'STELLENAENDERUNG': {
+        const otherChange =
+          finding.oldTitle !== finding.newTitle ||
+          finding.oldIsInternal !== finding.newIsInternal ||
+          finding.oldFte !== undefined
+        if (otherChange) hints.push('STELLE GEÄNDERT')
+        if (finding.leaderChanged) hints.push('NEUE FÜHRUNGSPERSON')
         break
+      }
       case 'FUEHRUNGSSPANNE':
         hints.push(`FÜHRUNGSSPANNE ${finding.directReports}`)
         break
@@ -981,7 +1023,8 @@ function occupationText(node: EmployeeNode): string {
 }
 
 function treeLine(node: EmployeeNode, marker: string, hints: string[]): string {
-  const tags = `[${node.location}][${node.isInternal ? 'INT' : 'EXT'}]${node.grade === null ? '' : `[G${node.grade}]`}`
+  const executive = node.isExecutive ? '[LA]' : ''
+  const tags = `[${node.location}][${node.isInternal ? 'INT' : 'EXT'}]${executive}${node.grade === null ? '' : `[G${node.grade}]`}`
   const text = `${marker}${node.id} ${tags} ${node.title || 'ohne Bezeichnung'} – ${occupationText(node)}`
   const line = hints.length > 0 ? `${text} (${hints.join(', ')})` : text
   return line.replace(/\s*\r?\n\s*/g, ' ').replace(/`/g, "'")
@@ -1027,19 +1070,28 @@ export function buildMeetingDocument(
   const vacancies = relevant.filter((entry) => entry.finding.kind === 'NEUE_STELLE_93')
   const hints = relevant.filter(
     (entry) =>
-      entry.finding.kind === 'WEGFALL' ||
-      entry.finding.kind === 'STELLENAENDERUNG' ||
-      entry.finding.kind === 'FREMDPERSONAL_92',
+      entry.finding.executive !== true &&
+      (entry.finding.kind === 'WEGFALL' ||
+        entry.finding.kind === 'STELLENAENDERUNG' ||
+        entry.finding.kind === 'FREMDPERSONAL_92'),
   )
   const outside = [
     ...entries.filter((entry) => !entry.finding.brRelevant).map((entry) => toHint(entry, oldById)),
     ...poolFindings.filter((finding) => !finding.brRelevant).map((finding) => poolToHint(finding, oldById, newById)),
   ]
+  // Leitende Angestellte (§ 5 Abs. 3 BetrVG): Mitteilung nach § 105 BetrVG – weder ein Fall nach § 99 noch eine
+  // Verbleibsanfrage; auch eine Person im Pool steht deshalb hier und nicht im Pool.
+  const executive = [
+    ...relevant.filter((entry) => entry.finding.executive === true).map((entry) => toHint(entry, oldById)),
+    ...poolFindings
+      .filter((finding) => finding.brRelevant && finding.executive === true)
+      .map((finding) => poolToHint(finding, oldById, newById)),
+  ]
   const pool = poolFindings
-    .filter((finding) => finding.brRelevant && finding.transfer !== true)
+    .filter((finding) => finding.brRelevant && finding.transfer !== true && finding.executive !== true)
     .map((finding) => poolToHint(finding, oldById, newById))
   const transferPool = poolFindings
-    .filter((finding) => finding.brRelevant && finding.transfer === true)
+    .filter((finding) => finding.brRelevant && finding.transfer === true && finding.executive !== true)
     .map((finding) => poolToHint(finding, oldById, newById))
   const continuedEmployment = checkContinuedEmployment(diff.findings, newTree)
   const governance = checkGovernance(oldTree, newTree).filter((finding) => finding.brRelevant)
@@ -1083,6 +1135,7 @@ export function buildMeetingDocument(
       vacancies: vacancies.length,
       spans: spans.length,
       hints: hints.length,
+      executive: executive.length,
       outside: outside.length,
       inquiries: countStaffReduction(diff.findings, oldTree),
       pool: {
@@ -1109,6 +1162,7 @@ export function buildMeetingDocument(
     })),
     spans,
     hints: hints.map((entry) => toHint(entry, oldById)),
+    executive,
     outside,
     pool,
     transferPool,

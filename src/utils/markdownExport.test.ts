@@ -126,6 +126,32 @@ describe('exportToMeetingMarkdown', () => {
     expect(markdown).toContain('- P006 Hugo (Analyst), PAR – Versetzung (')
   })
 
+  it('führt Maßnahmen für leitende Angestellte als Mitteilung nach § 105 in Abschnitt 5 statt als Fall nach § 99', () => {
+    // David (P004) ist leitender Angestellter und wechselt wie im Beispiel die Führungskraft.
+    const ist = updateNode(IST, 'P004', { isExecutive: true })
+    const soll = updateNode(buildSoll(), 'P004', { isExecutive: true })
+    const markdown = exportMarkdown(ist, soll)
+
+    expect(markdown).toContain('- **Zustimmungspflichtige Maßnahmen (§ 99 BetrVG):** 1 Fall (1 Höhergruppierung)')
+    expect(markdown).toContain('- **Leitende Angestellte – Mitteilung nach § 105 BetrVG:** 1 Maßnahme – siehe Abschnitt 5')
+    expect(markdown).not.toContain('**P004** David, Referent')
+    expect(markdown).toContain(
+      `### ${DOCUMENT_TEXT.executiveTitle}\n\n${DOCUMENT_TEXT.executiveIntro}\n\n` +
+        '- **P004 David (Referent)** – Versetzung (leitende Angestellte, § 105 BetrVG) (Führungskraft: P001 Anna',
+    )
+    expect(markdown).toContain(
+      '│  ├─ [~] P004 [FRA][INT][LA][G10] Referent – David (MITTEILUNG § 105, NEUE FÜHRUNGSKRAFT, NEUE ABTEILUNG)',
+    )
+
+    // Die Kennzeichnung steht im Frontmatter und übersteht das erneute Öffnen.
+    expect(markdown.match(/leitend: true/g)).toHaveLength(2)
+    const imported = importFromMeetingMarkdown(markdown)
+    expect(imported.ist).toEqual(ist)
+    expect(imported.soll).toEqual(soll)
+    expect(exportMarkdown(IST, buildSoll())).not.toContain('leitend: true')
+    expect(exportMarkdown(IST, buildSoll())).not.toContain(DOCUMENT_TEXT.executiveTitle)
+  })
+
   it('weist neue vakante Stellen für die Ausschreibung nach § 93 aus', () => {
     expect(exportMarkdown(IST, buildSoll())).toContain(
       '| 1 | **P007** Sachbearbeiter/in Reporting (vakant) | FRA | Ordering | P002 Bernd (Head of Ordering) | 9 | ' +
@@ -658,7 +684,7 @@ describe('Zwei Pools, Besetzungsvorschläge und Übergangsmandat in Datei und Be
     const imported = importFromMeetingMarkdown(markdown)
     expect(imported.ist).toEqual([])
     expect(imported.soll).toEqual(soll)
-    expect(markdown).toContain('- **Neue / unbesetzte Stellen (Ausschreibung § 93 BetrVG prüfen):** 1')
+    expect(markdown).toContain('- **Neue oder geänderte Vakanzen (Ausschreibung § 93 BetrVG prüfen):** 1')
     expect(markdown).toContain('ist: []')
   })
 })

@@ -13,6 +13,7 @@ import {
   findPersonPosition,
   groupFindingsByNode,
   isBrLocation,
+  isConsentFinding,
   isKnownLocation,
   isObsLocation,
   isSamePerson,
@@ -455,6 +456,222 @@ P001; Anna; Bereichsleitung; FRA; 14; PWM
     expect(analyzeDiff(ist, moveNode(ist, 'P004', 'P002')).findings).toMatchObject([
       { kind: 'VERSETZUNG_99', nodeId: 'P004', reasons: ['MANAGER_WECHSEL', 'ABTEILUNGS_WECHSEL'] },
     ])
+  })
+})
+
+describe('analyzeDiff: Personalunion, Führungsperson und Eingruppierung beim Wechsel in eine Leitung', () => {
+  /** Ohne Grades und Personalnummern, wie im Organigramm einer Umorganisation oft der Fall */
+  const ORG = tree(`
+P001; Anna; Bereichsleitung; FRA; ; PWM
+  P002; Bernd; Abteilungsleitung Ordering; FRA; ; Ordering
+    P003; Carla; Sachbearbeiterin; FRA
+    P004; David; Sachbearbeiter; FRA
+  P005; Greta; Abteilungsleitung Service; FRA; ; Service
+`)
+  const GROUP_LEAD: NodeAttributes = { name: '', title: 'Gruppenleitung', grade: null, location: 'FRA', department: '', isInternal: true }
+  const findingsIn = (ist: OrgTree, soll: OrgTree, nodeId: string) =>
+    analyzeDiff(ist, soll).findings.filter((finding) => finding.nodeId === nodeId)
+
+  it('wertet eine zusätzliche Stelle in Personalunion als Versetzung statt als Einstellung und den Unterbau nicht als Führungswechsel', () => {
+    // Bernd übernimmt zusätzlich die neue Gruppenleitung P010; Carla und David hängen darunter und behalten ihre Führungsperson.
+    const soll = moveNode(moveNode(addNode(ORG, 'P002', 'P010', { ...GROUP_LEAD, name: 'Bernd' }), 'P003', 'P010'), 'P004', 'P010')
+
+    expect(analyzeDiff(ORG, soll).findings).toEqual([
+      {
+        kind: 'VERSETZUNG_99',
+        nodeId: 'P010',
+        brRelevant: true,
+        reasons: ['PERSONALUNION'],
+        concurrentNodeId: 'P002',
+        byName: true,
+        gradeUnknown: true,
+        oldManagerId: 'P001',
+        newManagerId: 'P002',
+        oldDepartment: 'Ordering',
+        newDepartment: 'Ordering',
+        oldLocation: 'FRA',
+        newLocation: 'FRA',
+      },
+    ])
+  })
+
+  it('meldet das Ende einer Personalunion als Hinweis ohne Verbleibsanfrage', () => {
+    const ist = addNode(ORG, 'P002', 'P010', { ...GROUP_LEAD, name: 'Bernd' })
+
+    const removed = analyzeDiff(ist, removeNode(ist, 'P010')).findings
+    expect(removed).toEqual([
+      {
+        kind: 'WEGFALL',
+        nodeId: 'P010',
+        brRelevant: true,
+        positionRemoved: true,
+        personName: 'Bernd',
+        remainsOnNodeId: 'P002',
+        byName: true,
+      },
+    ])
+    expect(countStaffReduction(removed, ist)).toBe(0)
+
+    const vacated = updateNode(ist, 'P010', { name: '' })
+    expect(findingsIn(ist, vacated, 'P010')).toMatchObject([
+      { kind: 'WEGFALL', positionRemoved: false, personName: 'Bernd', remainsOnNodeId: 'P002', byName: true },
+      { kind: 'NEUE_STELLE_93', origin: 'FREI_GEWORDEN', previousPersonName: 'Bernd', remainsOnNodeId: 'P002' },
+    ])
+    expect(countStaffReduction(analyzeDiff(ist, vacated).findings, ist)).toBe(0)
+  })
+
+  it('erkennt die Personalunion auch, wenn nur die bisherige Stelle die Personalnummer trägt', () => {
+    const ist = updateNode(ORG, 'P002', { personnelNumber: 'b2' })
+
+    expect(findingsIn(ist, addNode(ist, 'P002', 'P010', { ...GROUP_LEAD, name: 'Bernd' }), 'P010')).toMatchObject([
+      { kind: 'VERSETZUNG_99', reasons: ['PERSONALUNION'], concurrentNodeId: 'P002', byName: true },
+    ])
+    // Eine andere Person gleichen Namens mit eigener Personalnummer kommt dagegen hinzu.
+    const namesake = addNode(ist, 'P002', 'P010', { ...GROUP_LEAD, name: 'Bernd', personnelNumber: 'b9' })
+    expect(findingsIn(ist, namesake, 'P010')).toMatchObject([{ kind: 'ZUGANG_99', personName: 'Bernd' }])
+  })
+
+  it('meldet eine neue Person auf derselben Stelle der Führungskraft als Prüfhinweis, nicht als Versetzung', () => {
+    // Nachbesetzung: Dora übernimmt die Abteilungsleitung von Bernd.
+    const soll = updateNode(ORG, 'P002', { name: 'Dora' })
+
+    expect(findingsIn(ORG, soll, 'P003')).toEqual([
+      {
+        kind: 'STELLENAENDERUNG',
+        nodeId: 'P003',
+        brRelevant: true,
+        oldTitle: 'Sachbearbeiterin',
+        newTitle: 'Sachbearbeiterin',
+        oldIsInternal: true,
+        newIsInternal: true,
+        leaderChanged: true,
+      },
+    ])
+    expect(analyzeDiff(ORG, soll).findings.some((finding) => finding.kind === 'VERSETZUNG_99')).toBe(false)
+
+    // Mit einem anderen Anlass gehört die neue Führungsperson zum Gesamtbild der Versetzung.
+    const moved = updateNode(soll, 'P003', { department: 'Ordering Support' })
+    expect(findingsIn(ORG, moved, 'P003')).toMatchObject([
+      { kind: 'VERSETZUNG_99', reasons: ['ABTEILUNGS_WECHSEL'], leaderChanged: true },
+    ])
+    expect(findingsIn(ORG, moved, 'P003')).toHaveLength(1)
+
+    // Wird die Stelle der Führungskraft nur vakant, führt niemand Neues: kein Hinweis beim Team.
+    expect(findingsIn(ORG, updateNode(ORG, 'P002', { name: '' }), 'P003')).toEqual([])
+  })
+
+  it('meldet einen Führungswechsel, wenn eine andere Person auf einer anderen Stelle führt', () => {
+    expect(findingsIn(ORG, moveNode(ORG, 'P003', 'P005'), 'P003')).toMatchObject([
+      { kind: 'VERSETZUNG_99', reasons: ['MANAGER_WECHSEL', 'ABTEILUNGS_WECHSEL'], oldManagerId: 'P002', newManagerId: 'P005' },
+    ])
+  })
+
+  it('meldet beim Wechsel in eine Leitung ohne erfasste Grades die offene Ein-/Umgruppierung als eigene Maßnahme', () => {
+    // Carla wechselt auf die neue Gruppenleitung P010 und führt dort David.
+    const soll = moveNode(addNode(updateNode(ORG, 'P003', { name: '' }), 'P002', 'P010', { ...GROUP_LEAD, name: 'Carla' }), 'P004', 'P010')
+
+    expect(findingsIn(ORG, soll, 'P010')).toEqual([
+      {
+        kind: 'VERSETZUNG_99',
+        nodeId: 'P010',
+        brRelevant: true,
+        reasons: ['STELLEN_WECHSEL'],
+        fromNodeId: 'P003',
+        gradeUnknown: true,
+        intoLeadership: true,
+        oldManagerId: 'P002',
+        newManagerId: 'P002',
+        oldDepartment: 'Ordering',
+        newDepartment: 'Ordering',
+        oldLocation: 'FRA',
+        newLocation: 'FRA',
+      },
+      { kind: 'EINGRUPPIERUNG', nodeId: 'P010', brRelevant: true, oldGrade: null, newGrade: null, intoLeadership: true },
+    ])
+    expect(analyzeDiff(ORG, soll).findings.filter(isConsentFinding).map((finding) => finding.kind)).toContain('EINGRUPPIERUNG')
+
+    // Mit erfassten, gleichen Grades bleibt es bei der Versetzung.
+    const graded = (tree: OrgTree, id: string) => updateNode(tree, id, { grade: 11 })
+    expect(findingsIn(graded(ORG, 'P003'), graded(soll, 'P010'), 'P010').map((finding) => finding.kind)).toEqual(['VERSETZUNG_99'])
+  })
+
+  it('meldet die offene Ein-/Umgruppierung auch, wenn die Person auf ihrer Stelle eine Leitung übernimmt', () => {
+    const soll = addNode(ORG, 'P003', 'P011', { ...GROUP_LEAD, name: 'Emil', title: 'Sachbearbeiter' })
+
+    expect(findingsIn(ORG, soll, 'P003')).toEqual([
+      { kind: 'EINGRUPPIERUNG', nodeId: 'P003', brRelevant: true, oldGrade: null, newGrade: null, intoLeadership: true },
+    ])
+    // Wer schon führt, übernimmt keine neue Leitung.
+    expect(findingsIn(ORG, addNode(ORG, 'P002', 'P011', { ...GROUP_LEAD, name: 'Emil' }), 'P002')).toEqual([])
+  })
+})
+
+describe('analyzeDiff: leitende Angestellte (§ 5 Abs. 3, § 105 BetrVG)', () => {
+  const ORG = updateNode(
+    tree(`
+P001; Anna; Bereichsleitung; FRA; ; PWM
+  P002; Bernd; Abteilungsleitung; FRA; ; Ordering
+    P003; Carla; Sachbearbeiterin; FRA
+  P004; N.N.; Referent; FRA
+`),
+    'P002',
+    { isExecutive: true },
+  )
+
+  it('meldet Maßnahmen als Mitteilung nach § 105 statt als Zustimmungsfall nach § 99', () => {
+    // Nachbesetzung der Stelle: Dora folgt auf Bernd.
+    const { findings } = analyzeDiff(ORG, updateNode(ORG, 'P002', { name: 'Dora' }))
+
+    expect(findings.filter((finding) => finding.nodeId === 'P002')).toMatchObject([
+      { kind: 'WEGFALL', personName: 'Bernd', executive: true },
+      { kind: 'ZUGANG_99', personName: 'Dora', executive: true },
+    ])
+    expect(findings.filter(isConsentFinding)).toEqual([])
+    expect(countStaffReduction(findings, ORG)).toBe(0)
+  })
+
+  it('verlangt für die Stelle keine Ausschreibung nach § 93 und stellt beim Weggang keine Verbleibsanfrage', () => {
+    const { findings } = analyzeDiff(ORG, updateNode(ORG, 'P002', { name: '' }))
+
+    expect(findings).toEqual([
+      { kind: 'WEGFALL', nodeId: 'P002', brRelevant: true, executive: true, positionRemoved: false, personName: 'Bernd' },
+    ])
+    expect(countStaffReduction(findings, ORG)).toBe(0)
+  })
+
+  it('wertet den Wechsel auf eine Stelle leitender Angestellter als Mitteilung, den Wechsel aus ihr heraus nach § 99', () => {
+    // Carla wechselt auf die Stelle leitender Angestellter, Bernd geht.
+    const promoted = analyzeDiff(ORG, updateNode(updateNode(ORG, 'P003', { name: '' }), 'P002', { name: 'Carla' }))
+    expect(promoted.findings.filter((finding) => finding.nodeId === 'P002')).toMatchObject([
+      { kind: 'WEGFALL', personName: 'Bernd', executive: true },
+      { kind: 'VERSETZUNG_99', reasons: ['STELLEN_WECHSEL', 'MANAGER_WECHSEL'], fromNodeId: 'P003', executive: true },
+      { kind: 'EINGRUPPIERUNG', intoLeadership: true, executive: true },
+    ])
+    expect(promoted.findings.filter(isConsentFinding)).toEqual([])
+
+    // Bernd wechselt von der Stelle leitender Angestellter auf die Referentenstelle: Zustimmung nach § 99.
+    const fromExecutive = analyzeDiff(ORG, updateNode(updateNode(ORG, 'P002', { name: '' }), 'P004', { name: 'Bernd' }))
+    const transfer = fromExecutive.findings.find((finding) => finding.nodeId === 'P004')
+    expect(transfer).toMatchObject({ kind: 'VERSETZUNG_99', reasons: ['STELLEN_WECHSEL', 'ABTEILUNGS_WECHSEL'], fromNodeId: 'P002' })
+    expect(transfer).not.toHaveProperty('executive')
+    expect(fromExecutive.findings.filter(isConsentFinding)).toEqual([transfer])
+  })
+
+  it('führt leitende Angestellte im Pool ohne Verbleibsanfrage und ohne Hinweis zur Weiterbeschäftigung', () => {
+    const state = releasePerson({ soll: ORG, sollPool: [] }, 'P002', 'VACATE', ORG)
+    const { findings } = analyzeDiff(ORG, state.soll, state.sollPool)
+
+    expect(findings.filter((finding) => finding.kind === 'VERBLEIB_POOL')).toMatchObject([{ personName: 'Bernd', executive: true }])
+    expect(countStaffReduction(findings, ORG)).toBe(0)
+    expect(checkContinuedEmployment(findings, state.soll)).toBeNull()
+  })
+
+  it('zählt die vakante Stelle leitender Angestellter nicht als freien Arbeitsplatz für die Weiterbeschäftigung', () => {
+    // Carla liegt im Pool; frei sind die Referentenstelle P004 und die Stelle leitender Angestellter P002.
+    const state = releasePerson({ soll: updateNode(ORG, 'P002', { name: '' }), sollPool: [] }, 'P003', 'DISSOLVE', ORG)
+    const { findings } = analyzeDiff(ORG, state.soll, state.sollPool)
+
+    expect(checkContinuedEmployment(findings, state.soll)).toMatchObject({ poolPersons: 1, vacancies: 1 })
   })
 })
 

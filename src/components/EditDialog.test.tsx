@@ -64,6 +64,14 @@ const DE_ROLE_OPTIONS = [
 
 const DE_ROLE_NOT_DETECTED = 'Im Titel nicht erkannt: Die Prüfung schätzt die Rolle aus Unterstellten und Grade.'
 
+/** Kennzeichnung als Stelle leitender Angestellter: Beschriftung und Hinweis */
+const DE_EXECUTIVE = [
+  'Stelle für leitende Angestellte (§ 5 Abs. 3 BetrVG)',
+  'Maßnahmen sind dem Betriebsrat mitzuteilen (§ 105 BetrVG) statt zustimmungspflichtig nach § 99 BetrVG; keine ' +
+    'Ausschreibung nach § 93 BetrVG, keine Verbleibsanfrage. Nur ankreuzen, wenn der Status nach Arbeitsvertrag und ' +
+    'tatsächlicher Stellung vorliegt – die Bezeichnung allein genügt nicht.',
+]
+
 /** Von „Titel / Funktion“ bis „Grade“: in der Einzelansicht und bei mehreren Personen gleich */
 const DE_COMMON_FIELDS = [
   'Titel / Funktion',
@@ -98,6 +106,7 @@ const DE_SINGLE = [
   'OHB-Strukturrolle',
   ...DE_ROLE_OPTIONS,
   DE_ROLE_NOT_DETECTED,
+  ...DE_EXECUTIVE,
   'FTE / Stellenanteil',
   'Kapazität der Stelle: 1,0 = Vollzeit, höchstens 1,0 (z. B. 0,5 = halbe Stelle).',
   'title: Mehrere Personen mit Teilzeit teilen sich eine Planstelle (Job-Sharing, Kapazität höchstens 1,0 FTE)',
@@ -140,6 +149,7 @@ const DE_SHARED = [
   'OHB-Strukturrolle',
   ...DE_ROLE_OPTIONS,
   DE_ROLE_NOT_DETECTED,
+  ...DE_EXECUTIVE,
   'Besetzungsvorschläge (§ 613a-Zuordnung, optional)',
   'Vorgeschlagene Personen für diese Stelle, z. B. beim Übergang zu einem neuen Arbeitgeber. Die Stelle bleibt formal vakant (Ausschreibung § 93 BetrVG), bis ein Vorschlag mit „Vorschlag übernehmen“ besetzt wird.',
   'aria-label: Name des Besetzungsvorschlags 1',
@@ -165,7 +175,9 @@ const ERRORS: Readonly<
   Record<Locale, { taken: string; fte: string; capacity: string; share: string; shareFte: string; duplicate: string }>
 > = {
   de: {
-    taken: 'Diese Personalnummer ist bereits an Stelle P7 vergeben.',
+    taken:
+      'Diese Personalnummer ist bereits an Stelle P7 vergeben. Hat die Person beide Stellen inne (Personalunion), hier nur ' +
+      'den Namen eintragen.',
     fte: 'Der Stellenanteil muss zwischen 0,1 und 1,0 liegen.',
     capacity: 'Die Stellenkapazität muss in Prozent (10 bis 100 %) angegeben werden.',
     share: 'Der Anteil muss in Prozent (10 bis 100 %) angegeben werden.',
@@ -173,7 +185,9 @@ const ERRORS: Readonly<
     duplicate: 'Diese Personalnummer steht in einer anderen Zeile derselben Stelle.',
   },
   en: {
-    taken: 'This personnel number is already assigned to position P7.',
+    taken:
+      'This personnel number is already assigned to position P7. If the person holds both positions (personal union), enter ' +
+      'only the name here.',
     fte: 'The position share must be between 0.1 and 1.0.',
     capacity: 'The position capacity must be entered in percent (10 to 100%).',
     share: 'The share must be entered in percent (10 to 100%).',
@@ -181,7 +195,9 @@ const ERRORS: Readonly<
     duplicate: 'This personnel number appears in another row of the same position.',
   },
   fr: {
-    taken: 'Ce matricule est déjà attribué au poste P7.',
+    taken:
+      'Ce matricule est déjà attribué au poste P7. Si la personne occupe les deux postes (union personnelle), n’indiquer ' +
+      'ici que le nom.',
     fte: 'La quote-part du poste doit être comprise entre 0,1 et 1,0.',
     capacity: 'La capacité du poste doit être indiquée en pourcentage (10 à 100\u00A0%).',
     share: 'La quote-part doit être indiquée en pourcentage (10 à 100\u00A0%).',
@@ -227,6 +243,10 @@ const CONCRETE = {
       'Grade',
       'Employment',
       'OHB structure role',
+      'Position for executive employees (§ 5 para. 3 BetrVG)' +
+        'Measures must be notified to the works council (§ 105 BetrVG) instead of requiring consent under § 99 BetrVG; no ' +
+        'internal posting under § 93 BetrVG, no retention enquiry. Only tick if the status applies under the employment ' +
+        'contract and the actual position – the job title alone is not enough.',
       'FTE / position share',
     ],
     roleOptions: [
@@ -258,6 +278,10 @@ const CONCRETE = {
       'Grade',
       'Statut',
       'Rôle structurel OHB',
+      'Poste de cadre dirigeant (§ 5 al. 3 BetrVG)' +
+        'Les mesures doivent être communiquées au comité d’entreprise (§ 105 BetrVG) au lieu d’être soumises à accord selon ' +
+        'le § 99 BetrVG\u00A0; pas de publication interne selon le § 93 BetrVG, pas de demande de maintien. Ne cocher que si ' +
+        'le statut résulte du contrat de travail et de la position effective – l’intitulé seul ne suffit pas.',
       'ETP / quote-part du poste',
     ],
     roleOptions: [
@@ -558,6 +582,24 @@ describe('EditDialog', () => {
 
       expect(onSave).toHaveBeenCalledExactlyOnceWith({ ...POSITION, grade: null }, null)
       expect([...container.querySelectorAll('datalist option')].map((option) => option.getAttribute('value'))).toEqual(['FRA', 'DUS'])
+    })
+
+    it('kennzeichnet die Stelle als Stelle leitender Angestellter und nimmt die Kennzeichnung wieder zurück', () => {
+      const executiveBox = () =>
+        find<HTMLLabelElement>('label', edit.fields.executive.label + edit.fields.executive.hint)!.querySelector('input')!
+
+      show({ locale })
+      expect(executiveBox().checked).toBe(false)
+      click(executiveBox())
+      click(apply())
+      expect(onSave).toHaveBeenLastCalledWith({ ...POSITION, isExecutive: true }, 'P1')
+
+      show({ locale, initial: { isExecutive: true } })
+      expect(executiveBox().checked).toBe(true)
+      click(executiveBox())
+      click(apply())
+      expect(onSave).toHaveBeenLastCalledWith({ ...POSITION, isExecutive: undefined }, 'P1')
+      checkNoGerman()
     })
 
     it('meldet eine vergebene Personalnummer und einen ungültigen Stellenanteil und sperrt „Übernehmen“', () => {

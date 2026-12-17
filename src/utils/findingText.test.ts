@@ -236,6 +236,92 @@ P001; Anna; Bereichsleitung; FRA; 14; PWM
   })
 })
 
+describe('describeFinding: Personalunion, Führungsperson, offene Eingruppierung und leitende Angestellte', () => {
+  const ORG = parseQuickInput(`
+P001; Anna; Bereichsleitung; FRA; ; PWM
+  P002; Bernd; Abteilungsleitung; FRA; ; Ordering
+    P003; Carla; Sachbearbeiterin; FRA
+`).tree
+  const GROUP_LEAD = { name: 'Bernd', title: 'Gruppenleitung', grade: null, location: 'FRA', department: '', isInternal: true }
+  const textOf = (ist: OrgTree, soll: OrgTree, kind: FindingKind, nodeId: string) => {
+    const finding = analyzeDiff(ist, soll).findings.find((candidate) => candidate.kind === kind && candidate.nodeId === nodeId)!
+    return describeFinding(finding, indexTree(ist), indexTree(soll))
+  }
+
+  it('beschreibt die zusätzliche Stelle in Personalunion als Indiz für eine Versetzung, nicht als Einstellung', () => {
+    const soll = moveNode(addNode(ORG, 'P002', 'P010', GROUP_LEAD), 'P003', 'P010')
+    const text = textOf(ORG, soll, 'VERSETZUNG_99', 'P010')
+
+    expect(text).toMatchObject({
+      measure: 'Versetzung',
+      badge: '§ 99 Versetzung: Personalunion mit P002',
+      reason: 'Zusätzliche Stelle in Personalunion (weiterhin auf P002)',
+      before: 'Stelle: P002 Bernd (Abteilungsleitung)',
+      after: 'Stellen: P002 Bernd (Abteilungsleitung) und zusätzlich P010 Bernd (Gruppenleitung)',
+    })
+    expect(text.assessment).toContain('das ist keine Einstellung')
+    expect(text.assessment).toContain('§ 95 Abs. 3 BetrVG')
+    expect(text.assessment).toContain('Ohne Personalnummer anhand des Namens erkannt')
+    expect(text.assessment).toContain('keine Eingruppierung erfasst')
+  })
+
+  it('beschreibt das Ende einer Personalunion ohne Verbleibsanfrage', () => {
+    const ist = addNode(ORG, 'P002', 'P010', GROUP_LEAD)
+    const text = textOf(ist, removeNode(ist, 'P010'), 'WEGFALL', 'P010')
+
+    expect(text.badge).toBe('Personalunion endet – Person bleibt auf P002')
+    expect(text.reason).toBe('Die Person gibt diese Stelle ab und bleibt auf P002 (Ende der Personalunion)')
+    expect(text.assessment).toContain('keine Verbleibsanfrage')
+    expect(text.assessment).toContain('Ist es eine andere Person, liegt eine Verbleibsanfrage vor')
+
+    const freed = textOf(ist, updateNode(ist, 'P010', { name: '' }), 'NEUE_STELLE_93', 'P010')
+    expect(freed.reason).toBe('Bisherige Besetzung (Bernd) bleibt auf P002; die Personalunion endet')
+  })
+
+  it('nennt die neue Führungsperson als Prüfhinweis mit der Person vorher und nachher', () => {
+    const text = textOf(ORG, updateNode(ORG, 'P002', { name: 'Dora' }), 'STELLENAENDERUNG', 'P003')
+
+    expect(text).toMatchObject({
+      measure: 'Neue Führungsperson',
+      badge: 'Neue Führungsperson',
+      reason: 'Neue Person auf der Stelle der Führungskraft',
+      before: 'Führungskraft: P002 Bernd (Abteilungsleitung)',
+      after: 'Führungskraft: P002 Dora (Abteilungsleitung)',
+    })
+    expect(text.assessment).toContain('für sich keine Versetzung')
+  })
+
+  it('führt die offene Ein-/Umgruppierung beim Wechsel in eine Leitung als eigene Maßnahme', () => {
+    const soll = addNode(updateNode(ORG, 'P003', { name: '' }), 'P002', 'P010', { ...GROUP_LEAD, name: 'Carla' })
+    const withTeam = addNode(soll, 'P010', 'P011', { ...GROUP_LEAD, name: 'Emil', title: 'Sachbearbeiter' })
+
+    expect(textOf(ORG, withTeam, 'EINGRUPPIERUNG', 'P010')).toMatchObject({
+      measure: 'Ein-/Umgruppierung',
+      badge: 'Ein-/Umgruppierung offen: Wechsel in eine Leitung',
+      reason: 'Wechsel in eine Leitungsfunktion; keine Eingruppierung erfasst',
+      after: 'Eingruppierung nicht erfasst (vorgesehene Eingruppierung erfragen)',
+    })
+    expect(textOf(ORG, withTeam, 'VERSETZUNG_99', 'P010').assessment).toContain(
+      'Wechsel in eine Leitungsfunktion ohne erfasste Eingruppierung',
+    )
+  })
+
+  it('kennzeichnet Maßnahmen für leitende Angestellte als Mitteilung nach § 105 statt als Zustimmung nach § 99', () => {
+    const ist = updateNode(ORG, 'P002', { isExecutive: true })
+    const soll = updateNode(ist, 'P002', { name: 'Dora' })
+
+    const arrival = textOf(ist, soll, 'ZUGANG_99', 'P002')
+    expect(arrival.measure).toBe('Einstellung / Zugang (leitende Angestellte, § 105 BetrVG)')
+    expect(arrival.badge).toBe('§ 105 Mitteilung: Einstellung / Zugang')
+    expect(arrival.assessment).toContain('bedarf nicht der Zustimmung nach § 99 BetrVG')
+
+    const departure = textOf(ist, soll, 'WEGFALL', 'P002')
+    expect(departure.badge).not.toContain('Verbleibsanfrage')
+    expect(departure.assessment).toContain('Sprecherausschuss')
+    expect(departure.assessment).toContain('keine Verbleibsanfrage')
+  })
+})
+
 describe('Mitarbeiter-Pool: Befundtexte und Rückmeldungen', () => {
   const state = releasePerson({ soll: IST, sollPool: [] }, 'P005', 'VACATE', IST)
   const findings = analyzeDiff(IST, state.soll, state.sollPool).findings
@@ -263,6 +349,24 @@ describe('Mitarbeiter-Pool: Befundtexte und Rückmeldungen', () => {
     )
     expect(external.assessment).toContain('Externe Person ohne Planstelle')
     expect(external.assessment).not.toContain('§ 111')
+  })
+
+  it('stellt einen Hinweis ohne Satzzeichen als eigenen Satz vor die Bewertung', () => {
+    const assessmentWith = (note: string) =>
+      describeFinding(
+        analyzeDiff(IST, state.soll, [{ ...state.sollPool[0], note }]).findings.find(
+          (finding) => finding.kind === 'VERBLEIB_POOL',
+        )!,
+        indexTree(IST),
+        indexTree(state.soll),
+      ).assessment
+    const plain = textOf('VERBLEIB_POOL').assessment
+
+    expect(assessmentWith('Im Zielbild nicht mehr aufgeführt – Verbleib klären')).toBe(
+      `Im Zielbild nicht mehr aufgeführt – Verbleib klären. ${plain}`,
+    )
+    expect(assessmentWith('Abbau laut TOM.')).toBe(`Abbau laut TOM. ${plain}`)
+    expect(assessmentWith('Abbau laut „TOM.“')).toBe(`Abbau laut „TOM.“ ${plain}`)
   })
 
   it('verweist beim Wegfall der bisherigen Besetzung auf den Pool, statt eine zweite Verbleibsanfrage zu stellen', () => {

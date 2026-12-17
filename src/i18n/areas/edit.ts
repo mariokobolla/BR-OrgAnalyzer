@@ -38,7 +38,9 @@ export const de = {
       label: 'Personalnummer',
       placeholder: 'optional, z. B. b10003',
       hint: 'Ordnet die Person im Vergleich eindeutig zu, auch bei einem Stellenwechsel. Name und Personalnummer leer = vakant.',
-      taken: (owner: string) => `Diese Personalnummer ist bereits an Stelle ${owner} vergeben.`,
+      taken: (owner: string) =>
+        `Diese Personalnummer ist bereits an Stelle ${owner} vergeben. Hat die Person beide Stellen inne (Personalunion), ` +
+        'hier nur den Namen eintragen.',
       duplicate: 'Diese Personalnummer steht in einer anderen Zeile derselben Stelle.',
     },
     title: { label: 'Titel / Funktion' },
@@ -63,6 +65,13 @@ export const de = {
       detected: (role: string, hint: string) => `Aus dem Titel erkannt: ${role}. ${hint}`,
       notDetected: 'Im Titel nicht erkannt: Die Prüfung schätzt die Rolle aus Unterstellten und Grade.',
       hints: ROLE_HINTS,
+    },
+    executive: {
+      label: 'Stelle für leitende Angestellte (§ 5 Abs. 3 BetrVG)',
+      hint:
+        'Maßnahmen sind dem Betriebsrat mitzuteilen (§ 105 BetrVG) statt zustimmungspflichtig nach § 99 BetrVG; keine ' +
+        'Ausschreibung nach § 93 BetrVG, keine Verbleibsanfrage. Nur ankreuzen, wenn der Status nach Arbeitsvertrag und ' +
+        'tatsächlicher Stellung vorliegt – die Bezeichnung allein genügt nicht.',
     },
     fte: {
       label: 'FTE / Stellenanteil',
@@ -158,7 +167,9 @@ export const en: typeof de = {
       label: 'Personnel number',
       placeholder: 'optional, e.g. b10003',
       hint: 'Matches the person unambiguously in the current / target comparison, even after a change of position. Name and personnel number empty = vacant.',
-      taken: (owner: string) => `This personnel number is already assigned to position ${owner}.`,
+      taken: (owner: string) =>
+        `This personnel number is already assigned to position ${owner}. If the person holds both positions (personal ` +
+        'union), enter only the name here.',
       duplicate: 'This personnel number appears in another row of the same position.',
     },
     title: { label: 'Title / function' },
@@ -189,6 +200,13 @@ export const en: typeof de = {
         teamleitung: 'Functional coordination only, no disciplinary leadership: subordinate positions trigger a warning.',
         fachstruktur: 'Specialist track without authority to issue instructions: subordinate positions trigger a warning.',
       },
+    },
+    executive: {
+      label: 'Position for executive employees (§ 5 para. 3 BetrVG)',
+      hint:
+        'Measures must be notified to the works council (§ 105 BetrVG) instead of requiring consent under § 99 BetrVG; no ' +
+        'internal posting under § 93 BetrVG, no retention enquiry. Only tick if the status applies under the employment ' +
+        'contract and the actual position – the job title alone is not enough.',
     },
     fte: {
       label: 'FTE / position share',
@@ -276,7 +294,9 @@ export const fr: typeof de = {
       label: 'Matricule',
       placeholder: 'facultatif, p. ex. b10003',
       hint: 'Permet de reconnaître la personne de façon univoque dans la comparaison actuel / cible, même en cas de changement de poste. Nom et matricule vides = vacant.',
-      taken: (owner: string) => `Ce matricule est déjà attribué au poste ${owner}.`,
+      taken: (owner: string) =>
+        `Ce matricule est déjà attribué au poste ${owner}. Si la personne occupe les deux postes (union personnelle), ` +
+        'n’indiquer ici que le nom.',
       duplicate: 'Ce matricule figure sur une autre ligne du même poste.',
     },
     title: { label: 'Intitulé / fonction' },
@@ -310,6 +330,13 @@ export const fr: typeof de = {
         fachstruktur:
           'Filière d’expertise sans pouvoir d’instruction\u00A0: les postes subordonnés déclenchent un avertissement.',
       },
+    },
+    executive: {
+      label: 'Poste de cadre dirigeant (§ 5 al. 3 BetrVG)',
+      hint:
+        'Les mesures doivent être communiquées au comité d’entreprise (§ 105 BetrVG) au lieu d’être soumises à accord selon ' +
+        'le § 99 BetrVG\u00A0; pas de publication interne selon le § 93 BetrVG, pas de demande de maintien. Ne cocher que si ' +
+        'le statut résulte du contrat de travail et de la position effective – l’intitulé seul ne suffit pas.',
     },
     fte: {
       label: 'ETP / quote-part du poste',

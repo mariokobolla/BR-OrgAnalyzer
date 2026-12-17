@@ -1482,7 +1482,9 @@ Pool 1 und Pool 2 und die übersprungenen Zeilen und warnt, wenn keine Stellen-I
 **Grenzen:** Das CSV enthält nicht alles, was der Datenstand kennt. Beschlüsse, TOM, Sitzungsdaten, Szenarien, Triage der Einheiten,
 Ausscheiden und die Käufer-Niederlassung gehören nicht zum Rücklauf und
 bleiben unberührt; die Hinweise (`notiz`) der Personen im Pool bleiben nur erhalten, wenn die Person schon im Pool des geöffneten
-Stands liegt. Wandelt Excel beim Öffnen Personalnummern mit führenden Nullen (`0001234`) in Zahlen um, passen sie nicht mehr zum
+Stands liegt. Die Kennzeichnung als [Stelle leitender Angestellter](#personalunion-führungswechsel-und-leitende-angestellte) hat
+keine Spalte: Sie bleibt je Stellen-ID erhalten (wie im bisherigen SOLL, für dort fehlende Stellen wie im IST); neue Stellen aus dem
+Rücklauf sind nicht gekennzeichnet. Wandelt Excel beim Öffnen Personalnummern mit führenden Nullen (`0001234`) in Zahlen um, passen sie nicht mehr zum
 IST: Die Datei dann über **Daten → Aus Text/CSV** laden und die Spalte als Text importieren (siehe oben).
 
 ## Format der Schnelleingabe
@@ -1585,24 +1587,28 @@ Programm erzeugten CSV-Dateien bleiben deutsch.
 
 Stellen werden über ihre ID zugeordnet, Personen über die Personalnummer, ersatzweise über den Namen (ohne
 Beachtung von Groß-/Kleinschreibung und Leerzeichen), zuletzt über die Stelle. Gleicher Name mit anderer
-Personalnummer gilt als andere Person; ein Name, der mehrfach vorkommt, wird nur über die Stelle zugeordnet. Die
+Personalnummer gilt als andere Person; ein Name, der mehrfach vorkommt, wird zuerst über die Stelle zugeordnet, danach über
+die übrigen Stellen derselben Person (Personalunion, siehe
+[unten](#personalunion-führungswechsel-und-leitende-angestellte)). Die
 Zuständigkeit des Betriebsrats Frankfurt ergibt sich aus dem Standort. Laut Wahlausschreiben 2026 sind das `FRA`, `DUS`,
 `HAM`, `ESS`, `HAN`, `MUE`, `BRE` und `ROT`; maßgeblich ist der alte oder der neue Standort. Saarbrücken (`SBR`) gehört
 nicht dazu.
 
 | Prüfpunkt                       | Auslöser                                                           | Vorlage     |
 | ------------------------------- | ------------------------------------------------------------------ | ----------- |
-| Versetzung (§ 99 BetrVG)        | Wechsel von Führungskraft, Abteilung oder Standort; Wechsel der Person auf eine andere Stelle (bei geteilten Stellen je Person) | Abschnitt 2 |
+| Versetzung (§ 99 BetrVG)        | Wechsel von Führungskraft (andere Stelle **und** andere Person), Abteilung oder Standort; Wechsel der Person auf eine andere Stelle (bei geteilten Stellen je Person); zusätzliche Stelle in Personalunion (keine Einstellung) | Abschnitt 2 |
 | Höher- / Rückgruppierung (§ 99) | Grade im SOLL höher bzw. niedriger als im IST (bei Stellenwechsel: als auf der bisherigen Stelle) | Abschnitt 2 |
+| Ein-/Umgruppierung offen (§ 99) | Wechsel in eine Leitungsfunktion (auf eine Leitungsstelle, in Personalunion oder durch Unterstellte auf der eigenen Stelle), ohne dass Grades erfasst sind: eigene Zeile, die vorgesehene Eingruppierung ist zu erfragen | Abschnitt 2 |
 | Einstellung / Zugang (§ 99)     | Person ist im IST nirgends geführt. Die Vorlage nennt Einstellung und vorgesehene Eingruppierung (Grade) und weist auf die Ausschreibung (§ 93) hin; externe Personen gelten als Eingliederung (§ 14 Abs. 3 AÜG) | Abschnitt 2 |
-| Neue / unbesetzte Stelle (§ 93) | Vakante Stelle neu, frei geworden oder verändert; Teilvakanz (freier Stellenanteil auf einer besetzten Stelle, mit Hinweis auf § 9 TzBfG) | Abschnitt 3 |
+| Neue oder geänderte Vakanz (§ 93) | Vakante Stelle neu, frei geworden oder verändert; Teilvakanz (freier Stellenanteil auf einer besetzten Stelle, mit Hinweis auf § 9 TzBfG). Unverändert fortbestehende Vakanzen und Stellen leitender Angestellter zählen nicht; neu besetzte Stellen stehen bei den Einzelmaßnahmen | Abschnitt 3 |
 | Kritische Führungsspanne        | Mehr als 8 direkte Mitarbeitende (Köpfe; jede Teilzeitkraft zählt voll) | Abschnitt 4 |
-| Wegfall, geänderte Stelle       | Stelle oder Besetzung entfällt; Stellenbezeichnung oder Status neu; Arbeitszeitanteil einer Person geändert | Abschnitt 5 |
+| Wegfall, geänderte Stelle       | Stelle oder Besetzung entfällt; Ende einer Personalunion; Stellenbezeichnung oder Status neu; Arbeitszeitanteil einer Person geändert; neue Person auf der Stelle der Führungskraft („Neue Führungsperson“, für sich keine Versetzung) | Abschnitt 5 |
 | Fremdpersonal (§ 92, § 80 Abs. 2 BetrVG) | Extern besetzte Stelle kommt neu hinzu, ersetzt Eigenpersonal oder andere Externe, oder eine interne Person wird extern geführt; vakante und bleibende Externe nicht | Abschnitt 5 |
-| Verbleibsanfrage (§ 111 BetrVG) | Wegfall von Stelle oder Besetzung mit Eigenpersonal, das nicht auf einer anderen Stelle weitergeführt wird | Abschnitt 5, mit Ankreuzfeld |
+| Verbleibsanfrage (§ 111 BetrVG) | Wegfall von Stelle oder Besetzung mit Eigenpersonal, das nicht auf einer anderen Stelle weitergeführt wird – auch nicht auf einer, die es schon innehatte (Personalunion); nicht bei leitenden Angestellten | Abschnitt 5, mit Ankreuzfeld |
+| Leitende Angestellte (§ 105 BetrVG) | Maßnahme auf einer als Stelle leitender Angestellter gekennzeichneten Stelle: Mitteilung statt Zustimmung nach § 99, keine Ausschreibung (§ 93), keine Verbleibsanfrage | Abschnitt 5, eigener Unterabschnitt |
 | Mitarbeiter-Pool (Verbleib ungeklärt) | Pool 1: Eigenpersonal ohne Planstelle im SOLL (auch nach Widerspruch gegen den Übergang): offene Verbleibsanfrage, zählt beim Schwellenwert mit, siehe [Mitarbeiter-Pool](#stelle-und-person-trennen-mitarbeiter-pool) | Abschnitt 5, mit Ankreuzfeld |
 | Mitarbeiter-Pool (Übergang § 613a BGB) | Pool 2: Übergang zum neuen Arbeitgeber; kein Personalabbau und keine Verbleibsanfrage, Dokumentation für den Interessenausgleich | Abschnitt 5, ohne Ankreuzfeld |
-| Weiterbeschäftigung prüfen (§ 102 Abs. 3 Nr. 3 BetrVG / § 1 KSchG) | Personen in Pool 1 und unbesetzte interne Stellen oder Teilvakanzen im SOLL zugleich | Abschnitt 5, gelber Kasten |
+| Weiterbeschäftigung prüfen (§ 102 Abs. 3 Nr. 3 BetrVG / § 1 KSchG) | Personen in Pool 1 und unbesetzte interne Stellen oder Teilvakanzen im SOLL zugleich (ohne Stellen leitender Angestellter) | Abschnitt 5, gelber Kasten |
 | Bank-Governance (Warnung/Hinweis) | Abgleich mit der bankinternen Kompetenzordnung, siehe unten     | Abschnitt 6 |
 | Regelungsabrede-Konflikt (OBS Saarbrücken) | Stelle in Saarbrücken im SOLL-Organigramm oder Berichtslinie zwischen OBS und Bank, siehe unten | Abschnitt 1, roter Warnkasten |
 | TOM- und FTE-Bilanz (§§ 111, 112 BetrVG, § 613a BGB) | Das TOM sieht Abbau, Übergang oder weniger Stellenvolumen in der Bank SE vor (der Verbleib zählt einschließlich TSA-Kapazität), siehe [TOM-Designer](#größere-vorhaben-planen-tom-designer-fte) | Abschnitt 7 (nur mit TOM), gelber Kasten |
@@ -1616,9 +1622,50 @@ nicht dazu.
 Die Ergebnisse sind Prüfhinweise aus einem Strukturvergleich. Ob im Einzelfall tatsächlich eine Versetzung
 im Sinne des § 95 Abs. 3 BetrVG vorliegt, muss der Betriebsrat rechtlich würdigen.
 
+### Personalunion, Führungswechsel und leitende Angestellte
+
+**Personalunion:** Hat eine Person mehrere Stellen inne, steht ihr Name an jeder dieser Stellen; die Personalnummer nur an
+einer, denn eine Personalnummer darf nur einmal vergeben sein (der Bearbeiten-Dialog weist darauf hin). Übernimmt eine
+Person des IST im SOLL eine weitere Stelle und bleibt auf ihrer bisherigen, ist das keine Einstellung, sondern die
+Übertragung zusätzlicher Aufgaben: die App meldet eine Versetzung mit dem Grund „Personalunion mit …“ (§ 95 Abs. 3 BetrVG,
+wenn sich das Gesamtbild der Tätigkeit wesentlich ändert). Gibt sie eine von mehreren Stellen ab und bleibt auf einer
+anderen, meldet die App „Personalunion endet – Person bleibt auf …“: keine Verbleibsanfrage und keine Zählung beim
+Personalabbau. Weil die Personalunion am Namen erkannt wird, nennt die Bewertung den Vorbehalt, dass es auch eine andere
+Person gleichen Namens sein kann (dann Einstellung bzw. Verbleibsanfrage); eine andere Personalnummer schließt das aus. Wer
+im [Mitarbeiter-Pool](#stelle-und-person-trennen-mitarbeiter-pool) liegt, hat keine Stelle mehr: Die Zuordnung zum Pool geht vor.
+
+**Führungswechsel nach Person:** Ein Führungswechsel als Grund einer Versetzung setzt eine andere Stelle der Führungskraft
+**und** eine andere Person voraus. Zieht die Planung zwischen Team und Führungskraft eine neue Ebene ein, die dieselbe Person
+in Personalunion führt, bleibt es für das Team bei derselben Führungsperson (kein Führungswechsel); bei geteilter Leitung
+genügt eine Person, die vorher und nachher führt. Bleibt die Stelle der Führungskraft, aber eine andere Person übernimmt sie,
+ist das für sich keine Versetzung: Die App meldet beim Team den Prüfhinweis „Neue Führungsperson“ (Abschnitt 5) bzw. nennt
+sie im Gesamtbild einer Versetzung, die aus einem anderen Grund vorliegt. Wird die Stelle der Führungskraft nur vakant,
+meldet das die Vakanz selbst.
+
+**Ein-/Umgruppierung beim Wechsel in eine Leitung:** Führt die neue Stelle (unterstellte Stellen oder Strukturrolle
+Bereichs-, Abteilungs-, Gruppen- oder Team-/Sachgebietsleitung), aber keine bisherige Stelle der Person, und sind keine Grades
+erfasst, steht neben der Versetzung eine eigene Zeile „Ein-/Umgruppierung offen“ in Abschnitt 2: Die Umgruppierung ist eine
+eigene zustimmungspflichtige Maßnahme (§ 99 Abs. 1 BetrVG), die Unterrichtung ist insoweit unvollständig. Das gilt auch in
+Personalunion und wenn die Person auf ihrer Stelle erstmals Unterstellte erhält. Fehlen nur für einen Stellenwechsel die
+Grades, nennt die Bewertung der Versetzung den Hinweis, die Ein- oder Umgruppierung zu erfragen.
+
+**Leitende Angestellte (§ 5 Abs. 3 BetrVG):** Der Bearbeiten-Dialog kennzeichnet eine Stelle mit „Stelle für leitende
+Angestellte (§ 5 Abs. 3 BetrVG)“; im Baum, im Organigramm der Vorlage und auf den Folien steht dann `LA`. Maßnahmen auf
+dieser Stelle – Einstellung, Versetzung, Umgruppierung, Wegfall – bedürfen nicht der Zustimmung nach § 99 BetrVG, sondern
+sind dem Betriebsrat rechtzeitig mitzuteilen (§ 105 BetrVG): Sie stehen in Abschnitt 5 unter „Leitende Angestellte –
+Mitteilung nach § 105 BetrVG“, in der Live-Erkennung als eigener Zähler und weder in der Tabelle nach § 99 noch im
+Fristenwächter. Die Vakanz einer solchen Stelle verlangt keine Ausschreibung (§ 93 BetrVG), ihr Wegfall ist keine
+Verbleibsanfrage (vor einer Kündigung ist der Sprecherausschuss anzuhören, § 31 Abs. 2 SprAuG), und sie zählt bei der
+Weiterbeschäftigung nicht als freier Arbeitsplatz. Maßgeblich ist die Stelle im SOLL: Der Wechsel auf eine Stelle
+leitender Angestellter ist eine Mitteilung, der Wechsel aus ihr heraus eine Maßnahme nach § 99. Ob der Status vorliegt,
+richtet sich nach Arbeitsvertrag und tatsächlicher Stellung (§ 5 Abs. 3 Satz 2 BetrVG), nicht nach der Bezeichnung: Im
+Zweifel die Stelle nicht kennzeichnen, dann bleibt es bei § 99. Gespeichert wird die Kennzeichnung in der XML-Datei
+(`isExecutive="true"`) und in der Markdown-Datei (`leitend: true`).
+
 ### Personalabbau: Verbleibsanfragen und Schwellenwert
 
-Jeder Wegfall mit Eigenpersonal ohne neue Stelle gilt als Verbleibsanfrage: Der Arbeitgeber soll mitteilen, wo die
+Jeder Wegfall mit Eigenpersonal ohne neue Stelle gilt als Verbleibsanfrage – außer beim Ende einer Personalunion (die Person
+bleibt auf ihrer anderen Stelle) und bei leitenden Angestellten: Der Arbeitgeber soll mitteilen, wo die
 Person künftig beschäftigt wird (Versetzung, § 99 BetrVG; Kündigung, § 102 BetrVG). Ebenso zählt jede Person in Pool 1 des
 [Mitarbeiter-Pools](#stelle-und-person-trennen-mitarbeiter-pool), und zwar nur einmal, auch nach einem Widerspruch gegen den
 Übergang (§ 613a Abs. 6 BGB); Pool 2 (Übergang zum neuen Arbeitgeber) zählt nicht. Die Vorlage bietet dafür ein
@@ -1714,7 +1761,8 @@ Druckvorschau, PDF, Word, Markdown und E-Mail. Die Alarme blockieren nichts. Ext
 - **YAML-Frontmatter:** Sitzungsdaten, Kennzahlen, die Liste der Prüfpunkte (`stellen_diff`) sowie der
   vollständige IST- und SOLL-Stand mit einer Zeile je Stelle. Dadurch bleibt der Verlauf in Git gut lesbar.
   Die Personalnummer steht als optionales Feld `personalnummer` in der Zeile der Stelle und fehlt, wenn keine
-  gepflegt ist; ebenso die Strukturrolle als optionales Feld `strukturrolle` (z. B. `gruppenleitung`) und der
+  gepflegt ist; ebenso die Strukturrolle als optionales Feld `strukturrolle` (z. B. `gruppenleitung`), die Kennzeichnung als
+  Stelle leitender Angestellter als `leitend: true` und der
   Stellenanteil als `fte` (nur bei Teilzeit). Mehrere Personen auf einer Stelle
   ([n:1](#teilzeit-und-job-sharing-mehrere-personen-je-stelle-n1)) stehen unter `besetzungen` (je Person `name`,
   `personalnummer`, `fte`, `intern`), eine von der Person abweichende Stellenkapazität steht als `kapazitaet`; bei genau
@@ -1742,7 +1790,8 @@ Druckvorschau, PDF, Word, Markdown und E-Mail. Die Alarme blockieren nichts. Ext
   lassen sich unverändert öffnen, Dateien ohne `soll_pool` mit leerem Pool, Dateien ohne `tom` mit leerem TOM.
 - **Beschlussvorlage:** Management Summary (bei einem Konflikt mit der Konzern-Regelungsabrede mit rotem Warnkasten),
   Tabelle der zustimmungspflichtigen Maßnahmen mit Feldern für die Beschlussfassung, Prüfung der internen
-  Ausschreibung, Führungsspannen, weitere Hinweise (mit Verbleibsanfragen und den beiden Pools: Pool 1 und Pool 2), die Prüfung der
+  Ausschreibung, Führungsspannen, weitere Hinweise (mit Verbleibsanfragen, den Mitteilungen nach § 105 BetrVG für leitende
+  Angestellte und den beiden Pools: Pool 1 und Pool 2), die Prüfung der
   Bank-Governance (Abschnitt 6), der SOLL-Baum (bei geteilten Stellen mit den Anteilen, z. B. „Laura Hoffmann 60 % / Jonas
   Richter 40 %“, und mit der Teilvakanz)
   als Textgrafik und ein Abschnitt für Sitzungsnotizen. Enthält der Datenstand ein TOM, folgt auf Abschnitt 6 als
@@ -1769,7 +1818,7 @@ und mit Attributnamen statt Werten:
          <stichtag>2027-01-01</stichtag> <wahlvorstandBestellt>true</wahlvorstandBestellt>
          <uebergangsmandatVerlaengert>true</uebergangsmandatVerlaengert> </meta>
   <scope type="partial|carveout" rootId anchorParentId department occupancyMode poolScope includeCutPositions/>   <!-- nur in Teil-XML bzw. Übergangs-Export -->
-  <istOrg>  <node id personnelNumber name title grade location department isInternal fte positionCapacity structureRole> … </node> </istOrg>
+  <istOrg>  <node id personnelNumber name title grade location department isInternal fte positionCapacity structureRole isExecutive> … </node> </istOrg>
   <tom>     <capability id name department location targetGrade istFte sollKeepFte sollTransferFte sollCutFte sollNewFte
                         tsaFte tsaDurationMonths operationalDemandFte>
               <source id/> … <rationale>Text</rationale> </capability> </tom>
@@ -1788,8 +1837,11 @@ und mit Attributnamen statt Werten:
 ```
 
 - Untergeordnete Stellen stehen als `<node>` in ihrer Führungskraft. Optionale Angaben (Personalnummer, Stellenanteil,
-  Strukturrolle, Notiz, Übergang, Stand der Unterrichtung, Widerspruch, Zielstelle, Übergangsmandat, Eingang der
-  Unterrichtung, Stichtag, TSA, Mindestbedarf) fehlen, wenn sie nicht gesetzt sind.
+  Strukturrolle, Stelle leitender Angestellter, Notiz, Übergang, Stand der Unterrichtung, Widerspruch, Zielstelle,
+  Übergangsmandat, Eingang der Unterrichtung, Stichtag, TSA, Mindestbedarf) fehlen, wenn sie nicht gesetzt sind.
+- **Leitende Angestellte:** `isExecutive="true"` am `<node>` kennzeichnet eine Stelle leitender Angestellter (§ 5 Abs. 3
+  BetrVG), siehe [Personalunion, Führungswechsel und leitende Angestellte](#personalunion-führungswechsel-und-leitende-angestellte);
+  ohne Kennzeichnung fehlt das Attribut, andere Werte als `true`/`false` sind ein Fehler. Ältere Stände überlesen es.
 - **Frist (§ 99 Abs. 3 BetrVG):** `<eingangUnterrichtung>` (Datum `JJJJ-MM-TT`) und `<unterrichtungVollstaendig>false</unterrichtungVollstaendig>`
   in `<meta>`, nur wenn gesetzt; ein ungültiges Datum wird beim Lesen überlesen.
 - **Beschlüsse:** `<decisions>` steht nach `<sollPool>` und nur mit gefassten Beschlüssen. `key` ist die Maßnahme (`Art|Stellen-ID|Person`),

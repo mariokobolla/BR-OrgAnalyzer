@@ -18,7 +18,7 @@ import { objectToTransfer, releasePerson, type PlanState } from './pool.ts'
 import { parseQuickInput } from './quickInput.ts'
 import { IST, META, buildSoll } from './testScenario.ts'
 import { applyTomToSoll, reverseEngineerTom } from './tom.ts'
-import { addNode, removeNode } from './treeEdit.ts'
+import { addNode, removeNode, updateNode } from './treeEdit.ts'
 import { createWordBlob } from './wordExport.ts'
 
 /** Packt die Word-Datei aus; `text` liefert den sichtbaren Text eines Dokumentteils, ein Absatz je Zeile. */
@@ -145,6 +145,24 @@ describe('createWordBlob', () => {
     expect(received.text('document')).toContain('Unterrichtung eingegangen Mo., 07.12.2026 · Frist bis Mo., 14.12.2026')
 
     expect(reorg.text('document')).not.toContain('Unterrichtung / Frist')
+  })
+
+  it('führt Maßnahmen für leitende Angestellte in Abschnitt 5 als Mitteilung nach § 105, ohne Einzelfall und Kontrollkästchen', async () => {
+    const ist = updateNode(IST, 'P004', { isExecutive: true })
+    const word = await readWord(updateNode(buildSoll(), 'P004', { isExecutive: true }), [], undefined, ist)
+    const body = word.text('document')
+
+    const hints = body.indexOf(SECTION_TITLES.hints)
+    const heading = body.indexOf(DOCUMENT_TEXT.executiveTitle, hints)
+    expect(heading).toBeGreaterThan(hints)
+    expect(heading).toBeLessThan(body.indexOf(SECTION_TITLES.governance))
+    expect(body).toContain(DOCUMENT_TEXT.executiveIntro)
+    expect(body).toContain('P004 David (Referent) – Versetzung (leitende Angestellte, § 105 BetrVG) (Führungskraft: P001 Anna')
+    expect(body).toContain('Fall 1: P003 Carla (Sachbearbeiterin)')
+    expect(body).not.toContain('Fall 2: P004 David (Referent)')
+    // Kästchen nur noch für Carlas Höhergruppierung und die neue vakante Stelle P007
+    expect(word.xml('document').match(/<w14:checkbox>/g)).toHaveLength(6)
+    expect(reorg.text('document')).not.toContain(DOCUMENT_TEXT.executiveTitle)
   })
 
   it('bietet je Verbleibsanfrage ein Kontrollkästchen', () => {

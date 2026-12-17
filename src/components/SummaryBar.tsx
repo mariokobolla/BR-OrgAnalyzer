@@ -1,4 +1,4 @@
-import { BookOpen, Siren, TriangleAlert, UserMinus } from 'lucide-react'
+import { BookOpen, ShieldUser, Siren, TriangleAlert, UserMinus, type LucideIcon } from 'lucide-react'
 import { useI18n, type Messages } from '../i18n/index.ts'
 import type { DiffFinding, DiffResult, FindingKind, GovernanceFinding } from '../types.ts'
 import {
@@ -22,8 +22,15 @@ interface SummaryItem {
   always: boolean
   /** Welche Befunde der Art zählen; ohne Angabe alle */
   matches?: (finding: DiffFinding) => boolean
+  /**
+   * Zählt nur Befunde zu leitenden Angestellten (§ 5 Abs. 3 BetrVG, Mitteilung nach § 105 BetrVG); alle anderen Zähler
+   * lassen sie aus, damit die Zähler zu § 99 BetrVG zur Beschlussvorlage passen.
+   */
+  executive?: true
   /** Eigene Farben für den Zähler; ohne Angabe die der Befundart */
   badge?: string
+  /** Eigenes Symbol; ohne Angabe das der Befundart */
+  icon?: LucideIcon
 }
 
 const ITEMS: readonly SummaryItem[] = [
@@ -34,6 +41,15 @@ const ITEMS: readonly SummaryItem[] = [
   { key: 'RUECKGRUPPIERUNG', kind: 'RUECKGRUPPIERUNG', always: false },
   { key: 'EINGRUPPIERUNG', kind: 'EINGRUPPIERUNG', always: false },
   { key: 'ZUGANG_99', kind: 'ZUGANG_99', always: false },
+  {
+    key: 'MITTEILUNG_105',
+    kind: 'VERSETZUNG_99',
+    always: false,
+    matches: () => true,
+    executive: true,
+    badge: 'bg-slate-100 text-slate-800 ring-slate-500/60',
+    icon: ShieldUser,
+  },
   { key: 'FREMDPERSONAL_92', kind: 'FREMDPERSONAL_92', always: false },
   { key: 'WEGFALL', kind: 'WEGFALL', always: false },
   {
@@ -97,12 +113,14 @@ export function SummaryBar({ diff, staffReduction, continuedEmployment, obsConfl
           </li>
         )}
         {ITEMS.map((item) => {
-          const amount = relevant.filter((finding) =>
-            item.matches ? item.matches(finding) : finding.kind === item.kind,
+          const amount = relevant.filter(
+            (finding) =>
+              (finding.executive === true) === (item.executive === true) &&
+              (item.matches ? item.matches(finding) : finding.kind === item.kind),
           ).length
           if (amount === 0 && !item.always) return null
           const style = FINDING_STYLES[item.kind]
-          const Icon = style.icon
+          const Icon = item.icon ?? style.icon
           return (
             <li
               key={item.key}

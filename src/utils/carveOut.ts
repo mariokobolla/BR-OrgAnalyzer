@@ -273,6 +273,7 @@ export function extractCarveOutState(state: XmlBoardState, options: CarveOutOpti
     name: '',
     title: node.title,
     ...(node.structureRole ? { structureRole: node.structureRole } : {}),
+    ...(node.isExecutive ? { isExecutive: true } : {}),
     grade: node.grade,
     location: node.location,
     // Die wirksame Abteilung steht ausdrücklich, denn die Führungskraft kann eine andere sein als im IST.

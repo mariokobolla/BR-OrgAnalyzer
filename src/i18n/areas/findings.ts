@@ -101,6 +101,37 @@ export const de = {
       reason: (from: string, to: string) => `Standortwechsel (${from} → ${to})`,
       location: (label: string) => `Standort: ${label}`,
     },
+    /** Grund PERSONALUNION: Die Person übernimmt die Stelle zusätzlich und bleibt auf ihrer bisherigen. */
+    personalUnion: {
+      badge: (position: string) => `Personalunion mit ${position}`,
+      reason: (position: string) => `Zusätzliche Stelle in Personalunion (weiterhin auf ${position})`,
+      position: (label: string) => `Stelle: ${label}`,
+      positions: (main: string, extra: string) => `Stellen: ${main} und zusätzlich ${extra}`,
+      byName:
+        'Ohne Personalnummer anhand des Namens erkannt: prüfen, ob es dieselbe Person ist; sonst liegt eine Einstellung vor ' +
+        '(§ 99 BetrVG).',
+      assessment:
+        'Die Person bleibt auf ihrer bisherigen Stelle und übernimmt diese Stelle zusätzlich (Personalunion) – das ist keine ' +
+        'Einstellung. Die Übertragung zusätzlicher Aufgaben ist eine Versetzung i. S. d. § 95 Abs. 3 BetrVG, wenn sich dadurch ' +
+        'das Gesamtbild der Tätigkeit wesentlich ändert (etwa durch zusätzliche Leitungsverantwortung) und sie voraussichtlich ' +
+        'länger als einen Monat dauert oder mit einer erheblichen Änderung der Arbeitsumstände verbunden ist; dann ' +
+        'zustimmungspflichtig nach § 99 BetrVG. Dauer der Personalunion und interne Ausschreibung der Stelle erfragen ' +
+        '(§ 93 BetrVG, § 99 Abs. 2 Nr. 5 BetrVG).',
+    },
+    /** Dieselbe Stelle der Führungskraft mit einer anderen Person, neben einem Anlass für eine Versetzung */
+    leaderChange: {
+      badge: 'neue Führungsperson',
+      reason: 'Neue Person auf der Stelle der Führungskraft',
+    },
+    /** Stellenwechsel bzw. Personalunion ohne erfasste Grades */
+    gradingUnknown:
+      'Für die bisherige und die neue Stelle ist keine Eingruppierung erfasst: mitteilen lassen, ob mit dem Wechsel eine Ein- ' +
+      'oder Umgruppierung verbunden ist; sie ist eine eigene zustimmungspflichtige Maßnahme (§ 99 Abs. 1 BetrVG).',
+    /** Wie `gradingUnknown`, beim Wechsel in eine Leitungsfunktion */
+    gradingLeadership:
+      'Wechsel in eine Leitungsfunktion ohne erfasste Eingruppierung: Eine Umgruppierung – auch in den außertariflichen ' +
+      'Bereich – liegt nahe und ist eine eigene zustimmungspflichtige Maßnahme (§ 99 Abs. 1 BetrVG, siehe ' +
+      '„Ein-/Umgruppierung offen“).',
     positionAssessment:
       'Wechsel der Person auf eine andere Stelle: Indiz für eine Versetzung i. S. d. § 95 Abs. 3 BetrVG, ' +
       'zustimmungspflichtig nach § 99 BetrVG. Bei einer neu geschaffenen oder bisher unbesetzten Stelle ' +
@@ -131,6 +162,17 @@ export const de = {
     assessmentUndirected:
       'Ein- bzw. Umgruppierung i. S. d. § 99 Abs. 1 BetrVG. ' +
       'Zu prüfen ist die zutreffende Einreihung in die geltende Vergütungsordnung (Mitbeurteilungsrecht des Betriebsrats).',
+    /** EINGRUPPIERUNG ohne Grades beim Wechsel in eine Leitungsfunktion */
+    pending: {
+      badge: 'Ein-/Umgruppierung offen: Wechsel in eine Leitung',
+      reason: 'Wechsel in eine Leitungsfunktion; keine Eingruppierung erfasst',
+      after: 'Eingruppierung nicht erfasst (vorgesehene Eingruppierung erfragen)',
+      assessment:
+        'Mit dem Wechsel in eine Leitungsfunktion ist die Eingruppierung neu zu beurteilen; eine Umgruppierung – auch in den ' +
+        'außertariflichen Bereich – ist eine eigene zustimmungspflichtige Maßnahme (§ 99 Abs. 1 BetrVG, Mitbeurteilungsrecht ' +
+        'des Betriebsrats). Die vorgesehene Eingruppierung bzw. Einstufung mitteilen lassen; bis dahin ist die Unterrichtung ' +
+        'insoweit unvollständig.',
+    },
   },
 
   /** NEUE_STELLE_93 */
@@ -160,6 +202,8 @@ export const de = {
       reasonMoved: (previous: string, position: string) => `Bisherige Besetzung (${previous}) wechselt auf ${position}`,
       reasonPool: (previous: string) => `Bisherige Besetzung (${previous}) wechselt in den Mitarbeiter-Pool`,
       reasonEnds: (previous: string) => `Bisherige Besetzung (${previous}) entfällt`,
+      reasonRemains: (previous: string, position: string) =>
+        `Bisherige Besetzung (${previous}) bleibt auf ${position}; die Personalunion endet`,
     },
     changed: {
       measure: 'Vakante Stelle geändert',
@@ -274,6 +318,19 @@ export const de = {
       'Der Einsatz der externen Person endet. Auswirkungen auf die Personalplanung prüfen (§ 92 BetrVG) und sich über ' +
       'den Fremdpersonaleinsatz unterrichten lassen (§ 80 Abs. 2 BetrVG).',
     vacantAssessment: 'Unbesetzte Stelle entfällt. Auswirkungen auf die Personalplanung prüfen (§ 92 BetrVG).',
+    /** Ende einer Personalunion: Die Person gibt eine Stelle ab und bleibt auf einer anderen, die sie schon innehatte. */
+    unionEnds: {
+      badge: (position: string) => `Personalunion endet – Person bleibt auf ${position}`,
+      reason: (position: string) => `Die Person gibt diese Stelle ab und bleibt auf ${position} (Ende der Personalunion)`,
+      assessment:
+        'Ende einer Personalunion: keine Verbleibsanfrage, die Person bleibt auf ihrer anderen Stelle beschäftigt. Endet eine ' +
+        'auf Dauer übertragene Zusatzaufgabe, kann der Entzug von Aufgaben eine Versetzung sein (§ 95 Abs. 3 BetrVG), wenn ' +
+        'sich das Gesamtbild der Tätigkeit wesentlich ändert; dann zustimmungspflichtig nach § 99 BetrVG. Eingruppierung und ' +
+        'Auswirkungen auf die Personalplanung prüfen (§ 92 BetrVG).',
+      byName:
+        'Ohne Personalnummer anhand des Namens erkannt: Ist es eine andere Person, liegt eine Verbleibsanfrage vor (§ 102, ' +
+        '§ 111 BetrVG).',
+    },
   },
 
   /** STELLENAENDERUNG */
@@ -299,6 +356,15 @@ export const de = {
       'Einverständnis der Person (Änderungsvertrag) oder eine Änderungskündigung voraus (Anhörung nach § 102 BetrVG). Je nach ' +
       'Umfang kann sie als Einstellung oder Versetzung zustimmungspflichtig sein (§ 99 BetrVG); die Lage der Arbeitszeit ' +
       'unterliegt der Mitbestimmung (§ 87 Abs. 1 Nr. 2 BetrVG). Im Einzelfall rechtlich würdigen.',
+    /** Dieselbe Stelle der Führungskraft mit einer anderen Person (ohne weiteren Anlass für eine Versetzung) */
+    measureLeader: 'Neue Führungsperson',
+    badgeLeader: 'Neue Führungsperson',
+    reasonLeader: 'Neue Person auf der Stelle der Führungskraft',
+    leader: (label: string) => `Führungskraft: ${label}`,
+    assessmentLeader:
+      'Ein Wechsel nur der Person der Führungskraft ist für sich keine Versetzung i. S. d. § 95 Abs. 3 BetrVG. Prüfen, ob sich ' +
+      'damit Aufgaben, Verantwortung oder die Einordnung in die Arbeitsorganisation ändern; dann liegt eine Versetzung vor ' +
+      '(zustimmungspflichtig nach § 99 BetrVG).',
   },
 
   /** VERBLEIB_POOL: Person im Mitarbeiter-Pool */
@@ -340,6 +406,26 @@ export const de = {
     objectionAssessment:
       'Die Person hat dem Übergang ihres Arbeitsverhältnisses widersprochen (§ 613a Abs. 6 BGB): Das Arbeitsverhältnis geht ' +
       'nicht über und besteht beim Alt-Arbeitgeber fort.',
+  },
+
+  /** Befunde zu leitenden Angestellten (§ 5 Abs. 3 BetrVG): Mitteilung nach § 105 BetrVG statt Zustimmung nach § 99 BetrVG */
+  executive: {
+    /** Maßnahme mit Kennzeichnung: „Versetzung (leitende Angestellte, § 105 BetrVG)“ */
+    measure: (measure: string) => `${measure} (leitende Angestellte, § 105 BetrVG)`,
+    badge: (measure: string) => `§ 105 Mitteilung: ${measure}`,
+    assessment:
+      'Leitende Angestellte (§ 5 Abs. 3 BetrVG): Die Maßnahme bedarf nicht der Zustimmung nach § 99 BetrVG; der Arbeitgeber ' +
+      'muss sie dem Betriebsrat rechtzeitig mitteilen (§ 105 BetrVG). Ob der Status vorliegt, richtet sich nach ' +
+      'Arbeitsvertrag und tatsächlicher Stellung im Unternehmen (§ 5 Abs. 3 Satz 2 BetrVG), nicht nach der Bezeichnung; ' +
+      'liegt er nicht vor, gilt § 99 BetrVG.',
+    departureAssessment:
+      'Leitende Angestellte (§ 5 Abs. 3 BetrVG) sind keine Arbeitnehmer i. S. d. BetrVG: keine Verbleibsanfrage und keine ' +
+      'Zählung beim Personalabbau (§ 111 BetrVG). Eine beabsichtigte personelle Veränderung ist dem Betriebsrat rechtzeitig ' +
+      'mitzuteilen (§ 105 BetrVG); vor einer Kündigung ist der Sprecherausschuss anzuhören (§ 31 Abs. 2 SprAuG), nicht der ' +
+      'Betriebsrat nach § 102 BetrVG.',
+    changeAssessment:
+      'Leitende Angestellte (§ 5 Abs. 3 BetrVG): Eine Änderung der Stelle bedarf nicht der Zustimmung nach § 99 BetrVG; eine ' +
+      'personelle Veränderung ist dem Betriebsrat rechtzeitig mitzuteilen (§ 105 BetrVG).',
   },
 
   /** Rückmeldungen nach Aktionen des Nutzers (Meldung am Bildschirmrand) */
@@ -473,6 +559,32 @@ export const en: typeof de = {
       reason: (from: string, to: string) => `Change of location (${from} → ${to})`,
       location: (label: string) => `Location: ${label}`,
     },
+    personalUnion: {
+      badge: (position: string) => `Personal union with ${position}`,
+      reason: (position: string) => `Additional position held in personal union (still in ${position})`,
+      position: (label: string) => `Position: ${label}`,
+      positions: (main: string, extra: string) => `Positions: ${main} and additionally ${extra}`,
+      byName:
+        'Recognised by name without a personnel number: check whether it is the same person; otherwise it is a hiring ' +
+        '(§ 99 BetrVG).',
+      assessment:
+        'The person keeps their previous position and additionally takes on this position (personal union) – this is not a ' +
+        'hiring. Assigning additional tasks is a transfer within the meaning of § 95 para. 3 BetrVG if it substantially ' +
+        'changes the overall picture of the work (for example through additional management responsibility) and is expected ' +
+        'to last longer than one month or significantly changes the working conditions; in that case, consent is required ' +
+        'under § 99 BetrVG. Ask about the duration of the personal union and the internal posting of the position ' +
+        '(§ 93 BetrVG, § 99 para. 2 no. 5 BetrVG).',
+    },
+    leaderChange: {
+      badge: 'new person as line manager',
+      reason: 'Another person holds the line manager’s position',
+    },
+    gradingUnknown:
+      'No grading is recorded for the previous or the new position: ask whether the change involves a grading or regrading; ' +
+      'it is a separate measure subject to consent (§ 99 para. 1 BetrVG).',
+    gradingLeadership:
+      'Move into a management role without a recorded grading: a regrading – including into the non-tariff range – is likely ' +
+      'and is a separate measure subject to consent (§ 99 para. 1 BetrVG, see “Grading/regrading open”).',
     positionAssessment:
       'The person moves to another position: an indication of a transfer within the meaning of § 95 para. 3 BetrVG, ' +
       'subject to consent under § 99 BetrVG. For a newly created or previously unfilled position, ' +
@@ -501,6 +613,15 @@ export const en: typeof de = {
     assessmentUndirected:
       'Grading or regrading within the meaning of § 99 para. 1 BetrVG. ' +
       'The correct placement in the applicable remuneration system must be checked (the works council’s right of co-assessment).',
+    pending: {
+      badge: 'Grading/regrading open: move into a management role',
+      reason: 'Move into a management role; no grading recorded',
+      after: 'grading not recorded (ask for the intended grading)',
+      assessment:
+        'Moving into a management role requires the grading to be reassessed; a regrading – including into the non-tariff ' +
+        'range – is a separate measure subject to consent (§ 99 para. 1 BetrVG, the works council’s right of co-assessment). ' +
+        'Ask for the intended grading or classification; until then, the information is incomplete in this respect.',
+    },
   },
 
   vacancy: {
@@ -528,6 +649,8 @@ export const en: typeof de = {
       reasonMoved: (previous: string, position: string) => `Previous occupant (${previous}) moves to ${position}`,
       reasonPool: (previous: string) => `Previous occupant (${previous}) moves to the employee pool`,
       reasonEnds: (previous: string) => `Previous assignment (${previous}) ends`,
+      reasonRemains: (previous: string, position: string) =>
+        `Previous occupant (${previous}) remains in ${position}; the personal union ends`,
     },
     changed: {
       measure: 'Vacant position changed',
@@ -637,6 +760,19 @@ export const en: typeof de = {
       'The external person’s assignment ends. Check the effects on personnel planning (§ 92 BetrVG) and request information ' +
       'on the use of external staff (§ 80 para. 2 BetrVG).',
     vacantAssessment: 'Unfilled position is removed. Check the effects on personnel planning (§ 92 BetrVG).',
+    unionEnds: {
+      badge: (position: string) => `Personal union ends – person remains in ${position}`,
+      reason: (position: string) =>
+        `The person gives up this position and remains in ${position} (end of the personal union)`,
+      assessment:
+        'End of a personal union: no retention enquiry, the person remains employed in their other position. If an additional ' +
+        'task assigned on a permanent basis ends, the withdrawal of tasks can be a transfer (§ 95 para. 3 BetrVG) if it ' +
+        'substantially changes the overall picture of the work; in that case, consent is required under § 99 BetrVG. Check ' +
+        'the grading and the effects on personnel planning (§ 92 BetrVG).',
+      byName:
+        'Recognised by name without a personnel number: if it is a different person, this is a retention enquiry (§ 102, ' +
+        '§ 111 BetrVG).',
+    },
   },
 
   change: {
@@ -663,6 +799,14 @@ export const en: typeof de = {
       '§ 102 BetrVG). Depending on its extent, it can be subject to consent as a hiring or transfer (§ 99 BetrVG); the ' +
       'scheduling of working hours is subject to co-determination (§ 87 para. 1 no. 2 BetrVG). Assess the legal position ' +
       'case by case.',
+    measureLeader: 'New line manager',
+    badgeLeader: 'New line manager',
+    reasonLeader: 'Another person holds the line manager’s position',
+    leader: (label: string) => `Line manager: ${label}`,
+    assessmentLeader:
+      'A change of the person of the line manager alone is not a transfer within the meaning of § 95 para. 3 BetrVG. Check ' +
+      'whether tasks, responsibility or the integration into the work organisation change as a result; if so, it is a ' +
+      'transfer (subject to consent under § 99 BetrVG).',
   },
 
   pool: {
@@ -701,6 +845,24 @@ export const en: typeof de = {
     objectionAssessment:
       'The person has objected to the transfer of their employment relationship (§ 613a para. 6 BGB): the employment ' +
       'relationship does not transfer and continues with the former employer.',
+  },
+
+  executive: {
+    measure: (measure: string) => `${measure} (executive employee, § 105 BetrVG)`,
+    badge: (measure: string) => `§ 105 notification: ${measure}`,
+    assessment:
+      'Executive employee (§ 5 para. 3 BetrVG): the measure does not require consent under § 99 BetrVG; the employer must ' +
+      'notify the works council in good time (§ 105 BetrVG). Whether the status applies depends on the employment contract ' +
+      'and the actual position in the company (§ 5 para. 3 sentence 2 BetrVG), not on the job title; if it does not apply, ' +
+      '§ 99 BetrVG applies.',
+    departureAssessment:
+      'Executive employees (§ 5 para. 3 BetrVG) are not employees within the meaning of the BetrVG: no retention enquiry and ' +
+      'no count towards the staff reduction (§ 111 BetrVG). An intended personnel change must be notified to the works ' +
+      'council in good time (§ 105 BetrVG); before a dismissal, the executive staff committee must be heard (§ 31 para. 2 ' +
+      'SprAuG), not the works council under § 102 BetrVG.',
+    changeAssessment:
+      'Executive employee (§ 5 para. 3 BetrVG): a change to the position does not require consent under § 99 BetrVG; a ' +
+      'personnel change must be notified to the works council in good time (§ 105 BetrVG).',
   },
 
   toast: {
@@ -831,6 +993,33 @@ export const fr: typeof de = {
       reason: (from: string, to: string) => `Changement de site (${from} → ${to})`,
       location: (label: string) => `Site\u00A0: ${label}`,
     },
+    personalUnion: {
+      badge: (position: string) => `Union personnelle avec ${position}`,
+      reason: (position: string) => `Poste supplémentaire en union personnelle (toujours sur ${position})`,
+      position: (label: string) => `Poste\u00A0: ${label}`,
+      positions: (main: string, extra: string) => `Postes\u00A0: ${main} et en outre ${extra}`,
+      byName:
+        'Reconnue d’après le nom, sans matricule\u00A0: vérifier s’il s’agit de la même personne\u00A0; sinon, il ' +
+        's’agit d’une embauche (§ 99 BetrVG).',
+      assessment:
+        'La personne conserve son poste et occupe en outre ce poste (union personnelle) – il ne s’agit pas d’une embauche. ' +
+        'L’attribution de tâches supplémentaires constitue une mutation au sens du § 95 al. 3 BetrVG si elle modifie ' +
+        'sensiblement la physionomie générale de l’activité (par exemple par une responsabilité d’encadrement supplémentaire) ' +
+        'et si elle dure probablement plus d’un mois ou s’accompagne d’une modification importante des conditions de ' +
+        'travail\u00A0; l’accord est alors requis selon le § 99 BetrVG. Se renseigner sur la durée de l’union personnelle et ' +
+        'sur la publication interne du poste (§ 93 BetrVG, § 99 al. 2 n° 5 BetrVG).',
+    },
+    leaderChange: {
+      badge: 'nouvelle personne à la tête',
+      reason: 'Une autre personne occupe le poste du supérieur hiérarchique',
+    },
+    gradingUnknown:
+      'Aucun classement n’est saisi pour l’ancien ni pour le nouveau poste\u00A0: demander si le changement entraîne un ' +
+      'classement ou un reclassement\u00A0; il s’agit d’une mesure distincte soumise à accord (§ 99 al. 1 BetrVG).',
+    gradingLeadership:
+      'Passage à une fonction d’encadrement sans classement saisi\u00A0: un reclassement – y compris hors convention ' +
+      'collective – est probable et constitue une mesure distincte soumise à accord (§ 99 al. 1 BetrVG, voir le classement ' +
+      'en suspens).',
     positionAssessment:
       'Changement de poste de la personne\u00A0: indice d’une mutation au sens du § 95 al. 3 BetrVG, soumise à l’accord ' +
       'selon le § 99 BetrVG. Pour un poste nouvellement créé ou jusqu’ici non pourvu, vérifier en outre s’il a fait ' +
@@ -861,6 +1050,16 @@ export const fr: typeof de = {
       'Classement ou reclassement au sens du § 99 al. 1 BetrVG. ' +
       'Il convient de vérifier le classement correct dans le système de rémunération applicable ' +
       '(droit de co-appréciation du comité d’entreprise).',
+    pending: {
+      badge: 'Classement en suspens\u00A0: passage à l’encadrement',
+      reason: 'Passage à une fonction d’encadrement\u00A0; aucun classement saisi',
+      after: 'classement non saisi (demander le classement prévu)',
+      assessment:
+        'Le passage à une fonction d’encadrement impose de réexaminer le classement\u00A0; un reclassement – y compris hors ' +
+        'convention collective – constitue une mesure distincte soumise à accord (§ 99 al. 1 BetrVG, droit de ' +
+        'co-appréciation du comité d’entreprise). Demander le classement prévu\u00A0; jusque-là, l’information est ' +
+        'incomplète sur ce point.',
+    },
   },
 
   vacancy: {
@@ -890,6 +1089,8 @@ export const fr: typeof de = {
       reasonMoved: (previous: string, position: string) => `Le titulaire précédent (${previous}) passe sur ${position}`,
       reasonPool: (previous: string) => `Le titulaire précédent (${previous}) passe dans le pool de collaborateurs`,
       reasonEnds: (previous: string) => `L’affectation précédente (${previous}) est supprimée`,
+      reasonRemains: (previous: string, position: string) =>
+        `Le titulaire précédent (${previous}) reste sur ${position}\u00A0; l’union personnelle prend fin`,
     },
     changed: {
       measure: 'Poste vacant modifié',
@@ -1004,6 +1205,18 @@ export const fr: typeof de = {
       'L’affectation de la personne externe prend fin. Examiner les effets sur la planification du personnel (§ 92 ' +
       'BetrVG) et se faire informer sur le recours au personnel externe (§ 80 al. 2 BetrVG).',
     vacantAssessment: 'Le poste non pourvu est supprimé. Examiner les effets sur la planification du personnel (§ 92 BetrVG).',
+    unionEnds: {
+      badge: (position: string) => `Fin de l’union personnelle – la personne reste sur ${position}`,
+      reason: (position: string) => `La personne quitte ce poste et reste sur ${position} (fin de l’union personnelle)`,
+      assessment:
+        'Fin d’une union personnelle\u00A0: pas de demande de maintien, la personne reste employée sur son autre poste. Si ' +
+        'une tâche supplémentaire confiée durablement prend fin, le retrait de tâches peut constituer une mutation (§ 95 ' +
+        'al. 3 BetrVG) s’il modifie sensiblement la physionomie générale de l’activité\u00A0; l’accord est alors requis selon ' +
+        'le § 99 BetrVG. Examiner le classement et les effets sur la planification du personnel (§ 92 BetrVG).',
+      byName:
+        'Reconnue d’après le nom, sans matricule\u00A0: s’il s’agit d’une autre personne, il y a demande de ' +
+        'maintien (§ 102, § 111 BetrVG).',
+    },
   },
 
   change: {
@@ -1030,6 +1243,14 @@ export const fr: typeof de = {
       'nouvelles conditions (Änderungskündigung) (consultation selon le § 102 BetrVG). Selon son ampleur, elle peut être ' +
       'soumise à accord en tant qu’embauche ou mutation (§ 99 BetrVG)\u00A0; la répartition du temps de travail relève de ' +
       'la codétermination (§ 87 al. 1 n° 2 BetrVG). À apprécier juridiquement au cas par cas.',
+    measureLeader: 'Nouvelle personne à la tête',
+    badgeLeader: 'Nouvelle personne à la tête',
+    reasonLeader: 'Une autre personne occupe le poste du supérieur hiérarchique',
+    leader: (label: string) => `Supérieur hiérarchique\u00A0: ${label}`,
+    assessmentLeader:
+      'Le seul changement de la personne du supérieur hiérarchique ne constitue pas une mutation au sens du § 95 al. 3 ' +
+      'BetrVG. Vérifier si les tâches, la responsabilité ou l’intégration dans l’organisation du travail changent\u00A0; il ' +
+      'y a alors mutation (soumise à l’accord selon le § 99 BetrVG).',
   },
 
   pool: {
@@ -1070,6 +1291,24 @@ export const fr: typeof de = {
     objectionAssessment:
       'La personne a fait opposition au transfert de son contrat de travail (§ 613a al. 6 BGB)\u00A0: le contrat de travail ' +
       'n’est pas transféré et se poursuit chez l’ancien employeur.',
+  },
+
+  executive: {
+    measure: (measure: string) => `${measure} (cadre dirigeant, § 105 BetrVG)`,
+    badge: (measure: string) => `Information § 105\u00A0: ${measure}`,
+    assessment:
+      'Cadre dirigeant (§ 5 al. 3 BetrVG)\u00A0: la mesure n’est pas soumise à l’accord selon le § 99 BetrVG\u00A0; ' +
+      'l’employeur doit en informer le comité d’entreprise en temps utile (§ 105 BetrVG). Le statut dépend du contrat de ' +
+      'travail et de la position effective dans l’entreprise (§ 5 al. 3 phrase 2 BetrVG), et non de l’intitulé\u00A0; à ' +
+      'défaut, le § 99 BetrVG s’applique.',
+    departureAssessment:
+      'Les cadres dirigeants (§ 5 al. 3 BetrVG) ne sont pas des salariés au sens du BetrVG\u00A0: pas de demande de maintien ' +
+      'et pas de prise en compte dans la réduction d’effectifs (§ 111 BetrVG). Un changement de personnel envisagé doit être ' +
+      'communiqué au comité d’entreprise en temps utile (§ 105 BetrVG)\u00A0; avant un licenciement, le comité des cadres ' +
+      'dirigeants doit être consulté (§ 31 al. 2 SprAuG), et non le comité d’entreprise selon le § 102 BetrVG.',
+    changeAssessment:
+      'Cadre dirigeant (§ 5 al. 3 BetrVG)\u00A0: une modification du poste n’est pas soumise à l’accord selon le § 99 ' +
+      'BetrVG\u00A0; un changement de personnel doit être communiqué au comité d’entreprise en temps utile (§ 105 BetrVG).',
   },
 
   toast: {

@@ -269,7 +269,7 @@ describe('createOrgPowerPoint: Aufbau der Datei', () => {
   it('zeigt auf der Summary die Kennzahlen der Beschlussvorlage und den Warnkasten zur Regelungsabrede', () => {
     const summary = both.texts[0].join('\n')
     expect(summary).toContain('Zustimmungspflichtige Maßnahmen (§ 99 BetrVG)')
-    expect(summary).toContain('Neue / unbesetzte Stellen (Ausschreibung § 93 BetrVG prüfen)')
+    expect(summary).toContain('Neue oder geänderte Vakanzen (Ausschreibung § 93 BetrVG prüfen)')
     expect(summary).toContain('Fachbereich: COO Private Wealth Management')
     expect(summary).toContain('Sitzung: 09.12.2026')
     expect(summary).toContain(OBS_NOTICE_TITLE)

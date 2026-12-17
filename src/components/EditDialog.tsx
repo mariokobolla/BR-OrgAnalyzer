@@ -645,6 +645,19 @@ export function EditDialog({
             </p>
           </div>
 
+          <label className="flex cursor-pointer items-start gap-2 text-sm">
+            <input
+              type="checkbox"
+              className="mt-1"
+              checked={form.isExecutive === true}
+              onChange={(event) => set('isExecutive', event.target.checked ? true : undefined)}
+            />
+            <span>
+              <span className="font-semibold">{text.fields.executive.label}</span>
+              <span className={`block ${HINT}`}>{text.fields.executive.hint}</span>
+            </span>
+          </label>
+
           {!shared && (
             <>
               <div>

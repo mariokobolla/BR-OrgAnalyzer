@@ -2,6 +2,7 @@ import type { DiffFinding, EmployeeNode, FindingKind, PoolFinding } from '../typ
 import { formatFteFor, formatPercentFor } from '../i18n/format.ts'
 import type { Locale } from '../i18n/locale.ts'
 import { slideTextsFor } from '../i18n/pptx/index.ts'
+import { CONSENT_KINDS } from './betrvg.ts'
 import { TILE_PRIORITY } from './findingText.ts'
 import { occupancyOf, occupantName } from './occupancy.ts'
 import { TILE_HEIGHT } from './orgLayout.ts'
@@ -145,6 +146,8 @@ const gradeOf = (grade: number | null, noGrade: string) => (grade === null ? noG
 /** Kurztext zum Prüfpunkt für das Badge in der Kachel, in der Sprache der Datei. */
 export function badgeLabel(finding: DiffFinding, locale: Locale = 'de'): string {
   const text = slideTextsFor(locale).badge
+  // Leitende Angestellte (§ 5 Abs. 3 BetrVG): Mitteilung nach § 105 BetrVG statt Zustimmung nach § 99 BetrVG.
+  if (finding.executive && CONSENT_KINDS.includes(finding.kind)) return text.executive
   switch (finding.kind) {
     case 'VERSETZUNG_99':
       return text.transfer
@@ -226,13 +229,15 @@ function innerWidth(width: number): number {
   return width - (2 * TILE_MARGIN.x) / 72
 }
 
-/** Merkmale einer Stelle in eckigen Klammern: [FRA] [INT] [G9] [0,6 FTE]. */
+/** Merkmale einer Stelle in eckigen Klammern: [FRA] [INT] [LA] [G9] [0,6 FTE]. */
 function metaText(node: EmployeeNode, fte: number | null, locale: Locale): string {
+  const text = slideTextsFor(locale).tile
   return [
     node.location ? `[${node.location}]` : '',
     `[${node.isInternal ? 'INT' : 'EXT'}]`,
+    node.isExecutive ? `[${text.executive}]` : '',
     node.grade === null ? '' : `[G${node.grade}]`,
-    fte === null ? '' : `[${formatFteFor(fte, locale)} ${slideTextsFor(locale).tile.fteUnit}]`,
+    fte === null ? '' : `[${formatFteFor(fte, locale)} ${text.fteUnit}]`,
   ]
     .filter(Boolean)
     .join(' ')

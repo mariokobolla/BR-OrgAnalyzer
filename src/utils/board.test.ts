@@ -821,6 +821,21 @@ describe('replaceSoll: neuer SOLL-Stand aus dem HR-Rücklauf', () => {
     expect(replaceSoll(board, returned()).sollPool).toBe(board.sollPool)
   })
 
+  it('behält die Kennzeichnung als Stelle leitender Angestellter je Stellen-ID, die die CSV nicht kennt', () => {
+    // Gekennzeichnet sind im IST P002, P004 und P005; im bisherigen SOLL ist P004 zurückgenommen und P005 entfallen.
+    const ist = ['P002', 'P004', 'P005'].reduce((tree, id) => updateNode(tree, id, { isExecutive: true }), IST)
+    const board = createBoard(ist, removeNode(updateNode(ist, 'P004', { isExecutive: undefined }), 'P005'))
+
+    // Der Rücklauf (ohne Kennzeichnung) enthält P005 wieder: Maßgeblich ist das SOLL, für P005 das IST.
+    const next = replaceSoll(board, returned())
+    expect(flattenTree(next.soll).filter((node) => node.isExecutive).map((node) => node.id)).toEqual(['P002', 'P005'])
+    expect(flattenTree(returned()).some((node) => node.isExecutive)).toBe(false)
+
+    // Entspricht der Rücklauf dem SOLL bis auf die Kennzeichnung, ändert sich nichts.
+    const flagged = createBoard(IST, updateNode(IST, 'P002', { isExecutive: true }))
+    expect(replaceSoll(flagged, structuredClone(IST))).toBe(flagged)
+  })
+
   it('ändert nichts, wenn der Rücklauf dem aktuellen Stand entspricht, und beendet sonst das Wiederholen', () => {
     const board = planned()
     expect(replaceSoll(board, structuredClone(board.soll))).toBe(board)

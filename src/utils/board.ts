@@ -1,5 +1,6 @@
 import type {
   Departure,
+  EmployeeNode,
   OrgTree,
   PoolPerson,
   RestructuringScenario,
@@ -41,6 +42,7 @@ import {
   scenarioDefaultName,
 } from './scenarios.ts'
 import { applyTomToSoll, type TomApplyOptions, type TomApplyResult } from './tom.ts'
+import { flattenTree } from './tree.ts'
 import { buildTree, clearAllSuggestions, toRecords, type BuildIssue, type BuildResult, type NodeRecord } from './treeEdit.ts'
 
 /**
@@ -455,14 +457,32 @@ export function applyTom(board: Board, options: TomApplyOptions): { board: Board
 /**
  * „Als neuen SOLL-Stand laden (HR-Rücklauf)“: Das SOLL (und, wenn übergeben, der Mitarbeiter-Pool) wird durch den Stand aus
  * der Datei von Human Resources ersetzt; das IST bleibt unverändert, und „Rückgängig“ stellt den bisherigen Stand wieder
- * her. Wer im neuen SOLL eine Stelle hat, liegt nicht mehr im Pool (siehe `reconcilePool`). Ändert sich nichts, bleibt das
- * Board unverändert.
+ * her. Wer im neuen SOLL eine Stelle hat, liegt nicht mehr im Pool (siehe `reconcilePool`). Die Kennzeichnung als Stelle
+ * leitender Angestellter, die die CSV nicht kennt, bleibt je Stellen-ID erhalten (siehe `keepExecutiveFlags`). Ändert sich
+ * nichts, bleibt das Board unverändert.
  * @param sollPool Pool aus dem Rücklauf; ohne Angabe bleibt der bisherige Pool (soweit niemand im neuen SOLL eine Stelle hat)
  */
-export function replaceSoll(board: Board, soll: OrgTree, sollPool?: readonly PoolPerson[]): Board {
+export function replaceSoll(board: Board, returned: OrgTree, sollPool?: readonly PoolPerson[]): Board {
+  const soll = keepExecutiveFlags(board, returned)
   const pool = reconcilePool(soll, sollPool ?? board.sollPool)
   if (sameTree(soll, board.soll) && sameData(pool, board.sollPool)) return board
   return advance(board, { soll, sollPool: pool })
+}
+
+/**
+ * Die CSV „Alle Daten für HR“ hat keine Spalte für die Kennzeichnung als Stelle leitender Angestellter (§ 5 Abs. 3 BetrVG).
+ * Damit ein Rücklauf sie nicht stillschweigend entfernt (und Maßnahmen wieder als Fälle nach § 99 BetrVG erscheinen), bleibt
+ * sie je Stellen-ID erhalten: wie im bisherigen SOLL, für Stellen, die dort fehlen, wie im IST. Neue Stellen bleiben ohne.
+ */
+function keepExecutiveFlags(board: Board, returned: OrgTree): OrgTree {
+  const flagged = new Map<string, boolean>()
+  for (const node of flattenTree(board.ist)) flagged.set(node.id, node.isExecutive === true)
+  for (const node of flattenTree(board.soll)) flagged.set(node.id, node.isExecutive === true)
+  const missing = (node: EmployeeNode) => node.isExecutive !== true && flagged.get(node.id) === true
+  if (!flattenTree(returned).some(missing)) return returned
+  const next = structuredClone(returned)
+  for (const node of flattenTree(next)) if (missing(node)) node.isExecutive = true
+  return next
 }
 
 /**

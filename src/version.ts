@@ -4,7 +4,7 @@
  * dann bleibt sie unangetastet. Das Skript `tools/bump-version.mjs` sucht genau die Zeilen `version:` und `builtAt:`.
  */
 export const APP_BUILD_INFO = {
-  version: 'v1.0.5',
-  builtAt: '09.12.2026 05:26',
+  version: 'v1.0.6',
+  builtAt: '17.12.2026 12:04',
   note: 'Initiale Versionierung',
 } as const
