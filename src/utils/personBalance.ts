@@ -98,8 +98,10 @@ export interface PersonLink {
   poolSide?: 'bank' | 'buyer'
   /** Pool 1 mit Widerspruch gegen den Übergang (§ 613a Abs. 6 BGB); geht allen Angaben der Käufer-Niederlassung vor */
   objected?: boolean
-  /** Pool 2: Stand der Unterrichtung bzw. Zustimmung (ohne Angabe `pending`) */
+  /** Pool 2: Stand des Übergangs (ohne Angabe `pending`) */
   consent?: TransferConsent
+  /** Pool 2: Zugang der Unterrichtung nach § 613a Abs. 5 BGB (Beginn der Widerspruchsfrist), sofern erfasst */
+  noticeDate?: string
   /** `departed`: Grund des Ausscheidens */
   departureReason?: DepartureReason
 }
@@ -135,6 +137,11 @@ export interface PersonBalance {
    * (Widerspruch geht vor), nur bei Doppelzuordnung `conflict`.
    */
   objectedAtBuyerLinks: PersonLink[]
+  /**
+   * Köpfe, deren Widerspruch (§ 613a Abs. 6 BGB) nur im Pool der Käufer-Niederlassung steht (ältere Stände), nicht bei der Bank
+   * SE: Der Widerspruch wirkt bei der Bank SE und ist dort zu erfassen. Der Zustand folgt den Angaben der Bank SE.
+   */
+  objectedOnlyAtBuyerLinks: PersonLink[]
   /** Köpfe in Pool 2 der Bank SE, die bei der Käufer-Niederlassung nirgends vorkommen; nur mit Käufer-Niederlassung, sonst 0 */
   unrecordedPool2: number
   unrecordedPool2Links: PersonLink[]
@@ -295,6 +302,7 @@ export function calculatePersonBalance(input: BilateralInput, locale: Locale = '
 
   const links: PersonLink[] = []
   const objectedAtBuyerLinks: PersonLink[] = []
+  const objectedOnlyAtBuyerLinks: PersonLink[] = []
   for (const head of heads) {
     const link: PersonLink = {
       key: head.key,
@@ -319,6 +327,8 @@ export function calculatePersonBalance(input: BilateralInput, locale: Locale = '
     if (objected && (buyerSeat !== undefined || proposal !== undefined || inBuyerPool !== undefined)) {
       objectedAtBuyerLinks.push(link)
     }
+    // Ein Widerspruch nur im Pool der Käufer-Niederlassung (ältere Stände): Er wirkt bei der Bank SE und ist dort zu erfassen.
+    if (!objected && inBuyerPool?.objected613a === true) objectedOnlyAtBuyerLinks.push(link)
     if (proposal !== undefined && !objected) link.suggestedBuyerNodeId = proposal.positionId
 
     const pool2Entry = inBankPool2 ?? inBuyerPool
@@ -342,6 +352,7 @@ export function calculatePersonBalance(input: BilateralInput, locale: Locale = '
       link.disposition = 'pool2'
       link.poolSide = inBuyerPool === undefined ? 'bank' : 'buyer'
       link.consent = transferConsentOf(pool2Entry)
+      if (pool2Entry.transferNoticeDate !== undefined) link.noticeDate = pool2Entry.transferNoticeDate
     } else if (inPool1 !== undefined) {
       link.disposition = 'pool1'
       link.poolSide = 'bank'
@@ -390,6 +401,9 @@ export function calculatePersonBalance(input: BilateralInput, locale: Locale = '
   if (objectedAtBuyerLinks.length > 0) {
     warnings.push(texts.objectedAtBuyer(objectedAtBuyerLinks.length, nameList(objectedAtBuyerLinks)))
   }
+  if (objectedOnlyAtBuyerLinks.length > 0) {
+    warnings.push(texts.objectedOnlyAtBuyer(objectedOnlyAtBuyerLinks.length, nameList(objectedOnlyAtBuyerLinks)))
+  }
   if (unrecordedPool2Links.length > 0) {
     warnings.push(texts.unrecordedPool2(unrecordedPool2Links.length, nameList(unrecordedPool2Links)))
   }
@@ -407,6 +421,7 @@ export function calculatePersonBalance(input: BilateralInput, locale: Locale = '
     lostLinks,
     conflictLinks,
     objectedAtBuyerLinks,
+    objectedOnlyAtBuyerLinks,
     unrecordedPool2: unrecordedPool2Links.length,
     unrecordedPool2Links,
     warnings,

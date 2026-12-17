@@ -58,8 +58,9 @@ import { MAX_FILE_TSA_MONTHS, ownTsaMonths, usesTsaFields } from './tsaFields.ts
  *
  * Die Unterstellung ergibt sich aus der Schachtelung der `node`-Elemente. Optionale Angaben stehen nur, wenn sie gesetzt
  * sind (Personalnummer, Strukturrolle, Kennzeichnung als Stelle leitender Angestellter `isExecutive`, Stellenanteil unter
- * 1,0, Stellenkapazität, Hinweis, Übergang, Zustimmung,
- * Widerspruch, Zielstelle, Übergangsmandat, Eingang der Unterrichtung nach § 99 Abs. 3 BetrVG und der Vermerk einer
+ * 1,0, Stellenkapazität, Hinweis, Übergang, Stand des Übergangs, Zugang der Unterrichtung nach § 613a Abs. 5 BGB
+ * (`transferNoticeDate`, ein ungültiges Datum wird überlesen), Widerspruch, Zielstelle, Übergangsmandat, Eingang der
+ * Unterrichtung nach § 99 Abs. 3 BetrVG und der Vermerk einer
  * unvollständigen Unterrichtung). Teilen sich mehrere Personen eine Stelle (n:1), stehen sie als
  * `<occupant name="…" fte="0.6" …/>` unter dem `node`; bei einer Person bleibt das kompakte Format. Besetzungsvorschläge
  * (§ 613a-Zuordnung) einer vakanten Stelle stehen als `<suggestedOccupant …/>` unter dem `node`. Ältere Dateien ohne
@@ -314,6 +315,7 @@ function poolElement(doc: XMLDocument, pool: readonly PoolPerson[]): Element {
         transfer: person.transfer ? true : undefined,
         // „pending“ ist der Standard und steht nicht in der Datei.
         transferConsent: person.transferConsent === 'pending' ? undefined : person.transferConsent,
+        transferNoticeDate: person.transfer && person.transferNoticeDate ? person.transferNoticeDate : undefined,
         objected613a: person.objected613a ? true : undefined,
         suggestedTargetId: person.suggestedTargetId,
       }),
@@ -695,6 +697,8 @@ function readPool(section: Element | undefined, key = 'sollPool'): PoolPerson[] 
     }
     const objected = readBoolean(attribute(item, 'objected613a'), false, where, 'objected613a')
     const suggestedTargetId = attribute(item, 'suggestedTargetId')
+    // Ein ungültiges Datum wird überlesen (wie der Eingang der Unterrichtung in den Sitzungsdaten).
+    const noticeDate = attribute(item, 'transferNoticeDate')
     return {
       oldNodeId: attribute(item, 'id'),
       name,
@@ -706,9 +710,10 @@ function readPool(section: Element | undefined, key = 'sollPool'): PoolPerson[] 
       isInternal: readBoolean(attribute(item, 'isInternal'), true, where, 'isInternal'),
       ...(fte === undefined ? {} : { fte }),
       ...(note === '' ? {} : { note }),
-      // Zustimmung und Zielstelle gehören zu Pool 2, ein Widerspruch (§ 613a Abs. 6 BGB) zu Pool 1.
+      // Stand, Unterrichtung und Zielstelle gehören zu Pool 2, ein Widerspruch (§ 613a Abs. 6 BGB) zu Pool 1.
       ...(transfer ? { transfer: true } : {}),
       ...(transfer && consent !== '' && consent !== 'pending' ? { transferConsent: consent as TransferConsent } : {}),
+      ...(transfer && isValidIsoDate(noticeDate) ? { transferNoticeDate: noticeDate } : {}),
       ...(!transfer && objected ? { objected613a: true } : {}),
       ...(transfer && suggestedTargetId !== '' ? { suggestedTargetId } : {}),
     }

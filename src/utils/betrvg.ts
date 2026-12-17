@@ -237,7 +237,8 @@ export interface HearingCountdown {
 
 /**
  * Wie viele Tage bis zum Fristende bleiben. Das Ende ist der Ablauf des letzten Tages: Am Fristtag selbst bleiben 0 Tage und
- * der Betriebsrat kann noch fristgerecht verweigern; ab dem Folgetag gilt die Zustimmung als erteilt.
+ * der Betriebsrat kann noch fristgerecht verweigern; ab dem Folgetag gilt die Zustimmung als erteilt. Ebenso für die
+ * Widerspruchsfrist (§ 613a Abs. 6 BGB, `calculateObjectionDeadline`): Am Fristtag kann die Person noch widersprechen.
  * @param deadline letzter Tag der Frist (ISO-Datum)
  * @param today heutiges Datum (ISO-Datum)
  * @returns `null` bei ungültigem Datum
@@ -249,6 +250,42 @@ export function hearingCountdown(deadline: string, today: string): HearingCountd
   const daysLeft = end - now
   const urgency: DeadlineUrgency = daysLeft < 0 ? 'overdue' : daysLeft === 0 ? 'today' : daysLeft <= 2 ? 'soon' : 'ok'
   return { daysLeft, urgency }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Widerspruchsfrist nach § 613a Abs. 6 BGB
+
+/** Dauer der Widerspruchsfrist nach Zugang der Unterrichtung (§ 613a Abs. 6 Satz 1 BGB) in Kalendermonaten. */
+export const OBJECTION_PERIOD_MONTHS = 1
+
+/** Widerspruchsfrist einer Person gegen den Übergang ihres Arbeitsverhältnisses (§ 613a Abs. 6 BGB). */
+export interface ObjectionDeadline {
+  /** Zugang der Unterrichtung nach § 613a Abs. 5 BGB (ISO-Datum) */
+  noticeDate: string
+  /** Letzter Tag der Frist (ISO-Datum) */
+  deadline: string
+  /** Das rechnerische Fristende fiel auf einen Samstag oder Sonntag und wurde auf den Montag verschoben (§ 193 BGB) */
+  shifted?: true
+}
+
+/**
+ * Frist für den Widerspruch gegen den Übergang des Arbeitsverhältnisses (§ 613a Abs. 6 BGB): ein Monat nach Zugang der
+ * Unterrichtung (§ 613a Abs. 5 BGB). Der Tag des Zugangs zählt nicht mit (§ 187 Abs. 1 BGB); die Frist endet mit Ablauf des
+ * Tages im Folgemonat, der durch seine Zahl dem Tag des Zugangs entspricht (§ 188 Abs. 2 BGB), fehlt dieser Tag, mit dem
+ * letzten Tag des Monats (§ 188 Abs. 3 BGB). Fällt das Ende auf einen Samstag oder Sonntag, endet sie am nächsten Montag
+ * (§ 193 BGB); Feiertage kennt die Berechnung nicht. Die Frist läuft nur nach einer ordnungsgemäßen Unterrichtung: Ist sie
+ * unvollständig oder fehlerhaft, beginnt sie nicht (ein Widerspruch bleibt dann bis zur Grenze der Verwirkung möglich).
+ * @param noticeDate Zugang der Unterrichtung als ISO-Datum (JJJJ-MM-TT)
+ * @returns `null` bei fehlendem oder ungültigem Datum
+ */
+export function calculateObjectionDeadline(noticeDate: string | undefined): ObjectionDeadline | null {
+  if (noticeDate === undefined) return null
+  const end = addMonthsIso(noticeDate, OBJECTION_PERIOD_MONTHS)
+  const day = end === null ? undefined : isoDay(end)
+  if (day === undefined) return null
+  const weekday = weekdayOf(day)
+  const shift = weekday === 6 ? 2 : weekday === 0 ? 1 : 0
+  return { noticeDate, deadline: isoFromDay(day + shift), ...(shift > 0 ? { shifted: true as const } : {}) }
 }
 
 /** Wochentage ab Sonntag; fest hinterlegt, weil die Schreibweise von `Intl` je Browser und Version abweicht („Mo“ / „Mo.“). */
@@ -954,6 +991,7 @@ export function analyzeDiff(oldTree: OrgTree, newTree: OrgTree, pool: readonly P
       isInternal: node.isInternal,
       ...(pool[index].transfer ? { transfer: true } : {}),
       ...(pool[index].transferConsent ? { transferConsent: pool[index].transferConsent } : {}),
+      ...(pool[index].transferNoticeDate ? { transferNoticeDate: pool[index].transferNoticeDate } : {}),
       ...(pool[index].objected613a ? { objected613a: true } : {}),
       ...(pool[index].suggestedTargetId ? { suggestedTargetId: pool[index].suggestedTargetId } : {}),
       ...(pool[index].note ? { note: pool[index].note } : {}),

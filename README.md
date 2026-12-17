@@ -330,7 +330,7 @@ sobald Personen in einem Pool liegen oder eine besetzte Kachel gezogen wird.
 | Pool                                                  | Bedeutung                                                                                                                                                  | Bei § 111 und § 102 BetrVG |
 | ----------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------- |
 | **Pool 1: Ohne Stelle / Verbleib ungeklärt (Alt-AG)** | Die Person bleibt beim bisherigen Arbeitgeber, ihr Verbleib ist offen. Auch wer dem Übergang widersprochen hat, liegt hier (Kennzeichen „Widerspruch § 613a Abs. 6“) | zählt voll mit: offene Verbleibsanfrage (§ 111 BetrVG) und Weiterbeschäftigung (§ 102 Abs. 3 Nr. 3 BetrVG) |
-| **Pool 2: Übergang zum neuen Arbeitgeber (§ 613a BGB)** | Das Arbeitsverhältnis geht im Betriebsübergang auf den neuen Arbeitgeber über; mit Stand der Unterrichtung und geplanter Zielstelle                     | zählt nicht als Personalabbau der Alt-Bank, sondern als § 613a-Übergang (Dokumentation für den Interessenausgleich) |
+| **Pool 2: Übergang zum neuen Arbeitgeber (§ 613a BGB)** | Das Arbeitsverhältnis geht im Betriebsübergang auf den neuen Arbeitgeber über; mit Stand des Übergangs, Zugang der Unterrichtung (Widerspruchsfrist) und geplanter Zielstelle | zählt nicht als Personalabbau der Alt-Bank, sondern als § 613a-Übergang (Dokumentation für den Interessenausgleich) |
 
 Technisch ist es ein Pool: `transfer` an der Person (`PoolPerson`) wählt den Pool (nicht gesetzt oder `false` = Pool 1,
 `true` = Pool 2). Ältere Dateien öffnen unverändert; `transfer: true` setzt auch der
@@ -363,15 +363,29 @@ Stellenanteil dabei. Jede Person lässt sich
   beides ist ein Schritt für „Rückgängig“.
 
 Die Kachel in **Pool 1** bietet außerdem **„In Übergangs-Pool (§ 613a) verschieben“**. Die Kachel in **Pool 2** trägt das
-Kennzeichen „Übergang § 613a“ und zeigt den **Stand der Unterrichtung** (*Unterrichtung / Zustimmung offen*, *Kein
-Widerspruch*, *Zustimmung erteilt*) sowie die **Zielstelle** beim neuen Arbeitgeber (Auswahl unter den im SOLL entfallenen
-Stellen des IST; „automatisch“ = die bisherige Stelle). Dazu gibt es **„Widerspruch eingelegt (§ 613a Abs. 6)“** und
-**„Zurück in Pool 1“**:
+Kennzeichen „Übergang § 613a“ und zeigt den **Stand des Übergangs**, den **Zugang der Unterrichtung** und die **Zielstelle**
+beim neuen Arbeitgeber (Auswahl unter den im SOLL entfallenen Stellen des IST; „automatisch“ = die bisherige Stelle). Dazu gibt
+es **„Widerspruch eingelegt (§ 613a Abs. 6)“** und **„Zurück in Pool 1“**:
 
+- *Stand des Übergangs:* Das Arbeitsverhältnis geht kraft Gesetzes über, eine Zustimmung der Person braucht es nicht; offen ist
+  nur, ob sie widerspricht. Die Auswahl lautet deshalb *Offen – Widerspruch noch möglich* (Voreinstellung), *Kein Widerspruch
+  (Frist abgelaufen)* und *Verzicht auf Widerspruch erklärt*. Die Kennungen in den Dateien bleiben (`pending`, `no_objection`,
+  `consented`); der HR-Rücklauf erkennt auch die früheren Texte („Unterrichtung / Zustimmung offen“, „Kein Widerspruch“,
+  „Zustimmung erteilt“).
+- *Unterrichtet am:* Zugang der Unterrichtung nach § 613a Abs. 5 BGB bei der Person (Datumsfeld). Daraus berechnet die Kachel
+  die **Widerspruchsfrist** von einem Monat (§ 613a Abs. 6 BGB): Ende am Tag gleicher Zahl im Folgemonat (§ 188 Abs. 2 BGB), fehlt
+  er, am Monatsletzten (§ 188 Abs. 3 BGB), am Wochenende am folgenden Montag (§ 193 BGB); Feiertage berücksichtigt sie nicht.
+  Solange der Stand offen ist, zählt sie die verbleibenden Tage („Widerspruchsfrist bis Mo., 18.01.2027 (noch 12 Tage)“), meldet
+  den letzten Tag und den Ablauf („abgelaufen – Stand prüfen“) farbig. Ohne Datum steht „Unterrichtung nicht erfasst – Frist
+  läuft noch nicht“: Die Frist beginnt nur mit einer ordnungsgemäßen Unterrichtung. Mehrere Eingaben in das Datumsfeld derselben
+  Person sind ein Schritt für „Rückgängig“.
 - *Widerspruch:* Mit einem Klick wechselt die Person nach Pool 1 und trägt dort das Kennzeichen „Widerspruch § 613a Abs. 6“
   (`objected613a`). Das Arbeitsverhältnis geht nicht über, die Person bleibt beim Alt-Arbeitgeber. Verbleibsanfragen
   (§ 111 BetrVG) und der Hinweis zur Weiterbeschäftigung (§ 102 Abs. 3 Nr. 3 BetrVG) sind sofort neu bewertet; die Meldung
-  nennt den neuen Stand. Status und Zielstelle entfallen.
+  nennt den neuen Stand. Stand, Zugang der Unterrichtung und Zielstelle entfallen. Gibt es eine
+  [Käufer-Niederlassung](#zwei-gesellschaften-ein-projekt-bank-se-und-käufer-niederlassung), führt sie die Person danach nicht
+  mehr: Eine dort besetzte Stelle wird wieder vakant (Ausschreibung § 93 prüfen), Besetzungsvorschläge und Pool-Eintrag entfallen;
+  die Meldung nennt, was bereinigt wurde. „Rückgängig“ nimmt beides in einem Schritt zurück.
 - *Zurück in Pool 1* (ohne Widerspruch) nimmt den Übergang aus der Planung; wer von Pool 1 nach Pool 2 verschoben wird,
   verliert einen früheren Widerspruch.
 
@@ -398,8 +412,11 @@ keiner Seite. Besetzte Stellen mit freiem Stellenanteil
 **Vorlage und Datei:** Abschnitt 5 der Vorlage trennt die Pools in zwei Unterabschnitte. *Pool 1: offene Verbleibsanfragen
 (Alt-AG)* hat den gelben Hinweiskasten, je Person Angaben zur bisherigen Stelle und ein Ankreuzfeld „Verbleibsanfrage
 gestellt“ (bei Widerspruch mit Hinweis auf § 613a Abs. 6 BGB). *Pool 2: Vorgesehene Übergänge nach § 613a BGB (neuer
-Arbeitgeber)* dokumentiert die Übergänge für den Interessenausgleich, mit Stand der Unterrichtung und Zielstelle, ohne
-Ankreuzfeld. Personen außerhalb des Zuständigkeitsbereichs stehen nur zur Information. Die Management Summary zählt beide
+Arbeitgeber)* dokumentiert die Übergänge für den Interessenausgleich, mit Stand des Übergangs (sofern nicht offen), Zugang der
+Unterrichtung samt Ende der Widerspruchsfrist („unterrichtet am 17.12.2026, Widerspruchsfrist bis 18.01.2027“) und Zielstelle,
+ohne Ankreuzfeld. In der Vorlage der Käufer-Niederlassung heißt dieser Abschnitt *Übergang ohne Stelle (§ 613a BGB) – Zuordnung
+offen*. Die PowerPoint-Kachel nennt bei offenem Stand mit erfasstem Zugang „Widerspruch möglich bis …“. Personen außerhalb des
+Zuständigkeitsbereichs stehen nur zur Information. Die Management Summary zählt beide
 Pools in einer Zeile („… davon 1 Person mit vorgesehenem Übergang nach § 613a BGB, 1 Person mit Widerspruch nach § 613a
 Abs. 6 BGB“). Die Markdown-Datei speichert den Pool im Frontmatter als `soll_pool`, die XML-Datei als `<poolPerson>` (siehe
 [Aufbau der Markdown-Datei](#aufbau-der-markdown-datei) und [Aufbau der XML-Datei](#aufbau-der-xml-datei)).
@@ -756,7 +773,9 @@ für alle Exporte; das Cockpit zeigt beide Gesellschaften. Solange es die Käufe
 und „Im Cockpit anlegen“ führt zum Cockpit. Rechts in der Leiste steht der Fristen-Chip des Übergangsmandats (z. B. „§ 21a BetrVG:
 noch 142 Tage“ in der Farbe der Ampel); ein Klick öffnet das Cockpit. Mit dem Wechsel der Gesellschaft beginnt die Ansicht neu
 (Filter, Fokus, Auf- und Zuklappen); „Rückgängig“, „Wiederholen“ und die Tastenkürzel gelten für die aktive Gesellschaft (im Cockpit
-für die Bank SE).
+für die Bank SE). Eine Aktion, die beide Gesellschaften ändert (ein Widerspruch nach § 613a Abs. 6 BGB, siehe unten), ist ein
+gemeinsamer Schritt: „Rückgängig“ in einer der beiden nimmt sie in beiden zurück, solange die andere Gesellschaft seither nicht
+weiter geändert wurde (sonst nur in der aktiven; spätere Änderungen gehen nicht verloren).
 
 Die **Gelenkstelle** ist der Plan der Bank SE: Die Käufer-Niederlassung wird aus ihm abgeleitet und danach eigenständig bearbeitet.
 Die Aktionen stehen im Abschnitt „Käufer-Niederlassung: Aufbau, § 93 BetrVG und Besitzstand“ des Cockpits:
@@ -772,7 +791,8 @@ Die Aktionen stehen im Abschnitt „Käufer-Niederlassung: Aufbau, § 93 BetrVG 
   IST gelten die Prüfpunkte wie beim
   [Laden beim neuen Arbeitgeber](#übergang-zum-neuen-arbeitgeber-besetzungsvorschläge-und-carve-out-export) (besetzte Stellen sind
   Zugänge nach § 99, Vakanzen neue Stellen nach § 93 BetrVG). Ein Abgleich mit der Bank SE in Echtzeit findet nicht statt (siehe
-  [Grenzen](#grenzen-des-cockpits)); die Bilanzen vergleichen aber stets den aktuellen Stand beider Gesellschaften.
+  [Grenzen](#grenzen-des-cockpits)); die Bilanzen vergleichen aber stets den aktuellen Stand beider Gesellschaften. Den
+  **Übergang** führt dabei die Bank SE (siehe [Übergang zwischen den Gesellschaften](#übergang-zwischen-den-gesellschaften-widerspruch-und-pool-der-käufer-niederlassung)).
 - **„Aus dem Plan der Bank SE neu ableiten …“** (so heißt die Schaltfläche, sobald es die Käufer-Niederlassung gibt) ersetzt sie nach
   Rückfrage durch einen neuen Auszug: Ihre Eingaben (IST, SOLL, Pool, TOM, Beschlüsse) gehen verloren, und „Rückgängig“ stellt sie
   nicht wieder her.
@@ -794,6 +814,41 @@ zweite erst, wenn es die Käufer-Niederlassung gibt): Sie öffnen die Druckvorsc
 zu wechseln. Druckvorschau, Word, Markdown, Outlook, CSV und PowerPoint gelten sonst immer für die
 aktive Gesellschaft; die Dateinamen tragen den Titel ihrer Sitzungsdaten. Jede Vorlage enthält ihren
 [eigenen Cockpit-Abschnitt](#exporte-und-dateien-des-cockpits).
+
+### Übergang zwischen den Gesellschaften: Widerspruch und Pool der Käufer-Niederlassung
+
+Das Arbeitsverhältnis geht im Betriebsübergang kraft Gesetzes über (§ 613a Abs. 1 BGB); eine Zustimmung der Person braucht es
+nicht. Sie kann innerhalb eines Monats nach Zugang einer ordnungsgemäßen Unterrichtung schriftlich widersprechen (§ 613a Abs. 5, 6
+BGB), gegenüber dem bisherigen oder dem neuen Arbeitgeber; dann bleibt ihr Arbeitsverhältnis bei der Bank SE. Die App führt deshalb
+den **Stand des Übergangs bei der Bank SE** (Pool 2: Stand, Zugang der Unterrichtung, Widerspruchsfrist; Pool 1: Widerspruch) und
+die **Zuordnung zu Stellen bei der Käufer-Niederlassung**:
+
+- **Ein Pool bei der Käufer-Niederlassung im Aufbau:** Solange ihr IST leer ist, hat die Käufer-Niederlassung nur den Pool
+  **„Übergang ohne Stelle (§ 613a BGB) – Zuordnung offen“**: Personen, deren Arbeitsverhältnis übergeht und die dort noch keine
+  Stelle haben. Pool 1, „In Übergangs-Pool verschieben“, „Zurück in Pool 1“, die Auswahl des Stands und die Zielstelle gibt es dort
+  nicht; jede Kachel zeigt den Stand der Bank SE nur an (z. B. „Bank SE: Offen – Widerspruch noch möglich · Widerspruchsfrist bis
+  Mo., 18.01.2027 (noch 12 Tage)“). Wer eine besetzte Stelle löst oder auf den Pool zieht, legt die Person in diesen Pool;
+  „Entfernen“ nimmt nur den Pool-Eintrag, denn ein Ausscheiden erfasst die Bank SE. Ältere Käufer-Dateien mit Personen in „Pool 1“
+  öffnen mit diesen Personen im Übergang. Mit eigenem IST (z. B. nach „SOLL als neues IST übernehmen“) ist die Käufer-Niederlassung
+  eine gewöhnliche Organisation mit Pool 1 und Pool 2.
+- **Stand an den Besetzungsvorschlägen:** Jeder Besetzungsvorschlag der Käufer-Niederlassung nennt den Stand bei der Bank SE.
+  „Vorschlag übernehmen“ und „Stelle zuweisen“ bleiben bei offenem Stand möglich (ab dem Stichtag ist die Person tatsächlich dort
+  tätig); die Meldung kennzeichnet die Zuordnung dann als **vorläufig** und nennt die Frist. Liegt die Person bei der Bank SE in
+  Pool 1 (Übergang dort noch nicht vorgesehen), weist die Meldung darauf hin.
+- **Sperre bei Widerspruch:** Wer bei der Bank SE widersprochen hat, kann bei der Käufer-Niederlassung keine Stelle besetzen:
+  „Vorschlag übernehmen“ und „Stelle zuweisen“ sind gesperrt, die Kachel lässt sich nicht auf eine Stelle ziehen.
+- **Widerspruch bei der Bank SE** („Widerspruch eingelegt“ in Pool 2): Die Käufer-Niederlassung führt die Person danach nicht mehr
+  (Stelle wieder vakant, Vorschläge und Pool-Eintrag entfallen), siehe [Mitarbeiter-Pool](#stelle-und-person-trennen-mitarbeiter-pool).
+- **Widerspruch, der bei der Käufer-Niederlassung bekannt wird:** „Widerspruch erfassen“ an der Kachel im Pool oder – beim Lösen
+  einer besetzten Stelle – die Wahl „Widerspruch gegen den Übergang (§ 613a Abs. 6 BGB)“ im Dialog (nur für eine einzelne interne
+  Person). Der Widerspruch wirkt bei der Bank SE: Dort kommt die Person nach Pool 1 mit Widerspruch (aus Pool 2, in Pool 1
+  gekennzeichnet oder mit ihrer Stelle im IST neu aufgenommen; steht sie dort auf einer Stelle des SOLL, bleibt sie dort). Bei der
+  Käufer-Niederlassung entfällt sie (Stelle vakant bzw. gestrichen, Vorschläge und Pool-Eintrag). Beides ist ein Schritt für
+  „Rückgängig“. Ein in älteren Ständen nur bei der Käufer-Niederlassung erfasster Widerspruch („Widerspruch nur hier erfasst“) lässt
+  sich mit „Bei der Bank SE erfassen“ übernehmen; die [Personenbilanz](#personenbilanz-köpfe-erhaltungssatz-und-zuordnungsmatrix)
+  weist darauf hin.
+
+Personen erkennt die App wie überall an der Personalnummer, sonst am Namen.
 
 ### Der Reiter „Restrukturierungs-Cockpit“
 
@@ -865,10 +920,14 @@ Doppelzuordnung geht dem Widerspruch vor.
 **Zugänge und Hinweise:** Köpfe im SOLL, die im IST der Bank SE nicht stehen (Einstellungen u. Ä.), sind Zugänge und nicht Teil der
 Bilanz; die Karte nennt sie gesondert („Zugänge im SOLL (nicht Teil der Bilanz): n bei der Bank SE, m bei der
 Käufer-Niederlassung“). Personen aus Pool 2, die bei der Käufer-Niederlassung nirgends vorkommen (weder als Stelle noch als
-Besetzungsvorschlag noch im Pool), weist ein Hinweis aus; das ist kein Fehler des Erhaltungssatzes.
+Besetzungsvorschlag noch im Pool), weist ein Hinweis aus; das ist kein Fehler des Erhaltungssatzes. Steht ein Widerspruch nur im Pool
+der Käufer-Niederlassung (ältere Stände), nicht bei der Bank SE, verlangt ein Hinweis, ihn dort zu erfassen („Bei der Bank SE
+erfassen“, siehe [Übergang zwischen den Gesellschaften](#übergang-zwischen-den-gesellschaften-widerspruch-und-pool-der-käufer-niederlassung)).
 
 **Zuordnungsmatrix:** Im Abschnitt „Zuordnungsmatrix (Bank SE ↔ Käufer-Niederlassung)“ steht je Kopf eine Zeile mit Person, Stelle
-im IST, SOLL Bank SE, SOLL Käufer-Niederlassung, Zustand und Rechtsgrundlage / BR-Verfahren. Die Suche („Personen suchen“) findet
+im IST, SOLL Bank SE, SOLL Käufer-Niederlassung, Zustand und Rechtsgrundlage / BR-Verfahren. Bei Pool 2 steht unter dem Zustand der
+Stand des Übergangs und, wenn der Zugang der Unterrichtung erfasst ist, die Widerspruchsfrist (bei offenem Stand mit den
+verbleibenden Tagen bzw. „abgelaufen – Stand prüfen“). Die Suche („Personen suchen“) findet
 Name, Personalnummer, Stelle oder Abteilung; die Chips „Alle“, „Verbleib“, „Übergang“, „Pool 1“, „Pool 2“, „Ausgeschieden“,
 „Doppelt“ und „Verloren“ filtern nach Zustand und nennen die Zahl. Die Liste erscheint seitenweise (100 Zeilen, dann „… weitere
 anzeigen“). Auf der Karte der Personenbilanz führen „Nicht zugeordnete Köpfe in der Zuordnungsmatrix anzeigen“ und „Doppelt
@@ -1259,7 +1318,17 @@ das Wurzelelement.
 
 - **Kein Abgleich in Echtzeit zwischen den beiden Datenständen:** Die Käufer-Niederlassung wird aus dem Plan der Bank SE abgeleitet
   und danach bearbeitet. Spätere Änderungen am Plan der Bank SE erreichen sie erst mit „Aus dem Plan der Bank SE neu ableiten …“, und
-  das ersetzt ihren Stand. Die Bilanzen und das Besitzstands-Radar vergleichen dagegen immer den aktuellen Stand beider.
+  das ersetzt ihren Stand. Die Bilanzen und das Besitzstands-Radar vergleichen dagegen immer den aktuellen Stand beider. Ausgenommen
+  ist der Widerspruch nach § 613a Abs. 6 BGB: Er wirkt sofort in beiden Gesellschaften (siehe
+  [Übergang zwischen den Gesellschaften](#übergang-zwischen-den-gesellschaften-widerspruch-und-pool-der-käufer-niederlassung)), und
+  der Stand des Übergangs der Bank SE steht bei der Käufer-Niederlassung zur Ansicht.
+- **Widerspruchsfrist ohne Feiertage und ohne Prüfung der Unterrichtung:** Die Frist nach § 613a Abs. 6 BGB rechnet ab dem erfassten
+  Zugang der Unterrichtung, verschiebt ein Ende am Wochenende auf den Montag, kennt aber keine Feiertage (§ 193 BGB). Ob die
+  Unterrichtung ordnungsgemäß war (sonst läuft die Frist nicht), prüft die App nicht; den Stand pflegt der Betriebsrat von Hand.
+- **Grenzen bei der Käufer-Niederlassung:** Die PowerPoint-Folie zum Mitarbeiter-Pool zeigt auch dort zwei Spalten (Pool 1 und
+  Pool 2). Eine dort besetzte Stelle meldet die Vorlage 2 weiter als Zugang nach § 99 BetrVG, auch wenn die Person im Übergang
+  kommt (zu prüfen bleiben Eingruppierung und Einsatz). Ein Übergangs-Export, der als eigenes Projekt geöffnet wird, ist eine
+  Bank SE mit leerem IST und hat beide Pools.
 - **Szenarien gelten nur für das TOM:** Funktionsblöcke, TSA, Mindestbedarf und Parameter gehören zu einem Szenario, die
   SOLL-Organisation und die Pools nicht; sie folgen dem TOM nur mit „In SOLL-Organisation & Pool überführen“.
 - **Das Markdown trägt nicht alles:** Szenarien, Triage und Reifegrad, Ausscheiden und die Käufer-Niederlassung stehen nur in der
@@ -1462,9 +1531,11 @@ Hinweis ab, statt für jede fortgeführte Stelle (sie steht als IST und als SOLL
     Job-Sharing); eine Zeile `vakant` eine Vakanz; die Zeile `Teilvakanz` ist keine Person, sondern der freie Rest einer Stelle
     (Kapazität aus „Stellenkapazität (FTE)“). Die Spalte „Vorgeschlagene Besetzung (§ 613a)“ einer Vakanz bzw. Teilvakanz
     (`Anna Beispiel [b20001] · 60 % / Berta Muster · 40 %`) wird wieder zum Besetzungsvorschlag an der Stelle.
-  - `Pool 1 …` und `Pool 2 …`: bauen den Mitarbeiter-Pool wieder auf, samt Stand der Unterrichtung („Kein Widerspruch“,
-    „Zustimmung erteilt“), Widerspruch nach § 613a Abs. 6 BGB („Widerspruch § 613a Abs. 6“, Pool 1) und Zielstelle („Zielstelle
-    ZV05“, Pool 2). Hinweise der Personen aus dem bisherigen Pool bleiben erhalten. Wer im neuen SOLL eine Stelle hat, liegt nicht
+  - `Pool 1 …` und `Pool 2 …`: bauen den Mitarbeiter-Pool wieder auf, samt Stand des Übergangs („Kein Widerspruch (Frist
+    abgelaufen)“, „Verzicht auf Widerspruch erklärt“; die früheren Texte „Kein Widerspruch“ und „Zustimmung erteilt“ gelten
+    weiter), Widerspruch nach § 613a Abs. 6 BGB („Widerspruch § 613a Abs. 6“, Pool 1) und Zielstelle („Zielstelle ZV05“,
+    Pool 2). Hinweise der Personen aus dem bisherigen Pool bleiben erhalten, ebenso der Zugang der Unterrichtung bei Personen,
+    die in Pool 2 bleiben (das CSV hat dafür keine Spalte). Wer im neuen SOLL eine Stelle hat, liegt nicht
     mehr im Pool; die Meldung nennt es.
   - Eine Zeile ohne Zustand gilt als SOLL (Hinweis), ein unbekannter Zustand ist ein Fehler mit Zeilennummer. Fehlt eine Zeile
     `SOLL` ganz, gibt es nichts zu laden.
@@ -1770,7 +1841,9 @@ Druckvorschau, PDF, Word, Markdown und E-Mail. Die Alarme blockieren nichts. Ext
   [Mitarbeiter-Pool](#stelle-und-person-trennen-mitarbeiter-pool) steht im optionalen Abschnitt `soll_pool` mit einer
   Zeile je Person (`stelle` = bisherige Stelle, `name`, `personalnummer`, `titel`, `grade`, `standort`, `abteilung`,
   `intern`, bei Bedarf `fte`, `notiz` und `uebergang: true`; `uebergang: true` kennzeichnet Pool 2). Pool 2 kennt dazu
-  `uebergang_status` (`kein_widerspruch` oder `zugestimmt`; „offen“ ist der Standard und fehlt) und `zielstelle`, Pool 1
+  `uebergang_status` (`kein_widerspruch` oder `zugestimmt` = Verzicht auf Widerspruch; „offen“ ist der Standard und fehlt),
+  `unterrichtet_am` (Zugang der Unterrichtung nach § 613a Abs. 5 BGB, `JJJJ-MM-TT`; ein ungültiges Datum wird überlesen) und
+  `zielstelle`, Pool 1
   kennt `widerspruch_613a: true` (Widerspruch nach § 613a Abs. 6 BGB); ohne Personen im Pool fehlt der Abschnitt.
   [Besetzungsvorschläge](#übergang-zum-neuen-arbeitgeber-besetzungsvorschläge-und-carve-out-export) stehen als `vorschlag`
   (Liste wie `besetzungen`) in der Zeile der Stelle; ein vermerktes Übergangsmandat (§ 21a BetrVG) als `uebergangsmandat: true`
@@ -1824,7 +1897,7 @@ und mit Attributnamen statt Werten:
               <source id/> … <rationale>Text</rationale> </capability> </tom>
   <sollOrg> <node …> <suggestedOccupant name personnelNumber fte isInternal/> … </node> </sollOrg>
   <sollPool> <poolPerson id personnelNumber name oldTitle oldGrade oldLocation oldDepartment isInternal fte note
-                         transfer transferConsent objected613a suggestedTargetId/> </sollPool>
+                         transfer transferConsent transferNoticeDate objected613a suggestedTargetId/> </sollPool>
   <decisions> <decision key status reasons extensionUntil> <note>Text</note> </decision> </decisions>   <!-- nur mit Beschlüssen -->
   <perimeter> <unit id status stage/> … </perimeter>                                    <!-- Version 3: Triage und Reifegrad -->
   <scenarios active>                                                                    <!-- Version 3: Szenarien -->
@@ -1837,8 +1910,8 @@ und mit Attributnamen statt Werten:
 ```
 
 - Untergeordnete Stellen stehen als `<node>` in ihrer Führungskraft. Optionale Angaben (Personalnummer, Stellenanteil,
-  Strukturrolle, Stelle leitender Angestellter, Notiz, Übergang, Stand der Unterrichtung, Widerspruch, Zielstelle,
-  Übergangsmandat, Eingang der Unterrichtung, Stichtag, TSA, Mindestbedarf) fehlen, wenn sie nicht gesetzt sind.
+  Strukturrolle, Stelle leitender Angestellter, Notiz, Übergang, Stand des Übergangs, Zugang der Unterrichtung, Widerspruch,
+  Zielstelle, Übergangsmandat, Eingang der Unterrichtung, Stichtag, TSA, Mindestbedarf) fehlen, wenn sie nicht gesetzt sind.
 - **Leitende Angestellte:** `isExecutive="true"` am `<node>` kennzeichnet eine Stelle leitender Angestellter (§ 5 Abs. 3
   BetrVG), siehe [Personalunion, Führungswechsel und leitende Angestellte](#personalunion-führungswechsel-und-leitende-angestellte);
   ohne Kennzeichnung fehlt das Attribut, andere Werte als `true`/`false` sind ein Fehler. Ältere Stände überlesen es.
@@ -1849,9 +1922,11 @@ und mit Attributnamen statt Werten:
   § 99 Abs. 2 Nr. 1 bis 6 (`3,5`), `extensionUntil` das Fristdatum einer Vertagung, `<note>` die Anmerkung. Ein unbekannter `status`,
   ein ungültiger Grund oder Termin und ein doppelter `key` sind Fehler. Teil-XML und Übergangs-Export enthalten kein `<decisions>`.
 - **Zwei Pools:** `transfer="true"` kennzeichnet Pool 2 (Übergang § 613a BGB), sonst liegt die Person in Pool 1.
-  `transferConsent` (`no_objection` oder `consented`; „pending“ ist der Standard und wird nicht geschrieben) und
-  `suggestedTargetId` gehören zu Pool 2, `objected613a="true"` (Widerspruch nach § 613a Abs. 6 BGB) zu Pool 1. Beim Lesen
-  werden Angaben, die nicht zum Pool der Person passen, ignoriert; ein ungültiges `transferConsent` ist ein Fehler.
+  `transferConsent` (`no_objection` = Frist ohne Widerspruch abgelaufen, `consented` = Verzicht auf Widerspruch; „pending“ ist der
+  Standard und wird nicht geschrieben), `transferNoticeDate` (Zugang der Unterrichtung nach § 613a Abs. 5 BGB, `JJJJ-MM-TT`; ein
+  ungültiges Datum wird beim Lesen überlesen) und `suggestedTargetId` gehören zu Pool 2, `objected613a="true"` (Widerspruch nach
+  § 613a Abs. 6 BGB) zu Pool 1. Beim Lesen werden Angaben, die nicht zum Pool der Person passen, ignoriert; ein ungültiges
+  `transferConsent` ist ein Fehler. `transferNoticeDate` ändert die Formatversion nicht: Ältere Stände überlesen es.
 - **Besetzungsvorschläge:** `<suggestedOccupant name personnelNumber fte isInternal/>` unter dem `<node>` einer vakanten oder
   teilvakanten Stelle, nur wenn es einen gibt.
 - **Übergangsmandat:** `<uebergangsmandat>true</uebergangsmandat>` in `<meta>`, nur wenn vermerkt.

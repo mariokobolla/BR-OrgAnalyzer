@@ -7,7 +7,14 @@ import { bankEntity, cockpitInput, plainInput, scenarioList } from './cockpitTes
 import type { DecisionMap } from './decisions.ts'
 import { exportToMeetingMarkdown, importFromMeetingMarkdown } from './markdownExport.ts'
 import { CASE_FIELDS, DOCUMENT_TEXT, SECTION_TITLES, listConsentCases, meetingFileName, sectionTitles } from './meetingDocument.ts'
-import { releasePerson, objectToTransfer, setSuggestedTarget, setTransferConsent, type PlanState } from './pool.ts'
+import {
+  releasePerson,
+  objectToTransfer,
+  setSuggestedTarget,
+  setTransferConsent,
+  setTransferNoticeDate,
+  type PlanState,
+} from './pool.ts'
 import { parseQuickInput } from './quickInput.ts'
 import { IST, META, buildSoll } from './testScenario.ts'
 import { applyTomToSoll, reverseEngineerTom } from './tom.ts'
@@ -552,6 +559,23 @@ describe('Zwei Pools, Besetzungsvorschläge und Übergangsmandat in Datei und Be
     expect(() => person('uebergang: true, uebergang_status: vielleicht')).toThrow(
       'Abschnitt „soll_pool“, Eintrag 1: „uebergang_status“ muss offen, kein_widerspruch, zugestimmt oder leer sein.',
     )
+  })
+
+  it('speichert den Zugang der Unterrichtung als unterrichtet_am und nennt in Pool 2 der Vorlage das Ende der Widerspruchsfrist', () => {
+    const plan = twoPools()
+    const carla = plan.sollPool.findIndex((person) => person.name === 'Carla')
+    const informed = setTransferNoticeDate(plan, carla, '2026-12-17')
+    const markdown = render(informed)
+
+    expect(markdown).toContain('uebergang_status: kein_widerspruch, unterrichtet_am: 2026-12-17, zielstelle: P007 }')
+    expect(importFromMeetingMarkdown(markdown).sollPool).toEqual(informed.sollPool)
+    // 17.01.2027 ist ein Sonntag: Die Frist endet am Montag (§ 193 BGB).
+    expect(markdown).toContain('(Kein Widerspruch (Frist abgelaufen), unterrichtet am 17.12.2026, Widerspruchsfrist bis 18.01.2027, Zielstelle P007)')
+
+    const file = (entry: string) => `---\nist: []\nsoll: []\nsoll_pool:\n  - { name: Anna, ${entry} }\n---\n`
+    const person = (entry: string) => importFromMeetingMarkdown(file(entry)).sollPool[0]
+    expect(person('uebergang: true, unterrichtet_am: 2026-02-30')).not.toHaveProperty('transferNoticeDate')
+    expect(person('unterrichtet_am: 2026-12-17')).not.toHaveProperty('transferNoticeDate')
   })
 
   it('trennt Abschnitt 5 in Pool 1 (offene Verbleibsanfragen, auch mit Widerspruch) und Pool 2 (vorgesehene Übergänge)', () => {
@@ -1268,13 +1292,16 @@ describe('Restrukturierungs-Cockpit und TSA in der Beschlussvorlage', () => {
 
     const bankData = assembleCockpitData(plainInput('bank'))
     expect(exportToMeetingMarkdown(plain.bank.ist, plain.bank.soll, plainDiff, { ...options, cockpit: bankData })).toBe(without)
-    // Für die Käufer-Niederlassung ändert sich ohne Anlass nur der Hinweis in Abschnitt 6 (siehe unten), nicht der Rest.
+    // Für die Käufer-Niederlassung ändern sich ohne Anlass nur der Hinweis in Abschnitt 6 (siehe unten) und Überschrift und
+    // Einleitung des Pools im Übergang („Übergang ohne Stelle“ statt „Pool 2“), nicht der Rest.
     const buyerData = assembleCockpitData(plainInput('buyer'))
+    const buyerMarkdown = exportToMeetingMarkdown(plain.bank.ist, plain.bank.soll, plainDiff, { ...options, cockpit: buyerData })
+    expect(buyerMarkdown).toContain(`### ${DOCUMENT_TEXT.acquirerPoolTitle}\n\n${DOCUMENT_TEXT.acquirerPoolIntro}\n`)
     expect(
-      exportToMeetingMarkdown(plain.bank.ist, plain.bank.soll, plainDiff, { ...options, cockpit: buyerData }).replace(
-        ` ${GOVERNANCE_NOTE}`,
-        '',
-      ),
+      buyerMarkdown
+        .replace(` ${GOVERNANCE_NOTE}`, '')
+        .replace(DOCUMENT_TEXT.acquirerPoolTitle, DOCUMENT_TEXT.transferPoolTitle)
+        .replace(DOCUMENT_TEXT.acquirerPoolIntro, DOCUMENT_TEXT.transferPoolIntro),
     ).toBe(without)
     expect(without).not.toContain('Bilanzen & TSA-Restrukturierung')
     expect(without).not.toContain('TSA')

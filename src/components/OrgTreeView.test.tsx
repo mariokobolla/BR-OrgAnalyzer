@@ -5,10 +5,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { I18nProvider } from '../i18n/I18nProvider.tsx'
 import { LOCALES, type Locale } from '../i18n/locale.ts'
 import { countGermanFragments, expectNoGerman } from '../i18n/testDom.ts'
-import type { DiffFinding, EmployeeNode, GovernanceFinding, OrgTree } from '../types.ts'
+import type { DiffFinding, EmployeeNode, GovernanceFinding, OrgTree, PositionOccupant } from '../types.ts'
 import { analyzeDiff, groupFindingsByNode } from '../utils/betrvg.ts'
 import { describeFinding } from '../utils/findingText.ts'
 import { parseQuickInput } from '../utils/quickInput.ts'
+import type { StatusView } from '../utils/transferStatus.ts'
 import { effectiveDepartments, flattenTree, indexTree } from '../utils/tree.ts'
 import { filterTree, type TreeFilterResult } from '../utils/treeFilter.ts'
 import { OrgTreeView, type TreeEditing } from './OrgTreeView.tsx'
@@ -872,5 +873,30 @@ describe('OrgTreeView: Sprache der Oberfläche', () => {
 
     expect(container.innerHTML).toBe(german)
     expect(german).toContain('Geteilte Stelle (2 Personen)')
+  })
+
+  it('zeigt am Besetzungsvorschlag den Stand des Übergangs und sperrt „Vorschlag übernehmen“ bei einem Widerspruch', () => {
+    const base = editing()
+    /** Gamma offen, Kappa mit Widerspruch, die Person nur mit Personalnummer ohne Stand */
+    const suggestionStatus = (person: PositionOccupant): StatusView | null =>
+      person.name === 'Gamma'
+        ? { text: 'Bank SE: Offen – Widerspruch noch möglich', title: 'Stand', tone: 'info', blocked: false }
+        : person.name === 'Kappa'
+          ? { text: 'Bank SE: Widerspruch § 613a Abs. 6 – bleibt bei der Bank SE', title: 'Stand', tone: 'blocked', blocked: true }
+          : null
+    show('de', { editing: { ...base, fill: { ...base.fill!, suggestionStatus } } })
+
+    const proposals = rows('P003', EXPECTED.de.suggestions)
+    expect(proposals.map((proposal) => proposal.querySelector('span.basis-full')?.textContent)).toEqual([
+      'Bank SE: Offen – Widerspruch noch möglich',
+      'Bank SE: Widerspruch § 613a Abs. 6 – bleibt bei der Bank SE',
+      undefined,
+    ])
+    const [open, blocked, plain] = proposals.map((proposal) => proposal.querySelector('button')!)
+    expect([open.disabled, blocked.disabled, plain.disabled]).toEqual([false, true, false])
+    expect(blocked.title).toBe(
+      'Widerspruch erfasst (§ 613a Abs. 6 BGB): Die Person bleibt bei der Bank SE und kann diese Stelle nicht besetzen',
+    )
+    expect(open.title).toBe(EXPECTED.de.acceptTitle)
   })
 })

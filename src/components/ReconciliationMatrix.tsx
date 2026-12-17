@@ -1,6 +1,8 @@
 import { memo, useDeferredValue, useId, useMemo, useState } from 'react'
 import { formatFteFor, useI18n } from '../i18n/index.ts'
+import { calculateObjectionDeadline } from '../utils/betrvg.ts'
 import { shortGrade } from '../utils/findingText.ts'
+import { todayIso } from '../utils/meetingDocument.ts'
 import {
   PERSON_DISPOSITIONS,
   dispositionBasis,
@@ -9,9 +11,10 @@ import {
   type PersonDisposition,
   type PersonLink,
 } from '../utils/personBalance.ts'
+import { describeObjectionDeadline } from '../utils/transferStatus.ts'
 import { DISPOSITION_STYLES, NONE, filterLinks, useShowMore, type MatrixFilter } from './cockpitView.ts'
 import { ShowMoreBar } from './CockpitParts.tsx'
-import { INPUT, LABEL, TAG } from './ui.ts'
+import { INPUT, LABEL, STATUS_TONE_TEXT, TAG } from './ui.ts'
 
 /** Zeilen, die die Matrix anfangs und je Klick auf „Weitere anzeigen“ zeichnet; große Organisationen haben tausende Köpfe. */
 const DEFAULT_PAGE = 100
@@ -30,10 +33,12 @@ export interface ReconciliationMatrixProps {
 
 interface MatrixRowProps {
   link: PersonLink
+  /** Heutiges Datum (ISO) für die Widerspruchsfrist in Pool 2 */
+  today: string
 }
 
 /** Eine Zeile der Matrix. Sie ist gemerkt, damit eine neue Suche nur die geänderten Zeilen zeichnet. */
-const MatrixRow = memo(function MatrixRow({ link }: MatrixRowProps) {
+const MatrixRow = memo(function MatrixRow({ link, today }: MatrixRowProps) {
   const { locale, t } = useI18n()
   const text = t.cockpit.matrix
   const failure = link.disposition === 'lost' || link.disposition === 'conflict'
@@ -43,6 +48,12 @@ const MatrixRow = memo(function MatrixRow({ link }: MatrixRowProps) {
       : link.suggestedBuyerNodeId !== undefined
         ? text.proposal(link.suggestedBuyerNodeId)
         : NONE
+  const consent = link.consent ?? 'pending'
+  // Nur mit erfasstem Zugang der Unterrichtung: Ohne ihn stünde bei jeder offenen Person derselbe Hinweis.
+  const deadline =
+    link.disposition === 'pool2' && link.noticeDate !== undefined
+      ? describeObjectionDeadline(calculateObjectionDeadline(link.noticeDate), consent, today, locale)
+      : null
   return (
     <tr className={`border-t border-slate-200 ${failure ? 'bg-red-50' : ''}`}>
       <th scope="row" className={`${CELL} text-left font-normal`}>
@@ -67,7 +78,12 @@ const MatrixRow = memo(function MatrixRow({ link }: MatrixRowProps) {
           <span className={`${TAG} ${DISPOSITION_STYLES[link.disposition].badge}`}>{dispositionLabel(link.disposition, locale)}</span>
           {link.objected === true && <span className={`${TAG} bg-rose-50 text-rose-900 ring-rose-300`}>{t.pool.names.objection}</span>}
         </span>
-        {link.disposition === 'pool2' && <span className="mt-0.5 block text-slate-600">{t.pool.names.consent[link.consent ?? 'pending']}</span>}
+        {link.disposition === 'pool2' && <span className="mt-0.5 block text-slate-600">{t.pool.names.consent[consent]}</span>}
+        {deadline && (
+          <span className={`mt-0.5 block font-semibold ${STATUS_TONE_TEXT[deadline.tone]}`} title={t.pool.deadline.note}>
+            {deadline.text}
+          </span>
+        )}
       </td>
       <td className={`${CELL} text-slate-700`}>{dispositionBasis(link, locale)}</td>
     </tr>
@@ -87,6 +103,7 @@ export function ReconciliationMatrix({ persons, filter, onFilterChange, pageSize
   const deferred = useDeferredValue(query)
   const rows = useMemo(() => filterLinks(persons.links, filter, deferred), [persons.links, filter, deferred])
   const page = useShowMore(rows.length, pageSize, `${filter}\u0000${deferred}`)
+  const today = todayIso()
 
   const chip = (value: MatrixFilter, label: string, count: number) => {
     const selected = filter === value
@@ -176,7 +193,7 @@ export function ReconciliationMatrix({ persons, filter, onFilterChange, pageSize
               </thead>
               <tbody>
                 {rows.slice(0, page.limit).map((link) => (
-                  <MatrixRow key={link.key} link={link} />
+                  <MatrixRow key={link.key} link={link} today={today} />
                 ))}
               </tbody>
             </table>

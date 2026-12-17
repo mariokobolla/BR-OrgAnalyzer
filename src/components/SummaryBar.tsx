@@ -78,10 +78,12 @@ interface SummaryBarProps {
   obsConflicts: number
   /** Befunde zur bankinternen Kompetenzordnung im Zuständigkeitsbereich des Betriebsrats (nicht blockierend) */
   governance: readonly GovernanceFinding[]
+  /** Käufer-Niederlassung im Aufbau: Pool 2 heißt dort „Übergang ohne Stelle“ (es gibt nur diesen Pool) */
+  acquirer?: boolean
 }
 
 /** Live-Erkennung: Zähler der Prüfpunkte im Zuständigkeitsbereich des Betriebsrats. */
-export function SummaryBar({ diff, staffReduction, continuedEmployment, obsConflicts, governance }: SummaryBarProps) {
+export function SummaryBar({ diff, staffReduction, continuedEmployment, obsConflicts, governance, acquirer = false }: SummaryBarProps) {
   const { locale, t } = useI18n()
   const text = t.summary.bar
   const relevant = diff.findings.filter((finding) => finding.brRelevant)
@@ -90,7 +92,11 @@ export function SummaryBar({ diff, staffReduction, continuedEmployment, obsConfl
   const thresholdReached = staffReduction >= STAFF_REDUCTION_THRESHOLD
   const { warnings, infos } = countSeverities(governance)
   const labelOf = (key: ItemKey): string =>
-    key === 'FUEHRUNGSSPANNE' ? text.items.FUEHRUNGSSPANNE(MAX_DIRECT_REPORTS) : text.items[key]
+    key === 'FUEHRUNGSSPANNE'
+      ? text.items.FUEHRUNGSSPANNE(MAX_DIRECT_REPORTS)
+      : key === 'POOL2' && acquirer
+        ? text.acquirerPool
+        : text.items[key]
 
   return (
     <section aria-label={text.title} className={`${CARD} flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3`}>

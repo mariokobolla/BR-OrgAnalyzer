@@ -22,11 +22,17 @@ import {
   moveToTransferPool,
   objectToTransfer,
   reconcilePool,
+  recordObjection,
   releasePerson,
   setSuggestedTarget,
   setTransferConsent,
+  setTransferNoticeDate,
+  withdrawPerson,
+  type ObjectionOutcome,
+  type PersonRef,
   type PlanState,
   type ReleaseMode,
+  type Withdrawal,
 } from './pool.ts'
 import { hasOccupantIdentity, sameOccupants } from './occupancy.ts'
 import { DEPARTURE_REASONS } from './personBalance.ts'
@@ -75,20 +81,29 @@ export interface Snapshot {
   departures?: readonly Departure[]
 }
 
+/**
+ * Ein Stand im Verlauf für „Rückgängig“ und „Wiederholen“. `link` verbindet ihn mit dem Schritt der anderen Gesellschaft, der
+ * zur selben Aktion gehört (z. B. ein Widerspruch bei der Bank SE, der die Käufer-Niederlassung bereinigt): „Rückgängig“ nimmt
+ * dann beide zurück (`undoProject` in projectState.ts). Der Verlauf wird nicht gespeichert.
+ */
+export interface HistoryStep extends Snapshot {
+  link?: string
+}
+
 export interface Board extends Snapshot {
   /** Frühere Stände von IST, SOLL, Pool, TOM, Beschlüssen und den Angaben des Cockpits (Szenarien, Einheiten, Ausscheiden) für „Rückgängig“ */
-  past: Snapshot[]
+  past: HistoryStep[]
   /**
    * Rückgängig gemachte Stände für „Wiederholen“ (der zuletzt rückgängig gemachte steht hinten). Jede neue Änderung leert
    * die Liste: Wer nach „Rückgängig“ etwas anderes tut, kann das Verworfene nicht mehr wiederholen.
    */
-  future: Snapshot[]
+  future: HistoryStep[]
   /**
    * Letzte zusammengefasste Änderung (am TOM, an den Beschlüssen, an Szenarien, Einheiten-Angaben oder am Ausscheiden): Mehrere
    * Eingaben in dasselbe Feld (jede Ziffer ändert den Wert) bilden einen Schritt für „Rückgängig“. Gilt nur, solange `past`
    * unverändert ist, d. h. keine andere Änderung dazwischenkam.
    */
-  coalesce?: { key: string; past: Snapshot[] }
+  coalesce?: { key: string; past: HistoryStep[] }
 }
 
 /** Fachliche Angaben einer Stelle, die beim Abgleich von IST-Korrekturen feldweise übernommen werden. */
@@ -214,7 +229,7 @@ function settle(state: Board): Board {
  * Der Stand nach einer Änderung: der bisherige kommt auf `past` (oder `past` ist bereits fortgeschrieben, siehe `editTom`),
  * und `future` ist leer, denn eine neue Änderung beendet „Wiederholen“. Hier gilt auch die Regel zu den Szenarien (`settle`).
  */
-function advance(board: Board, changes: Partial<Snapshot>, past: Snapshot[] = [...board.past, snapshot(board)]): Board {
+function advance(board: Board, changes: Partial<Snapshot>, past: HistoryStep[] = [...board.past, snapshot(board)]): Board {
   return { ...settle({ ...board, ...changes }), past, future: [] }
 }
 
@@ -373,16 +388,43 @@ export function editIst(board: Board, update: (ist: OrgTree) => OrgTree): IstEdi
   return { board: advance(board, { ist, soll: merged.tree, sollPool }), sync: 'merged', issues: [] }
 }
 
+/** Der Stand mit der Kennung der verknüpften Aktion, zu der er gehört; ohne Kennung unverändert. */
+function withLink(step: Snapshot, link: string | undefined): HistoryStep {
+  return link === undefined ? step : { ...step, link }
+}
+
 /** Macht die letzte Änderung an IST, SOLL, Mitarbeiter-Pool oder TOM rückgängig; sie lässt sich mit `redoBoard` wiederholen. */
 export function undoBoard(board: Board): Board {
   const last = board.past[board.past.length - 1]
-  return last ? { ...last, past: board.past.slice(0, -1), future: [...board.future, snapshot(board)] } : board
+  if (!last) return board
+  const { link, ...state } = last
+  return { ...state, past: board.past.slice(0, -1), future: [...board.future, withLink(snapshot(board), link)] }
 }
 
 /** „Wiederholen“: stellt die zuletzt rückgängig gemachte Änderung wieder her; ohne solche bleibt das Board unverändert. */
 export function redoBoard(board: Board): Board {
   const next = board.future[board.future.length - 1]
-  return next ? { ...next, past: [...board.past, snapshot(board)], future: board.future.slice(0, -1) } : board
+  if (!next) return board
+  const { link, ...state } = next
+  return { ...state, past: [...board.past, withLink(snapshot(board), link)], future: board.future.slice(0, -1) }
+}
+
+/**
+ * Kennzeichnet die letzte Änderung als Teil der Aktion `link`, die auch die andere Gesellschaft geändert hat (siehe
+ * `HistoryStep`). Sie lässt sich danach nicht mehr mit weiteren Eingaben zu einem Schritt zusammenfassen. Ohne Änderung im
+ * Verlauf bleibt das Board unverändert.
+ */
+export function linkLastStep(board: Board, link: string): Board {
+  const last = board.past[board.past.length - 1]
+  if (!last) return board
+  const { coalesce: _coalesce, ...rest } = board
+  return { ...rest, past: [...board.past.slice(0, -1), { ...last, link }] }
+}
+
+/** Kennung der verknüpften Aktion des nächsten Schritts für „Rückgängig“ (`past`) bzw. „Wiederholen“ (`future`), falls es eine gibt. */
+export function stepLink(board: Board, side: 'past' | 'future'): string | undefined {
+  const steps = board[side]
+  return steps[steps.length - 1]?.link
 }
 
 /**
@@ -537,13 +579,16 @@ export function assignFromPool(board: Board, poolIndex: number, targetId: string
  * Nimmt die Person `poolIndex` als ausgeschieden aus dem Pool. Siehe `dismissPoolPerson`. Hat die Person einen Namen oder eine
  * Personalnummer, wird sie zugleich als Ausscheiden (Grund „Sonstiges“) erfasst, damit der Erhaltungssatz der Personenbilanz
  * sie nicht als verloren führt; beides ist ein Schritt für „Rückgängig“. Nicht erfasst werden Fremdpersonal (der Erhaltungssatz
- * zählt nur interne Köpfe) und wer dort schon steht (sein Grund bleibt).
+ * zählt nur interne Köpfe) und wer dort schon steht (sein Grund bleibt). Mit `recordDeparture` false entfällt nur der
+ * Pool-Eintrag (Käufer-Niederlassung im Aufbau: Ausscheiden erfasst die Bank SE, bei der das Arbeitsverhältnis bis zum
+ * Übergang besteht).
  */
-export function dismissFromPool(board: Board, poolIndex: number): Board {
+export function dismissFromPool(board: Board, poolIndex: number, recordDeparture = true): Board {
   const person = Number.isInteger(poolIndex) ? board.sollPool[poolIndex] : undefined
   const next = dismissPoolPerson(board, poolIndex)
   if (next.soll === board.soll && next.sollPool === board.sollPool) return board
-  const departures = person === undefined ? undefined : departuresWith(board.departures ?? [], person)
+  const departures =
+    person === undefined || !recordDeparture ? undefined : departuresWith(board.departures ?? [], person)
   return advance(board, { soll: next.soll, sollPool: next.sollPool, ...(departures === undefined ? {} : { departures }) })
 }
 
@@ -578,9 +623,61 @@ export function objectTransfer(board: Board, poolIndex: number): Board {
   return applyPlan(board, objectToTransfer(board, poolIndex))
 }
 
-/** Stand der Unterrichtung bzw. Zustimmung der Person `poolIndex` in Pool 2. Siehe `setTransferConsent`. */
+/** Stand des Übergangs der Person `poolIndex` in Pool 2. Siehe `setTransferConsent`. */
 export function setPoolConsent(board: Board, poolIndex: number, consent: TransferConsent): Board {
   return applyPlan(board, setTransferConsent(board, poolIndex, consent))
+}
+
+/**
+ * Zugang der Unterrichtung (§ 613a Abs. 5 BGB) der Person `poolIndex` in Pool 2; leer entfernt ihn. Siehe
+ * `setTransferNoticeDate`. Aufeinanderfolgende Eingaben für dieselbe Person (ein Datumsfeld meldet beim Tippen jede gültige
+ * Zwischenstufe) bilden einen Schritt für „Rückgängig“.
+ */
+export function setPoolNoticeDate(board: Board, poolIndex: number, date: string | undefined): Board {
+  const next = setTransferNoticeDate(board, poolIndex, date)
+  if (next.soll === board.soll && next.sollPool === board.sollPool) return board
+  return advanceCoalesced(board, { soll: next.soll, sollPool: next.sollPool }, `transferNoticeDate:${poolIndex}`)
+}
+
+/** Stelle, von der eine Person gelöst wird, bevor sie den geplanten Stand verlässt (siehe `withdrawFromBoard`). */
+export interface WithdrawRelease {
+  nodeId: string
+  /** Die Stelle bleibt vakant (`VACATE`) oder entfällt (`DISSOLVE`), wie beim Entfernen einer besetzten Stelle */
+  mode: 'VACATE' | 'DISSOLVE'
+  /** Bei einer geteilten Stelle die Position der Person unter den Besetzungen */
+  occupantIndex?: number
+}
+
+/**
+ * Nimmt die Person ganz aus dem geplanten Stand (siehe `withdrawPerson`): von ihren Stellen, aus den Besetzungsvorschlägen und
+ * aus dem Pool. Mit `release` wird zuvor die Stelle `release.nodeId` wie beim Entfernen gelöst (vakant bzw. gestrichen); sie
+ * steht nicht unter `vacated`, und `pooled` meint nur einen Pool-Eintrag, den es schon vorher gab. Ein Schritt für
+ * „Rückgängig“; führt der Stand die Person nirgends, bleibt das Board unverändert.
+ */
+export function withdrawFromBoard(
+  board: Board,
+  person: PersonRef,
+  release?: WithdrawRelease,
+): { board: Board; withdrawal: Withdrawal } {
+  const start: PlanState = release
+    ? releasePerson(board, release.nodeId, release.mode, board.ist, release.occupantIndex, true)
+    : board
+  const withdrawal = withdrawPerson(start, person)
+  const pooled = board.sollPool.some((entry) => isSamePerson(entry, person))
+  return { board: applyPlan(board, withdrawal.state), withdrawal: { ...withdrawal, pooled } }
+}
+
+/**
+ * Erfasst den Widerspruch der Person gegen den Übergang (§ 613a Abs. 6 BGB) bei dieser Gesellschaft, siehe `recordObjection`.
+ * Ein Schritt für „Rückgängig“; ist nichts zu erfassen, bleibt das Board unverändert.
+ */
+export function recordObjectionOn(
+  board: Board,
+  person: PersonRef,
+  fallback?: PoolPerson,
+): { board: Board; outcome: ObjectionOutcome } {
+  const { state, outcome } = recordObjection(board, person, board.ist, fallback)
+  return { board: applyPlan(board, state), outcome }
 }
 
 /** Geplante Zielstelle beim neuen Arbeitgeber der Person `poolIndex` in Pool 2. Siehe `setSuggestedTarget`. */

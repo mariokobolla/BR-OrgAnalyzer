@@ -1,8 +1,18 @@
 import { describe, expect, it } from 'vitest'
-import type { MeetingMeta, TomCapability } from '../types.ts'
+import type { MeetingMeta, PoolPerson, TomCapability } from '../types.ts'
 import { SAMPLE_HYBRID_BANK } from '../sampleData.ts'
-import { analyzeDiff } from './betrvg.ts'
-import { acceptSuggestion, addScenario, createBoard, editDecisions, editTom, recordDeparture, undoBoard, type Board } from './board.ts'
+import { analyzeDiff, isVacant } from './betrvg.ts'
+import {
+  acceptSuggestion,
+  addScenario,
+  createBoard,
+  editDecisions,
+  editTom,
+  recordDeparture,
+  releaseSollPerson,
+  undoBoard,
+  type Board,
+} from './board.ts'
 import { DEFAULT_CARVE_OUT_OPTIONS, type CarveOutOptions } from './carveOut.ts'
 import { withDecision } from './decisions.ts'
 import { EMPTY_META, listConsentCases } from './meetingDocument.ts'
@@ -26,14 +36,20 @@ import {
   entityFromState,
   entityState,
   evaluateCockpit,
+  isAcquirerBuildUp,
   isEntityDirty,
   isProjectDirty,
   markSaved,
+  normalizeAcquirerPool,
+  objectAtBank,
+  objectFromBuyer,
   projectXmlState,
+  redoProject,
   seedTomFromTags,
   tagUnits,
   tomCsvOptions,
   tsaByPosition,
+  undoProject,
   updateEntity,
 } from './projectState.ts'
 import { parseQuickInput } from './quickInput.ts'
@@ -304,6 +320,115 @@ describe('Datenstände für Dateien', () => {
     expect(reopened.activeScenarioId).toBe(board.activeScenarioId)
     // Ohne Angaben bleibt das Board, wie es war.
     expect(createBoard(IST, IST, [], TOM, undefined, boardExtrasOf({}))).toEqual(createBoard(IST, IST, [], TOM))
+  })
+})
+
+describe('Übergang zwischen den Gesellschaften: Widerspruch (§ 613a Abs. 6 BGB) und Aufbau der Käufer-Niederlassung', () => {
+  /** Bank SE mit Petra Richter und Lukas Wolf in Pool 2; die Käufer-Niederlassung trägt beide als Besetzungsvorschlag. */
+  const project = () => {
+    const bank = altBank()
+    return { bank: createBoard(bank.ist, bank.soll, bank.sollPool, bank.tom), buyer: deriveBuyer(bank, options()).board }
+  }
+  const PETRA = 'Petra Richter'
+  const petraIndex = (board: Board) => board.sollPool.findIndex((person) => person.name === PETRA)
+  const proposalsOf = (board: Board) =>
+    flattenTree(board.soll).flatMap((node) => (node.suggestedOccupants ?? []).map((person) => `${node.id}:${person.name}`))
+  /** Die Käufer-Niederlassung hat Petra Richters Vorschlag übernommen: Sie besetzt dort die Stelle. */
+  const accepted = (buyer: Board) => {
+    const target = flattenTree(buyer.soll).find((node) => node.suggestedOccupants?.some((person) => person.name === PETRA))!
+    const index = target.suggestedOccupants!.findIndex((person) => person.name === PETRA)
+    return { board: acceptSuggestion(buyer, target.id, index), nodeId: target.id }
+  }
+
+  it('bereinigt bei einem Widerspruch bei der Bank SE die Käufer-Niederlassung; „Rückgängig“ nimmt beides in einem Schritt zurück', () => {
+    const boards = project()
+    const before = proposalsOf(boards.buyer)
+    expect(before.filter((entry) => entry.endsWith(`:${PETRA}`))).toHaveLength(1)
+
+    const result = objectAtBank(boards, petraIndex(boards.bank))!
+
+    expect(result.bank).toBe('recorded')
+    expect(result.boards.bank!.sollPool.find((person) => person.name === PETRA)).toMatchObject({ objected613a: true })
+    expect(proposalsOf(result.boards.buyer!)).toEqual(before.filter((entry) => !entry.endsWith(`:${PETRA}`)))
+    expect(result.buyer).toEqual({
+      state: expect.anything(),
+      vacated: [],
+      proposals: [before.find((entry) => entry.endsWith(`:${PETRA}`))!.split(':')[0]],
+      pooled: false,
+    })
+
+    // Ein Schritt für beide Gesellschaften, gleich, wo „Rückgängig“ gewählt wird.
+    const undone = undoProject(result.boards, 'buyer')
+    expect(undone.bank!.sollPool).toBe(boards.bank.sollPool)
+    expect(undone.buyer!.soll).toBe(boards.buyer.soll)
+    const redone = redoProject(undone, 'bank')
+    expect(redone.bank!.sollPool).toBe(result.boards.bank!.sollPool)
+    expect(redone.buyer!.soll).toBe(result.boards.buyer!.soll)
+  })
+
+  it('macht eine dort schon besetzte Stelle wieder vakant und lässt eine seither geänderte Gesellschaft beim Rückgängig stehen', () => {
+    const boards = project()
+    const { board: buyer, nodeId } = accepted(boards.buyer)
+    const result = objectAtBank({ bank: boards.bank, buyer }, petraIndex(boards.bank))!
+
+    expect(result.buyer).toMatchObject({ vacated: [nodeId], pooled: false })
+    expect(isVacant(flattenTree(result.boards.buyer!.soll).find((node) => node.id === nodeId)!)).toBe(true)
+
+    // Die Käufer-Niederlassung wurde danach weiter bearbeitet: „Rückgängig“ bei der Bank SE nimmt nur deren Schritt zurück.
+    const later = { ...result.boards, buyer: editTom(result.boards.buyer!, () => TOM) }
+    const undone = undoProject(later, 'bank')
+    expect(undone.bank!.sollPool).toBe(boards.bank.sollPool)
+    expect(undone.buyer).toBe(later.buyer)
+    // Ohne Käufer-Niederlassung ändert sich nur die Bank SE.
+    expect(objectAtBank({ bank: boards.bank, buyer: null }, petraIndex(boards.bank))?.buyer).toBeNull()
+    expect(objectAtBank(boards, -1)).toBeNull()
+  })
+
+  it('erfasst einen bei der Käufer-Niederlassung bekannt gewordenen Widerspruch bei der Bank SE: aus dem Pool oder von der Stelle', () => {
+    const boards = project()
+    const { board: seated, nodeId } = accepted(boards.buyer)
+
+    // Von der Stelle: Sie bleibt vakant, bei der Bank SE liegt die Person in Pool 1 mit Widerspruch.
+    const fromPosition = objectFromBuyer({ bank: boards.bank, buyer: seated }, { nodeId, mode: 'VACATE' })!
+    expect(fromPosition.bank).toBe('recorded')
+    expect(isVacant(flattenTree(fromPosition.boards.buyer!.soll).find((node) => node.id === nodeId)!)).toBe(true)
+    expect(fromPosition.boards.buyer!.sollPool).toEqual([])
+    expect(fromPosition.boards.bank!.sollPool.find((person) => person.name === PETRA)).toMatchObject({ objected613a: true })
+    expect(fromPosition.buyer).toMatchObject({ pooled: false })
+
+    // Aus dem Pool der Käufer-Niederlassung (Person ohne Stelle im Übergang).
+    const pooled = releaseSollPerson(seated, nodeId, 'VACATE', undefined, true)
+    const fromPool = objectFromBuyer({ bank: boards.bank, buyer: pooled }, { poolIndex: 0 })!
+    expect(fromPool.boards.buyer!.sollPool).toEqual([])
+    expect(fromPool.buyer).toMatchObject({ pooled: true })
+    const undone = undoProject(fromPool.boards, 'buyer')
+    expect(undone.bank!.sollPool).toBe(boards.bank.sollPool)
+    expect(undone.buyer!.sollPool).toBe(pooled.sollPool)
+
+    // Schon erfasst: Die Bank SE bleibt, die Käufer-Niederlassung wird trotzdem bereinigt.
+    const again = objectFromBuyer({ bank: fromPool.boards.bank, buyer: pooled }, { poolIndex: 0 })!
+    expect(again.bank).toBe('already')
+    expect(again.boards.bank).toBe(fromPool.boards.bank)
+    expect(objectFromBuyer({ bank: boards.bank, buyer: null }, { poolIndex: 0 })).toBeNull()
+  })
+
+  it('erkennt die Käufer-Niederlassung im Aufbau und führt jede Person ihres Pools als Person im Übergang', () => {
+    expect(isAcquirerBuildUp('buyer', { ist: [] })).toBe(true)
+    expect(isAcquirerBuildUp('buyer', { ist: IST })).toBe(false)
+    expect(isAcquirerBuildUp('bank', { ist: [] })).toBe(false)
+    expect(isAcquirerBuildUp('buyer', null)).toBe(false)
+
+    const person: PoolPerson = { oldNodeId: 'U03', name: 'Anna Alpha', oldTitle: 'x', oldGrade: 9, oldLocation: 'FRA', oldDepartment: '', isInternal: true }
+    const objected = { ...person, name: 'Bert Beta', objected613a: true }
+    const transfer = { ...person, name: 'Cora Gamma', transfer: true }
+    expect(normalizeAcquirerPool([person, objected, transfer])).toEqual([{ ...person, transfer: true }, objected, transfer])
+    const clean = [objected, transfer]
+    expect(normalizeAcquirerPool(clean)).toBe(clean)
+
+    // Ältere Käufer-Dateien: Pool 1 wird beim Laden zum Übergang; mit eigenem IST bleibt der Pool, wie er ist.
+    const loaded = entityFromState({ meta: META, ist: [], soll: [], sollPool: [person], tom: [] })
+    expect(loaded.board.sollPool).toEqual([{ ...person, transfer: true }])
+    expect(entityFromState({ meta: META, ist: IST, soll: IST, sollPool: [person], tom: [] }).board.sollPool).toEqual([person])
   })
 })
 

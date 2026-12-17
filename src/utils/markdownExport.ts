@@ -174,6 +174,9 @@ function poolToYaml(person: PoolPerson) {
     ...(person.transferConsent && person.transferConsent !== 'pending'
       ? { uebergang_status: CONSENT_YAML[person.transferConsent] }
       : {}),
+    ...(person.transfer && person.transferNoticeDate && isValidIsoDate(person.transferNoticeDate)
+      ? { unterrichtet_am: person.transferNoticeDate }
+      : {}),
     ...(person.objected613a ? { widerspruch_613a: true } : {}),
     ...(person.suggestedTargetId ? { zielstelle: person.suggestedTargetId } : {}),
   }
@@ -395,7 +398,8 @@ function renderHints(document: MeetingDocument): string[] {
   }
 
   if (document.transferPool.length > 0) {
-    lines.push('', `### ${DOCUMENT_TEXT.transferPoolTitle}`, '', DOCUMENT_TEXT.transferPoolIntro, '')
+    const { title, intro } = document.transferPoolHeading
+    lines.push('', `### ${title}`, '', intro, '')
     for (const hint of document.transferPool) {
       lines.push(
         `- **${esc(hint.label)}** – ${hint.measure} (${esc(hint.before)} → ${esc(hint.after)}). ${hint.assessment}`,
@@ -683,6 +687,8 @@ function readPool(value: unknown): PoolPerson[] {
       throw new Error(`${where}: „uebergang_status“ muss offen, kein_widerspruch, zugestimmt oder leer sein.`)
     }
     const suggestedTargetId = readString(item.zielstelle).trim()
+    // Ein ungültiges Datum wird überlesen (wie `unterrichtung_am` der Sitzungsdaten).
+    const noticeDate = readString(item.unterrichtet_am).trim()
     return {
       oldNodeId: readString(item.stelle).trim(),
       name,
@@ -694,9 +700,10 @@ function readPool(value: unknown): PoolPerson[] {
       isInternal: item.intern !== false,
       ...(fte === undefined ? {} : { fte }),
       ...(note === '' ? {} : { note }),
-      // Zustimmung und Zielstelle gehören zu Pool 2, ein Widerspruch (§ 613a Abs. 6 BGB) zu Pool 1.
+      // Stand, Unterrichtung und Zielstelle gehören zu Pool 2, ein Widerspruch (§ 613a Abs. 6 BGB) zu Pool 1.
       ...(transfer ? { transfer: true } : {}),
       ...(transfer && consent !== undefined && consent !== 'pending' ? { transferConsent: consent } : {}),
+      ...(transfer && isValidIsoDate(noticeDate) ? { transferNoticeDate: noticeDate } : {}),
       ...(!transfer && item.widerspruch_613a === true ? { objected613a: true } : {}),
       ...(transfer && suggestedTargetId !== '' ? { suggestedTargetId } : {}),
     }

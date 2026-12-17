@@ -500,9 +500,10 @@ function hintSection(document: MeetingDocument): Block[] {
   }
 
   if (document.transferPool.length > 0) {
+    const { title, intro } = document.transferPoolHeading
     blocks.push(
-      heading(DOCUMENT_TEXT.transferPoolTitle, 2),
-      para([run(DOCUMENT_TEXT.transferPoolIntro, { italics: true, color: MUTED })], { spacing: { after: 100 } }),
+      heading(title, 2),
+      para([run(intro, { italics: true, color: MUTED })], { spacing: { after: 100 } }),
     )
     document.transferPool.forEach(bullet)
   }

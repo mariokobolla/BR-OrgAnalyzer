@@ -246,7 +246,7 @@ describe('extractCarveOutState: Auswahl der Stellen und Personen', () => {
     expect(ambiguous.state.sollPool.map((person) => person.name)).toEqual(['Hanna Neu'])
   })
 
-  it('führt Zielstelle und Stand der Unterrichtung im Pool 2 des neuen Arbeitgebers fort', () => {
+  it('führt Zielstelle, Stand des Übergangs und Zugang der Unterrichtung im Pool 2 des neuen Arbeitgebers fort', () => {
     const alt = altBank(['Petra Richter'])
     const hanna: PoolPerson = {
       oldNodeId: 'X99',
@@ -258,6 +258,7 @@ describe('extractCarveOutState: Auswahl der Stellen und Personen', () => {
       isInternal: true,
       transfer: true,
       transferConsent: 'no_objection',
+      transferNoticeDate: '2026-12-17',
       suggestedTargetId: 'ZV99',
       note: 'Hinweis der Alt-Organisation',
     }
@@ -274,6 +275,7 @@ describe('extractCarveOutState: Auswahl der Stellen und Personen', () => {
         isInternal: true,
         transfer: true,
         transferConsent: 'no_objection',
+        transferNoticeDate: '2026-12-17',
       },
     ])
     expect(notes.some((note) => note.includes('Zielstelle von 1 Person in Pool 2 ist keine übertragene Stelle'))).toBe(true)

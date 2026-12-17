@@ -1,9 +1,12 @@
 import type { EmployeeNode, OrgTree, PoolPerson, PositionOccupant, TransferConsent } from '../types.ts'
-import { findPersonPosition, isSamePerson, isVacant, poolPersonNode } from './betrvg.ts'
+import { findPersonPosition, isSamePerson, isVacant, isValidIsoDate, poolPersonNode } from './betrvg.ts'
 import { roundFte } from './fte.ts'
 import { getNodeOccupants, occupancyOf } from './occupancy.ts'
-import { effectiveDepartments, indexTree } from './tree.ts'
+import { effectiveDepartments, flattenTree, indexTree } from './tree.ts'
 import { clearSuggestionsFor, removeNode, setNodeOccupants } from './treeEdit.ts'
+
+/** Angaben, an denen sich eine Person erkennen lässt (siehe `isSamePerson`): Personalnummer, sonst Name. */
+export type PersonRef = Pick<PositionOccupant, 'name' | 'personnelNumber'>
 
 /**
  * Überschrift des Mitarbeiter-Pools als Ganzes (beide Pools zusammen), z. B. in der Management Summary der Vorlage.
@@ -17,20 +20,37 @@ export const POOL1_TITLE = 'Pool 1: Ohne Stelle / Verbleib ungeklärt (Alt-AG)'
 /** Pool 2: Personen, deren Arbeitsverhältnis im Betriebsübergang (§ 613a BGB) auf den neuen Arbeitgeber übergeht. */
 export const POOL2_TITLE = 'Pool 2: Übergang zum neuen Arbeitgeber (§ 613a BGB)'
 
+/**
+ * Pool der Käufer-Niederlassung im Aufbau (siehe `isAcquirerBuildUp` in projectState.ts): Personen, deren Arbeitsverhältnis
+ * nach dem Plan übergeht und die dort noch keine Stelle haben. Pool 1 und Pool 2 gibt es dort nicht; den Stand des Übergangs
+ * pflegt die Bank SE.
+ */
+export const ACQUIRER_POOL_TITLE = 'Übergang ohne Stelle (§ 613a BGB) – Zuordnung offen'
+
 /** Kennzeichen an einer Person in Pool 1, die dem Übergang widersprochen hat. */
 export const OBJECTION_LABEL = 'Widerspruch § 613a Abs. 6'
 
-/** Auswahltexte des Stands der Unterrichtung bzw. Zustimmung (Pool 2). */
+/**
+ * Auswahltexte des Stands des Übergangs (Pool 2). Der Übergang braucht keine Zustimmung; offen ist nur, ob die Person
+ * widerspricht (§ 613a Abs. 6 BGB): noch möglich, Frist ohne Widerspruch abgelaufen oder Verzicht auf den Widerspruch.
+ */
 export const TRANSFER_CONSENT_LABELS: Readonly<Record<TransferConsent, string>> = {
+  pending: 'Offen – Widerspruch noch möglich',
+  no_objection: 'Kein Widerspruch (Frist abgelaufen)',
+  consented: 'Verzicht auf Widerspruch erklärt',
+}
+
+/** Frühere Auswahltexte (bis Version 1.0.6); der HR-Rücklauf erkennt sie weiterhin. */
+export const LEGACY_TRANSFER_CONSENT_LABELS: Readonly<Record<TransferConsent, string>> = {
   pending: 'Unterrichtung / Zustimmung offen',
   no_objection: 'Kein Widerspruch',
   consented: 'Zustimmung erteilt',
 }
 
-/** Reihenfolge der Auswahl des Stands der Unterrichtung bzw. Zustimmung. */
+/** Reihenfolge der Auswahl des Stands des Übergangs. */
 export const TRANSFER_CONSENT_VALUES: readonly TransferConsent[] = ['pending', 'no_objection', 'consented']
 
-/** Stand der Unterrichtung bzw. Zustimmung einer Person in Pool 2; ohne Angabe ist er offen. */
+/** Stand des Übergangs einer Person in Pool 2; ohne Angabe ist er offen (Widerspruch noch möglich). */
 export function transferConsentOf(person: Pick<PoolPerson, 'transferConsent'>): TransferConsent {
   return person.transferConsent ?? 'pending'
 }
@@ -202,13 +222,24 @@ export function moveToTransferPool(state: PlanState, index: number): PlanState {
 
 /**
  * Verschiebt die Person `index` von Pool 2 zurück in Pool 1 (Verbleib ungeklärt), ohne Widerspruch: Der Übergang ist für
- * sie nicht mehr vorgesehen. Stand der Zustimmung und Zielstelle beim neuen Arbeitgeber entfallen.
+ * sie nicht mehr vorgesehen. Stand des Übergangs, Zugang der Unterrichtung und Zielstelle beim neuen Arbeitgeber entfallen.
  */
 export function moveToRetentionPool(state: PlanState, index: number): PlanState {
   const person = poolPersonAt(state, index, true)
   if (!person) return state
-  const { transfer: _transfer, transferConsent: _consent, suggestedTargetId: _target, ...rest } = person
-  return replacePoolPerson(state, index, rest)
+  return replacePoolPerson(state, index, withoutTransferDetails(person))
+}
+
+/** Die Person ohne die Angaben zu Pool 2: Übergang, Stand, Zugang der Unterrichtung und Zielstelle. */
+function withoutTransferDetails(person: PoolPerson): PoolPerson {
+  const {
+    transfer: _transfer,
+    transferConsent: _consent,
+    transferNoticeDate: _notice,
+    suggestedTargetId: _target,
+    ...rest
+  } = person
+  return rest
 }
 
 /**
@@ -219,16 +250,27 @@ export function moveToRetentionPool(state: PlanState, index: number): PlanState 
 export function objectToTransfer(state: PlanState, index: number): PlanState {
   const person = poolPersonAt(state, index, true)
   if (!person) return state
-  const { transfer: _transfer, transferConsent: _consent, suggestedTargetId: _target, ...rest } = person
-  return replacePoolPerson(state, index, { ...rest, objected613a: true })
+  return replacePoolPerson(state, index, { ...withoutTransferDetails(person), objected613a: true })
 }
 
-/** Setzt den Stand der Unterrichtung bzw. Zustimmung der Person `index` in Pool 2; „offen“ ist der Standard und wird nicht gespeichert. */
+/** Setzt den Stand des Übergangs der Person `index` in Pool 2; „offen“ ist der Standard und wird nicht gespeichert. */
 export function setTransferConsent(state: PlanState, index: number, consent: TransferConsent): PlanState {
   const person = poolPersonAt(state, index, true)
   if (!person || transferConsentOf(person) === consent) return state
   const { transferConsent: _consent, ...rest } = person
   return replacePoolPerson(state, index, consent === 'pending' ? rest : { ...rest, transferConsent: consent })
+}
+
+/**
+ * Setzt den Zugang der Unterrichtung nach § 613a Abs. 5 BGB (ISO-Datum) bei der Person `index` in Pool 2; mit ihm beginnt
+ * die Widerspruchsfrist (`calculateObjectionDeadline` in betrvg.ts). Leer entfernt ihn; ein ungültiges Datum ändert nichts.
+ */
+export function setTransferNoticeDate(state: PlanState, index: number, date: string | undefined): PlanState {
+  const person = poolPersonAt(state, index, true)
+  const next = (date ?? '').trim()
+  if (!person || (next !== '' && !isValidIsoDate(next)) || (person.transferNoticeDate ?? '') === next) return state
+  const { transferNoticeDate: _notice, ...rest } = person
+  return replacePoolPerson(state, index, next === '' ? rest : { ...rest, transferNoticeDate: next })
 }
 
 /** Setzt die geplante Zielstelle beim neuen Arbeitgeber der Person `index` in Pool 2; leer entfernt sie. */
@@ -263,6 +305,93 @@ export function acceptSuggestedOccupant(state: PlanState, nodeId: string, sugges
     soll: clearSuggestionsFor(occupied, suggestion),
     sollPool: state.sollPool.filter((person) => !isSamePerson(person, suggestion)),
   }
+}
+
+/** Ergebnis von `withdrawPerson`: der neue Stand und wo die Person bisher geführt war. */
+export interface Withdrawal {
+  state: PlanState
+  /** Stellen, auf denen die Person stand: Sie sind jetzt vakant bzw. haben einen freien Anteil (Teilvakanz) */
+  vacated: string[]
+  /** Stellen, an denen ein Besetzungsvorschlag für die Person entfallen ist */
+  proposals: string[]
+  /** Die Person lag im Pool und ist dort entfernt */
+  pooled: boolean
+}
+
+/**
+ * Nimmt eine Person ganz aus dem geplanten Stand, ohne sie in einen Pool zu legen: von jeder Stelle, auf der sie geführt wird
+ * (die Stelle bleibt als Vakanz bzw. ihr Anteil als Teilvakanz bestehen, Ausschreibung § 93 BetrVG), aus allen
+ * Besetzungsvorschlägen und aus dem Pool. So bereinigt die Käufer-Niederlassung ihren Stand, wenn die Person dem Übergang
+ * widerspricht (§ 613a Abs. 6 BGB): Ihr Arbeitsverhältnis bleibt bei der Bank SE. Führt der Stand die Person nirgends, bleibt
+ * er unverändert.
+ */
+export function withdrawPerson(state: PlanState, person: PersonRef): Withdrawal {
+  let soll = state.soll
+  const vacated: string[] = []
+  const proposals: string[] = []
+  for (const node of flattenTree(state.soll)) {
+    const occupants = getNodeOccupants(node)
+    const staying = occupants.filter((occupant) => !isSamePerson(occupant, person))
+    if (staying.length < occupants.length) {
+      soll = setNodeOccupants(soll, node.id, staying)
+      vacated.push(node.id)
+    }
+    if (node.suggestedOccupants?.some((suggestion) => isSamePerson(suggestion, person))) proposals.push(node.id)
+  }
+  if (proposals.length > 0) soll = clearSuggestionsFor(soll, person)
+  const sollPool = state.sollPool.filter((entry) => !isSamePerson(entry, person))
+  const pooled = sollPool.length < state.sollPool.length
+  return { state: { soll, sollPool: pooled ? sollPool : state.sollPool }, vacated, proposals, pooled }
+}
+
+/** Wie `recordObjection` den Widerspruch erfasst hat. */
+export type ObjectionOutcome =
+  /** Aus Pool 2 nach Pool 1, in Pool 1 gekennzeichnet oder mit der bisherigen Stelle in Pool 1 aufgenommen */
+  | 'recorded'
+  /** Der Widerspruch war schon erfasst */
+  | 'already'
+  /** Die Person steht auf einer Stelle des SOLL: Ihr Arbeitsverhältnis bleibt ohnehin, in den Pool kommt sie nicht */
+  | 'seated'
+  /** Die Person ist weder im Pool noch im SOLL noch im IST zu finden (und es gibt keine Ersatzangaben) */
+  | 'unknown'
+
+/** Die erste Stelle des Baums, auf der die Person steht (auch bei Personalunion), mit ihrer Besetzung. */
+function firstSeat(tree: OrgTree, person: PersonRef): { node: EmployeeNode; occupant: PositionOccupant } | undefined {
+  for (const node of flattenTree(tree)) {
+    const occupant = getNodeOccupants(node).find((candidate) => isSamePerson(candidate, person))
+    if (occupant) return { node, occupant }
+  }
+  return undefined
+}
+
+/**
+ * Erfasst den Widerspruch einer Person gegen den Übergang (§ 613a Abs. 6 BGB) bei der abgebenden Gesellschaft (Bank SE), wenn
+ * er bei der Käufer-Niederlassung bekannt wird: aus Pool 2 nach Pool 1 (wie `objectToTransfer`), in Pool 1 mit Kennzeichen.
+ * Liegt die Person weder im Pool noch auf einer Stelle des SOLL, kommt sie mit ihrer Stelle im IST in Pool 1, ohne Stelle im
+ * IST mit den Angaben aus `fallback` (z. B. ihrem Pool-Eintrag bei der Käufer-Niederlassung). Ihr Arbeitsverhältnis besteht
+ * fort; ohne Planstelle ist ihr Verbleib ungeklärt.
+ * @param ist Ausgangslage der Gesellschaft, aus der die bisherige Stelle stammt
+ */
+export function recordObjection(
+  state: PlanState,
+  person: PersonRef,
+  ist: OrgTree,
+  fallback?: PoolPerson,
+): { state: PlanState; outcome: ObjectionOutcome } {
+  const index = state.sollPool.findIndex((entry) => isSamePerson(entry, person))
+  if (index >= 0) {
+    const entry = state.sollPool[index]
+    if (entry.transfer === true) return { state: objectToTransfer(state, index), outcome: 'recorded' }
+    if (entry.objected613a === true) return { state, outcome: 'already' }
+    return { state: replacePoolPerson(state, index, { ...entry, objected613a: true }), outcome: 'recorded' }
+  }
+  if (firstSeat(state.soll, person)) return { state, outcome: 'seated' }
+  const origin = firstSeat(ist, person)
+  const entry = origin
+    ? toPoolPerson(origin.node, origin.occupant, state.soll, ist, false)
+    : fallback && withoutTransferDetails(fallback)
+  if (!entry) return { state, outcome: 'unknown' }
+  return { state: { soll: state.soll, sollPool: [...state.sollPool, { ...entry, objected613a: true }] }, outcome: 'recorded' }
 }
 
 /**

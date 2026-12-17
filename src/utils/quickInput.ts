@@ -5,7 +5,12 @@ import type { Locale } from '../i18n/locale.ts'
 import { isKnownLocation, isSamePerson, isVacancyMarker, normalizeLocation, normalizePersonnelNumber } from './betrvg.ts'
 import { FTE_MAX, FTE_MIN, isValidFte, normalizeFte, parseFteText, roundFte, sumFte } from './fte.ts'
 import { getNodeOccupants, hasOccupantIdentity, sameOccupantPerson } from './occupancy.ts'
-import { OBJECTION_LABEL, TRANSFER_CONSENT_LABELS, TRANSFER_CONSENT_VALUES } from './pool.ts'
+import {
+  LEGACY_TRANSFER_CONSENT_LABELS,
+  OBJECTION_LABEL,
+  TRANSFER_CONSENT_LABELS,
+  TRANSFER_CONSENT_VALUES,
+} from './pool.ts'
 import { detectStructureRole, parseStructureRole } from './structureRole.ts'
 import { buildTree, type NodeRecord } from './treeEdit.ts'
 
@@ -984,17 +989,25 @@ function parseProposals(raw: string, line: number, warnings: QuickInputIssue[], 
   return result
 }
 
-/** Stand der Unterrichtung bzw. Widerspruch aus der Spalte „Status § 613a / Widerspruch“ (Texte aus pool.ts, sonst sinngemäß). */
+/**
+ * Stand des Übergangs bzw. Widerspruch aus der Spalte „Status § 613a / Widerspruch“: die Texte aus pool.ts (auch die
+ * früheren, siehe `LEGACY_TRANSFER_CONSENT_LABELS`), sonst sinngemäß. „Verzicht“ und „noch möglich“ prüft die Erkennung vor
+ * dem bloßen Wort „Widerspruch“, das sonst einen Widerspruch bedeutet.
+ */
 function parsePoolStatus(raw: string): { consent: TransferConsent; objected: boolean } {
   const value = raw.trim().toLowerCase()
   if (value === '') return { consent: 'pending', objected: false }
-  const exact = TRANSFER_CONSENT_VALUES.find((consent) => TRANSFER_CONSENT_LABELS[consent].toLowerCase() === value)
+  const exact = TRANSFER_CONSENT_VALUES.find(
+    (consent) =>
+      TRANSFER_CONSENT_LABELS[consent].toLowerCase() === value ||
+      LEGACY_TRANSFER_CONSENT_LABELS[consent].toLowerCase() === value,
+  )
   if (exact) return { consent: exact, objected: false }
   if (value === OBJECTION_LABEL.toLowerCase()) return { consent: 'pending', objected: true }
-  if (/\bkein\w*\s+widerspruch/.test(value)) return { consent: 'no_objection', objected: false }
+  if (/\bkein\w*\s+widerspruch/.test(value) || /frist\s+abgelaufen/.test(value)) return { consent: 'no_objection', objected: false }
+  if (value.includes('verzicht') || value.includes('zustimm')) return { consent: 'consented', objected: false }
+  if (/\boffen\b/.test(value) || value.includes('noch möglich')) return { consent: 'pending', objected: false }
   if (value.includes('widerspruch')) return { consent: 'pending', objected: true }
-  if (/\boffen\b/.test(value)) return { consent: 'pending', objected: false }
-  if (value.includes('zustimm')) return { consent: 'consented', objected: false }
   return { consent: 'pending', objected: false }
 }
 
@@ -1004,8 +1017,9 @@ function parsePoolStatus(raw: string): { consent: TransferConsent; objected: boo
  * - Zeilen „IST“ und „Entfallen“ werden übersprungen (das IST bleibt, wie es ist), es gibt keine Fehler für doppelte IDs;
  * - Zeilen „SOLL“ bauen das SOLL, mehrere Zeilen derselben Stelle ergeben eine Stelle mit mehreren Besetzungen (n:1); Zeilen
  *   „Teilvakanz“ sind keine Person (ihr Besetzungsvorschlag gehört an die Stelle);
- * - Zeilen „Pool 1“ und „Pool 2“ bauen den Mitarbeiter-Pool wieder auf (Stand der Unterrichtung, Widerspruch nach § 613a
- *   Abs. 6 BGB, Zielstelle); die Hinweise zu Personen im bisherigen Pool (`existingPool`) bleiben erhalten;
+ * - Zeilen „Pool 1“ und „Pool 2“ bauen den Mitarbeiter-Pool wieder auf (Stand des Übergangs, Widerspruch nach § 613a
+ *   Abs. 6 BGB, Zielstelle); die Hinweise zu Personen im bisherigen Pool (`existingPool`) bleiben erhalten, ebenso der
+ *   Zugang der Unterrichtung (§ 613a Abs. 5 BGB) bei Personen, die in Pool 2 bleiben;
  * - Spalten wie „BetrVG-Befunde“ und „Governance-Hinweise“ bleiben unbeachtet; ein Hochkomma, das der Export vor „=“, „+“,
  *   „-“ und „@“ gesetzt hat, entfällt.
  * Ohne Spalte „Zustand“ wird die gesamte Eingabe wie die Schnelleingabe gelesen und ist der neue SOLL-Stand; der Pool bleibt.
@@ -1085,11 +1099,25 @@ export function parseSollReturnInput(
       continue
     }
     const known = options.existingPool?.find((other) => sameOccupantPerson(other, person))
-    pool.push(known?.note ? { ...person, note: known.note } : person)
+    pool.push(withKnownDetails(person, known))
   }
 
   issues.sort((a, b) => a.line - b.line)
   return { soll: issues.length > 0 ? [] : built.tree, pool, issues, warnings, counts }
+}
+
+/**
+ * Angaben des bisherigen Pools, die das CSV nicht trägt und die der Rücklauf behält: der Hinweis und – wenn die Person in
+ * Pool 2 bleibt – der Zugang der Unterrichtung (§ 613a Abs. 5 BGB), mit dem die Widerspruchsfrist läuft.
+ */
+function withKnownDetails(person: PoolPerson, known: PoolPerson | undefined): PoolPerson {
+  if (known === undefined) return person
+  const noticeDate = person.transfer === true && known.transfer === true ? known.transferNoticeDate : undefined
+  return {
+    ...person,
+    ...(known.note ? { note: known.note } : {}),
+    ...(noticeDate ? { transferNoticeDate: noticeDate } : {}),
+  }
 }
 
 /** Person im Pool aus einer Zeile „Pool 1“ bzw. „Pool 2“; `undefined` (mit Fehler in `issues`), wenn sie nicht erkennbar ist. */

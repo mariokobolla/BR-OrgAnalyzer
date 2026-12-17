@@ -77,6 +77,7 @@ describe('SummaryBar', () => {
     continuedEmployment?: ContinuedEmployment | null
     obsConflicts?: number
     governance?: readonly GovernanceFinding[]
+    acquirer?: boolean
   }
 
   const show = (props: Props = {}, locale?: Locale) => {
@@ -87,6 +88,7 @@ describe('SummaryBar', () => {
         continuedEmployment={props.continuedEmployment ?? null}
         obsConflicts={props.obsConflicts ?? 0}
         governance={props.governance ?? []}
+        acquirer={props.acquirer}
       />
     )
     act(() =>
@@ -122,6 +124,16 @@ describe('SummaryBar', () => {
     )
 
   describe('auf Deutsch (ohne Sprachwahl)', () => {
+    it('nennt Pool 2 bei der Käufer-Niederlassung im Aufbau „Übergang ohne Stelle“', () => {
+      const transfer = analyzeDiff(IST, SOLL, [{ ...POOL[0], transfer: true }])
+      show({ diff: transfer })
+      expect(chips()).toContain('Pool 2 (Übergang § 613a): 1')
+
+      show({ diff: transfer, acquirer: true })
+      expect(chips()).toContain('Übergang ohne Stelle (§ 613a): 1')
+      expect(chips().some((chip) => chip?.startsWith('Pool 2'))).toBe(false)
+    })
+
     it('zeigt Überschrift, Kennzahlen und die Zähler mit Treffern sowie die immer sichtbaren', () => {
       show()
 

@@ -372,7 +372,7 @@ const EXPECTED: Readonly<Record<'en' | 'fr', readonly Row[]>> = {
     ['changeAll', 'Position changed', 'Role changed · Status: external → internal · Working time: 100% → 80%', 'Position title changed + Internal/external status changed + Working-time share changed', 'Role: untitled; Status: external; Working time: 100% (1.0 FTE)', 'Role: Role D; Status: internal; Working time: 80% (0.8 FTE)'],
     ['pool1', 'Employee pool', 'In pool – retention unresolved', 'Person without a position / retention unresolved', 'formerly P005 Role C, Grade 9, FRA', 'without a position, retention unresolved'],
     ['pool1Note', 'Employee pool', 'In pool – retention unresolved', 'Person without a position / retention unresolved', 'formerly untitled, no grading, no location', 'without a position, retention unresolved'],
-    ['pool2', 'Employee pool', 'In pool – transfer planned (§ 613a BGB)', 'Person without a position, transfer planned as part of the transfer of undertaking', 'formerly P005 Role C, Grade 9, FRA', 'without a position, transfer planned (No objection, Target position P003)'],
+    ['pool2', 'Employee pool', 'In pool – transfer planned (§ 613a BGB)', 'Person without a position, transfer planned as part of the transfer of undertaking', 'formerly P005 Role C, Grade 9, FRA', 'without a position, transfer planned (No objection (period expired), Target position P003)'],
     ['pool2Open', 'Employee pool', 'In pool – transfer planned (§ 613a BGB)', 'Person without a position, transfer planned as part of the transfer of undertaking', 'formerly P005 Role C, Grade 9, FRA', 'without a position, transfer planned'],
     ['poolObjected', 'Employee pool', 'In pool – objection § 613a para. 6', 'Person without a position / retention unresolved (objection to the transfer, § 613a para. 6 BGB)', 'formerly P005 Role C, Grade 9, FRA', 'without a position, retention unresolved (objection § 613a para. 6 BGB)'],
     ['poolExternal', 'Employee pool', 'In pool – retention unresolved', 'Person without a position / retention unresolved', 'formerly P006 Consultant, no grading, EXT', 'without a position, retention unresolved'],
@@ -420,7 +420,7 @@ const EXPECTED: Readonly<Record<'en' | 'fr', readonly Row[]>> = {
       ['changeAll', 'Poste modifié', 'Fonction modifiée · Statut~: externe → interne · Temps de travail~: 100~% → 80~%', 'Intitulé du poste modifié + Statut interne/externe modifié + Quote-part de temps de travail modifiée', 'Fonction~: sans intitulé~; Statut~: externe~; Temps de travail~: 100~% (1,0~ETP)', 'Fonction~: Role D~; Statut~: interne~; Temps de travail~: 80~% (0,8~ETP)'],
       ['pool1', 'Pool de collaborateurs', 'Dans le pool – maintien non résolu', 'Personne sans poste / maintien non résolu', 'précédemment P005 Role C, Grade 9, FRA', 'sans poste, maintien non résolu'],
       ['pool1Note', 'Pool de collaborateurs', 'Dans le pool – maintien non résolu', 'Personne sans poste / maintien non résolu', 'précédemment sans intitulé, sans classement, sans site', 'sans poste, maintien non résolu'],
-      ['pool2', 'Pool de collaborateurs', 'Dans le pool – transfert prévu (§ 613a BGB)', 'Personne sans poste, transfert prévu dans le cadre du transfert d’entreprise', 'précédemment P005 Role C, Grade 9, FRA', 'sans poste, transfert prévu (Pas d’opposition, Poste cible P003)'],
+      ['pool2', 'Pool de collaborateurs', 'Dans le pool – transfert prévu (§ 613a BGB)', 'Personne sans poste, transfert prévu dans le cadre du transfert d’entreprise', 'précédemment P005 Role C, Grade 9, FRA', 'sans poste, transfert prévu (Pas d’opposition (délai expiré), Poste cible P003)'],
       ['pool2Open', 'Pool de collaborateurs', 'Dans le pool – transfert prévu (§ 613a BGB)', 'Personne sans poste, transfert prévu dans le cadre du transfert d’entreprise', 'précédemment P005 Role C, Grade 9, FRA', 'sans poste, transfert prévu'],
       ['poolObjected', 'Pool de collaborateurs', 'Dans le pool – opposition § 613a al. 6', 'Personne sans poste / maintien non résolu (opposition au transfert, § 613a al. 6 BGB)', 'précédemment P005 Role C, Grade 9, FRA', 'sans poste, maintien non résolu (opposition § 613a al. 6 BGB)'],
       ['poolExternal', 'Pool de collaborateurs', 'Dans le pool – maintien non résolu', 'Personne sans poste / maintien non résolu', 'précédemment P006 Consultant, sans classement, EXT', 'sans poste, maintien non résolu'],
@@ -681,7 +681,7 @@ describe('describeFinding: Deutsch bleibt unverändert', () => {
     })
     expect(describeCase('pool2')).toMatchObject({
       badge: 'Im Pool – Übergang vorgesehen (§ 613a BGB)',
-      after: 'ohne Planstelle, Übergang vorgesehen (Kein Widerspruch, Zielstelle P003)',
+      after: 'ohne Planstelle, Übergang vorgesehen (Kein Widerspruch (Frist abgelaufen), Zielstelle P003)',
     })
     expect(describeCase('span').reason).toBe('Mehr als 8 direkte Mitarbeitende')
     expect(describeCase('pool1Note').assessment).toMatch(/^Note from the TOM planning\. Person ohne Planstelle, Verbleib ungeklärt: /)

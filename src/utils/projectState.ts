@@ -1,7 +1,21 @@
 import type { Locale } from '../i18n/locale.ts'
-import type { BilateralInput, EntityData, MeetingMeta, OrgTree, TomCapability, UnitTags } from '../types.ts'
+import type { BilateralInput, EntityData, MeetingMeta, OrgTree, PoolPerson, TomCapability, UnitTags } from '../types.ts'
 import { analyzeDiff, isValidIsoDate, isVacant } from './betrvg.ts'
-import { createBoard, editTom, editUnitTags, type Board, type BoardExtras } from './board.ts'
+import {
+  createBoard,
+  editTom,
+  editUnitTags,
+  linkLastStep,
+  objectTransfer,
+  recordObjectionOn,
+  redoBoard,
+  stepLink,
+  undoBoard,
+  withdrawFromBoard,
+  type Board,
+  type BoardExtras,
+  type WithdrawRelease,
+} from './board.ts'
 import { extractCarveOutState, type CarveOutOptions, type CarveOutSummary } from './carveOut.ts'
 import { assembleCockpitData, type CockpitDocumentData, type CockpitRole } from './cockpitDocument.ts'
 import type { CsvOptions, PositionTsa, TomCsvOptions } from './csvExport.ts'
@@ -17,6 +31,7 @@ import {
   type PostingMonitor,
 } from './mandate.ts'
 import { EMPTY_META, listConsentCases } from './meetingDocument.ts'
+import { getNodeOccupants } from './occupancy.ts'
 import {
   effectiveTags,
   pruneUnitTags,
@@ -24,6 +39,7 @@ import {
   setUnitTags,
   type UnitTagPatch,
 } from './perimeter.ts'
+import type { ObjectionOutcome, Withdrawal } from './pool.ts'
 import { calculateBilateralReconciliation, type BilateralReconciliation } from './reconciliation.ts'
 import {
   activeScenario,
@@ -125,6 +141,52 @@ export function markSaved(
   return next
 }
 
+/** Die jeweils andere Gesellschaft des Projekts. */
+export function otherEntity(entity: Entity): Entity {
+  return entity === 'bank' ? 'buyer' : 'bank'
+}
+
+/**
+ * „Rückgängig“ für die Gesellschaft `entity`. Gehört ihr letzter Schritt zu einer Aktion, die beide Gesellschaften geändert hat
+ * (siehe `HistoryStep` in board.ts), und ist der Schritt dieser Aktion bei der anderen Gesellschaft noch deren letzter, nimmt
+ * „Rückgängig“ beide zurück. Hat die andere Gesellschaft seither weitere Änderungen, bleibt sie, wie sie ist: Ihre späteren
+ * Änderungen gehen nicht verloren.
+ */
+export function undoProject(boards: PerEntity<Board | null>, entity: Entity): PerEntity<Board | null> {
+  return stepProject(boards, entity, 'past', undoBoard)
+}
+
+/** „Wiederholen“ für die Gesellschaft `entity`; bei einer verknüpften Aktion für beide Gesellschaften (siehe `undoProject`). */
+export function redoProject(boards: PerEntity<Board | null>, entity: Entity): PerEntity<Board | null> {
+  return stepProject(boards, entity, 'future', redoBoard)
+}
+
+function stepProject(
+  boards: PerEntity<Board | null>,
+  entity: Entity,
+  side: 'past' | 'future',
+  step: (board: Board) => Board,
+): PerEntity<Board | null> {
+  const board = boards[entity]
+  if (board === null) return boards
+  const link = stepLink(board, side)
+  const next = updateEntity(boards, entity, step(board))
+  const other = otherEntity(entity)
+  const counterpart = boards[other]
+  if (link === undefined || counterpart === null || stepLink(counterpart, side) !== link) return next
+  return updateEntity(next, other, step(counterpart))
+}
+
+/** Fortlaufende Kennungen verknüpfter Aktionen; der Verlauf wird nicht gespeichert, eine Zahl je Sitzung genügt. */
+let linkCount = 0
+
+/** Verknüpft die letzten Schritte beider Gesellschaften zu einer Aktion für „Rückgängig“ und „Wiederholen“. */
+function linkBoth(bank: Board, buyer: Board): PerEntity<Board> {
+  linkCount += 1
+  const link = `transfer-${linkCount}`
+  return { bank: linkLastStep(bank, link), buyer: linkLastStep(buyer, link) }
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // Datenstände für Dateien und Ableitungen
 
@@ -141,11 +203,15 @@ export function entityState(board: Board, meta: MeetingMeta, scope?: XmlScope | 
   }
 }
 
-/** Board und Sitzungsdaten zu einem gelesenen Datenstand (die Käufer-Niederlassung einer Datei bzw. eine Käufer-Datei). */
+/**
+ * Board und Sitzungsdaten zu einem gelesenen Datenstand (die Käufer-Niederlassung einer Datei bzw. eine Käufer-Datei). Ohne IST
+ * (Käufer-Niederlassung im Aufbau) gilt jede Person im Pool als Person im Übergang, siehe `normalizeAcquirerPool`.
+ */
 export function entityFromState(
   state: Pick<XmlEntityState, 'meta' | 'ist' | 'soll' | 'sollPool' | 'tom' | 'decisions'>,
 ): EntityBoard {
-  return { board: createBoard(state.ist, state.soll, state.sollPool, state.tom, state.decisions), meta: state.meta }
+  const sollPool = state.ist.length === 0 ? normalizeAcquirerPool(state.sollPool) : state.sollPool
+  return { board: createBoard(state.ist, state.soll, sollPool, state.tom, state.decisions), meta: state.meta }
 }
 
 /**
@@ -248,6 +314,94 @@ export function deriveBuyer(bank: XmlBoardState, options: CarveOutOptions, local
       capabilities: state.tom.length,
     },
   }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Übergang zwischen den Gesellschaften (§ 613a BGB): Die Bank SE führt den Stand des Übergangs, die Käufer-Niederlassung die
+// Zuordnung zu ihren Stellen.
+
+/**
+ * Die Käufer-Niederlassung im Aufbau: Ihr IST ist leer, jede Person kommt erst durch den Übergang (§ 613a BGB) hinzu. Ihr Pool
+ * kennt dann nur Personen im Übergang ohne Stelle (`ACQUIRER_POOL_TITLE`); Pool 1 (Verbleib ungeklärt beim Alt-Arbeitgeber),
+ * den Stand des Übergangs und den Widerspruch führt die Bank SE. Mit eigenem IST (z. B. nach „SOLL als neues IST übernehmen“)
+ * ist sie eine gewöhnliche Organisation mit beiden Pools.
+ */
+export function isAcquirerBuildUp(entity: Entity, board: Pick<Board, 'ist'> | null): boolean {
+  return entity === 'buyer' && board !== null && board.ist.length === 0
+}
+
+/**
+ * Pool der Käufer-Niederlassung im Aufbau: Jede Person dort ist im Übergang (`transfer`). Ältere Stände konnten Personen bei der
+ * Käufer-Niederlassung in Pool 1 legen; sie gelten jetzt als Personen im Übergang ohne Stelle. Ein dort erfasster Widerspruch
+ * bleibt stehen, bis er bei der Bank SE erfasst ist (`objectFromBuyer`; Hinweis in der Personenbilanz). Ohne solche Einträge
+ * kommt derselbe Pool zurück.
+ */
+export function normalizeAcquirerPool(pool: readonly PoolPerson[]): readonly PoolPerson[] {
+  const stray = (person: PoolPerson) => person.transfer !== true && person.objected613a !== true
+  if (!pool.some(stray)) return pool
+  return pool.map((person) => (stray(person) ? { ...person, transfer: true } : person))
+}
+
+/** Ergebnis eines Widerspruchs, der beide Gesellschaften betrifft (`objectAtBank`, `objectFromBuyer`). */
+export interface CrossObjection {
+  boards: PerEntity<Board | null>
+  /** Wie die Käufer-Niederlassung bereinigt ist; `null`, wenn es sie nicht gibt oder sie die Person nicht führt */
+  buyer: Withdrawal | null
+  /** Wie der Widerspruch bei der Bank SE erfasst ist */
+  bank: ObjectionOutcome
+}
+
+/**
+ * Widerspruch der Person `poolIndex` aus Pool 2 der Bank SE gegen den Übergang (§ 613a Abs. 6 BGB): Bei der Bank SE wechselt
+ * sie nach Pool 1 (`objectTransfer`), und die Käufer-Niederlassung führt sie nicht mehr (`withdrawFromBoard`): Eine Stelle, die
+ * sie dort besetzt, wird wieder vakant, ihre Besetzungsvorschläge und ihr Pool-Eintrag entfallen. Ändern sich beide
+ * Gesellschaften, ist das ein Schritt für „Rückgängig“ (verknüpft). `null`, wenn die Person nicht in Pool 2 liegt.
+ */
+export function objectAtBank(boards: PerEntity<Board | null>, poolIndex: number): CrossObjection | null {
+  const bank = boards.bank
+  const person = bank?.sollPool[poolIndex]
+  if (bank === null || person === undefined) return null
+  const nextBank = objectTransfer(bank, poolIndex)
+  if (nextBank === bank) return null
+  const buyer = boards.buyer
+  const cleaned = buyer === null ? null : withdrawFromBoard(buyer, person)
+  if (buyer === null || cleaned === null || cleaned.board === buyer) {
+    return { boards: { ...boards, bank: nextBank }, buyer: null, bank: 'recorded' }
+  }
+  return { boards: linkBoth(nextBank, cleaned.board), buyer: cleaned.withdrawal, bank: 'recorded' }
+}
+
+/** Wo die Käufer-Niederlassung die widersprechende Person führt: als Pool-Eintrag oder auf einer Stelle, die dabei gelöst wird. */
+export type BuyerObjectionSource = { poolIndex: number } | WithdrawRelease
+
+/**
+ * Widerspruch gegen den Übergang (§ 613a Abs. 6 BGB), bekannt geworden bei der Käufer-Niederlassung. Er wirkt bei der Bank SE:
+ * Dort kommt die Person nach Pool 1 mit Widerspruch (`recordObjectionOn`), denn ihr Arbeitsverhältnis geht nicht über. Die
+ * Käufer-Niederlassung führt sie nicht mehr: Die Stelle aus `source` wird gelöst (vakant bzw. gestrichen), Besetzungsvorschläge
+ * und Pool-Eintrag entfallen. Ändern sich beide Gesellschaften, ist das ein Schritt für „Rückgängig“ (verknüpft). `null`, wenn
+ * es die Person (bei einer geteilten Stelle ohne `occupantIndex`: eine einzelne Person) oder eine der Gesellschaften nicht gibt.
+ */
+export function objectFromBuyer(boards: PerEntity<Board | null>, source: BuyerObjectionSource): CrossObjection | null {
+  const { bank, buyer } = boards
+  if (bank === null || buyer === null) return null
+  let fallback: PoolPerson | undefined
+  let person: { name: string; personnelNumber?: string } | undefined
+  if ('poolIndex' in source) {
+    fallback = buyer.sollPool[source.poolIndex]
+    person = fallback
+  } else {
+    const node = flattenTree(buyer.soll).find((candidate) => candidate.id === source.nodeId)
+    const occupants = node === undefined ? [] : getNodeOccupants(node)
+    person = source.occupantIndex === undefined ? (occupants.length === 1 ? occupants[0] : undefined) : occupants[source.occupantIndex]
+  }
+  if (person === undefined) return null
+  const cleaned = withdrawFromBoard(buyer, person, 'poolIndex' in source ? undefined : source)
+  const recorded = recordObjectionOn(bank, person, fallback)
+  const buyerChanged = cleaned.board !== buyer
+  const bankChanged = recorded.board !== bank
+  if (!buyerChanged && !bankChanged) return null
+  const next = buyerChanged && bankChanged ? linkBoth(recorded.board, cleaned.board) : { bank: recorded.board, buyer: cleaned.board }
+  return { boards: next, buyer: buyerChanged ? cleaned.withdrawal : null, bank: recorded.outcome }
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

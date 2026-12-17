@@ -115,6 +115,9 @@ export const de = {
       label: 'Vorschlag übernehmen',
       aria: (name: string, id: string) => `Vorschlag ${name} für Stelle ${id} übernehmen`,
       title: 'Die vorgeschlagene Person auf diese Stelle setzen; sie verschwindet aus Pool 1 bzw. Pool 2',
+      /** Gesperrt, weil die Person dem Übergang widersprochen hat (Stand bei der Bank SE) */
+      blocked:
+        'Widerspruch erfasst (§ 613a Abs. 6 BGB): Die Person bleibt bei der Bank SE und kann diese Stelle nicht besetzen',
     },
   },
 
@@ -250,6 +253,8 @@ export const en: typeof de = {
       label: 'Accept proposal',
       aria: (name: string, id: string) => `Accept proposal ${name} for position ${id}`,
       title: 'Place the proposed person on this position; the person leaves Pool 1 or Pool 2',
+      blocked:
+        'Objection recorded (§ 613a para. 6 BGB): the person stays with Bank SE and cannot fill this position',
     },
   },
 
@@ -385,6 +390,8 @@ export const fr: typeof de = {
       label: 'Accepter la proposition',
       aria: (name: string, id: string) => `Accepter la proposition ${name} pour le poste ${id}`,
       title: 'Placer la personne proposée sur ce poste\u00A0; elle disparaît du Pool 1 ou du Pool 2',
+      blocked:
+        'Opposition saisie (§ 613a al. 6 BGB)\u00A0: la personne reste chez Bank SE et ne peut pas occuper ce poste',
     },
   },
 

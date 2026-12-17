@@ -2,15 +2,25 @@ import { useState, type DragEvent } from 'react'
 import { ArrowRightLeft, Ban, MapPin, TriangleAlert, Undo2, UserMinus, UserPlus, UsersRound } from 'lucide-react'
 import { formatFteFor, formatPercentFor, useI18n, type Locale } from '../i18n/index.ts'
 import type { PoolPerson, TransferConsent } from '../types.ts'
-import { isBrLocation, type ContinuedEmployment } from '../utils/betrvg.ts'
+import { calculateObjectionDeadline, isBrLocation, type ContinuedEmployment } from '../utils/betrvg.ts'
 import { formerPositionLabel } from '../utils/findingText.ts'
 import { TRANSFER_CONSENT_VALUES, splitPool, transferConsentOf } from '../utils/pool.ts'
-import { BUTTON_SMALL, TAG } from './ui.ts'
+import { describeObjectionDeadline, type StatusView } from '../utils/transferStatus.ts'
+import { BUTTON_SMALL, STATUS_TONE_TEXT, TAG } from './ui.ts'
 
 /** Mögliche Zielstelle beim neuen Arbeitgeber einer Person in Pool 2: eine im SOLL entfallene Stelle des IST. */
 export interface PoolTarget {
   id: string
   label: string
+}
+
+/**
+ * Käufer-Niederlassung im Aufbau (`isAcquirerBuildUp` in projectState.ts): ein Pool „Übergang ohne Stelle – Zuordnung offen“
+ * statt Pool 1 und Pool 2. Den Stand des Übergangs pflegt die Bank SE; `statusOf` liefert ihn je Person zur Ansicht (`null`:
+ * nichts anzuzeigen). Personen mit Widerspruch (`blocked`) lassen sich keiner Stelle zuweisen.
+ */
+export interface AcquirerPool {
+  statusOf: (person: PoolPerson) => StatusView | null
 }
 
 interface PoolPanelProps {
@@ -27,23 +37,33 @@ interface PoolPanelProps {
   draggedPerson: number | null
   /** Zielstellen, aus denen die Zielstelle einer Person in Pool 2 gewählt wird */
   targets: readonly PoolTarget[]
+  /** Heutiges Datum (ISO): Grundlage der Widerspruchsfrist in Pool 2 */
+  today: string
+  /** Käufer-Niederlassung im Aufbau: ein Pool, der Stand des Übergangs nur zur Ansicht; ohne Angabe Pool 1 und Pool 2 */
+  acquirer?: AcquirerPool
   onDragPerson: (index: number | null) => void
   /**
    * Eine besetzte SOLL-Kachel oder eine ihrer Personen wurde auf Pool 1 (`transfer` false) oder Pool 2 (`transfer`
-   * true) abgelegt: Person von der Stelle lösen, die Stelle wird vakant bzw. der Anteil frei (Teilvakanz)
+   * true) abgelegt: Person von der Stelle lösen, die Stelle wird vakant bzw. der Anteil frei (Teilvakanz). Bei der
+   * Käufer-Niederlassung im Aufbau ist `transfer` immer true.
    */
   onDropNode: (nodeId: string, occupantIndex: number | undefined, transfer: boolean) => void
   /** Eine Person aus dem Pool wurde in den anderen Pool gezogen bzw. „In Übergangs-Pool verschieben“ / „Zurück in Pool 1“ */
   onMove: (index: number, toTransferPool: boolean) => void
-  /** Schaltfläche „Widerspruch eingelegt (§ 613a Abs. 6)“ in Pool 2: Person wechselt in Pool 1 */
+  /**
+   * Schaltfläche „Widerspruch eingelegt (§ 613a Abs. 6)“ in Pool 2: Person wechselt in Pool 1. Bei der Käufer-Niederlassung im
+   * Aufbau „Widerspruch erfassen“ bzw. „Bei der Bank SE erfassen“: Der Widerspruch wirkt bei der Bank SE, hier entfällt die Person.
+   */
   onObject: (index: number) => void
-  /** Stand der Unterrichtung bzw. Zustimmung in Pool 2 */
+  /** Stand des Übergangs in Pool 2 */
   onConsent: (index: number, consent: TransferConsent) => void
+  /** Zugang der Unterrichtung in Pool 2 (§ 613a Abs. 5 BGB); `undefined` entfernt ihn */
+  onNoticeDate: (index: number, date: string | undefined) => void
   /** Zielstelle beim neuen Arbeitgeber in Pool 2; `undefined` = automatisch */
   onTarget: (index: number, targetId: string | undefined) => void
   /** Schaltfläche „Stelle zuweisen“: Stelle im Dialog wählen (ohne Drag & Drop) */
   onAssign: (index: number) => void
-  /** Schaltfläche „Als ausgeschieden entfernen“ bzw. „Entfernen“ */
+  /** Schaltfläche „Als ausgeschieden entfernen“ bzw. „Entfernen“ (Käufer-Niederlassung im Aufbau: ohne Ausscheiden) */
   onDismiss: (index: number) => void
 }
 
@@ -52,11 +72,23 @@ type PoolNumber = 1 | 2
 interface TileProps
   extends Pick<
     PoolPanelProps,
-    'vacancies' | 'targets' | 'onDragPerson' | 'onMove' | 'onObject' | 'onConsent' | 'onTarget' | 'onAssign' | 'onDismiss'
+    | 'vacancies'
+    | 'targets'
+    | 'today'
+    | 'onDragPerson'
+    | 'onMove'
+    | 'onObject'
+    | 'onConsent'
+    | 'onNoticeDate'
+    | 'onTarget'
+    | 'onAssign'
+    | 'onDismiss'
   > {
   person: PoolPerson
   index: number
   dragged: boolean
+  /** Käufer-Niederlassung im Aufbau: Stand nach den Angaben der Bank SE (`null`: nichts anzuzeigen); fehlt sonst */
+  acquirerStatus?: StatusView | null
 }
 
 const SELECT =
@@ -74,32 +106,48 @@ function locationName(code: string, names: Readonly<Record<string, string>>): st
   return Object.hasOwn(names, code) ? names[code] : code
 }
 
-/** Eine Person in Pool 1 oder Pool 2 als ziehbare Kachel mit den Aktionen des jeweiligen Pools. */
+/**
+ * Eine Person in Pool 1 oder Pool 2 als ziehbare Kachel mit den Aktionen des jeweiligen Pools. Bei der Käufer-Niederlassung im
+ * Aufbau (`acquirerStatus` gesetzt) zeigt sie den Stand des Übergangs nur an; eine Person mit Widerspruch lässt sich nicht
+ * ziehen und keiner Stelle zuweisen.
+ */
 function PoolTile({
   person,
   index,
   dragged,
   vacancies,
   targets,
+  today,
+  acquirerStatus,
   onDragPerson,
   onMove,
   onObject,
   onConsent,
+  onNoticeDate,
   onTarget,
   onAssign,
   onDismiss,
 }: TileProps) {
   const { locale, t } = useI18n()
   const text = t.pool.tile
-  const transfer = person.transfer === true
+  const acquirer = acquirerStatus !== undefined
+  const transfer = !acquirer && person.transfer === true
+  const blocked = acquirer && acquirerStatus?.blocked === true
+  /** Widerspruch nur bei der Käufer-Niederlassung erfasst (ältere Stände): „Bei der Bank SE erfassen“ */
+  const objectedHere = acquirer && person.objected613a === true && person.transfer !== true
   const name = person.name.trim() || (person.personnelNumber ?? '')
   const showNumber = person.name.trim() !== '' && Boolean(person.personnelNumber)
   const brRelevant = isBrLocation(person.oldLocation)
   const target = person.suggestedTargetId ?? ''
   const place = locationName(person.oldLocation, t.locations)
+  const consent = transferConsentOf(person)
+  const deadline = transfer
+    ? describeObjectionDeadline(calculateObjectionDeadline(person.transferNoticeDate), consent, today, locale)
+    : null
+  const border = acquirer ? (blocked ? 'border-rose-300' : 'border-indigo-300') : transfer ? 'border-indigo-300' : 'border-amber-400'
   return (
     <li
-      draggable
+      draggable={!blocked}
       onDragStart={(event) => {
         event.dataTransfer.setData('text/plain', `pool:${index}`)
         event.dataTransfer.effectAllowed = 'move'
@@ -107,8 +155,9 @@ function PoolTile({
       }}
       onDragEnd={() => onDragPerson(null)}
       className={[
-        'cursor-grab rounded-lg border bg-white px-2.5 py-2 shadow-sm active:cursor-grabbing',
-        transfer ? 'border-indigo-300' : 'border-amber-400',
+        'rounded-lg border bg-white px-2.5 py-2 shadow-sm',
+        blocked ? '' : 'cursor-grab active:cursor-grabbing',
+        border,
         dragged ? 'opacity-50' : '',
       ].join(' ')}
     >
@@ -142,7 +191,7 @@ function PoolTile({
             {text.transferTag}
           </span>
         )}
-        {person.objected613a && !transfer && (
+        {!acquirer && person.objected613a && !transfer && (
           <span className={`${TAG} bg-rose-50 text-rose-900 ring-rose-300`} title={text.objectionTitle}>
             {t.pool.names.objection}
           </span>
@@ -154,13 +203,19 @@ function PoolTile({
       </p>
       {person.note && <p className="mt-0.5 text-xs text-slate-500 italic">{person.note}</p>}
 
+      {acquirerStatus && (
+        <p className={`mt-1 text-xs font-semibold ${STATUS_TONE_TEXT[acquirerStatus.tone]}`} title={acquirerStatus.title}>
+          {acquirerStatus.text}
+        </p>
+      )}
+
       {transfer && (
         <div className="mt-1.5 grid grid-cols-1 gap-1 text-xs text-slate-700">
           <label className="flex flex-wrap items-center gap-1.5">
             <span className="font-semibold">{text.status}</span>
             <select
               className={SELECT}
-              value={transferConsentOf(person)}
+              value={consent}
               onChange={(event) => onConsent(index, event.target.value as TransferConsent)}
               aria-label={text.consentLabel(name)}
             >
@@ -171,6 +226,21 @@ function PoolTile({
               ))}
             </select>
           </label>
+          <label className="flex flex-wrap items-center gap-1.5" title={text.notice.title}>
+            <span className="font-semibold">{text.notice.label}</span>
+            <input
+              type="date"
+              className={SELECT}
+              value={person.transferNoticeDate ?? ''}
+              onChange={(event) => onNoticeDate(index, event.target.value === '' ? undefined : event.target.value)}
+              aria-label={text.notice.ariaLabel(name)}
+            />
+          </label>
+          {deadline && (
+            <p className={`font-semibold ${STATUS_TONE_TEXT[deadline.tone]}`} title={t.pool.deadline.note}>
+              {deadline.text}
+            </p>
+          )}
           <label className="flex flex-wrap items-center gap-1.5">
             <span className="font-semibold">{text.target.label}</span>
             <select
@@ -192,7 +262,20 @@ function PoolTile({
       )}
 
       <div className="mt-1.5 flex flex-wrap gap-1.5">
-        {transfer ? (
+        {acquirer ? (
+          person.isInternal && (
+            <button
+              type="button"
+              className={BUTTON_SMALL}
+              onClick={() => onObject(index)}
+              title={objectedHere ? t.pool.acquirer.record.title : t.pool.acquirer.object.title}
+              aria-label={objectedHere ? t.pool.acquirer.record.aria(name) : t.pool.acquirer.object.aria(name)}
+            >
+              <Ban size={13} aria-hidden />
+              {objectedHere ? t.pool.acquirer.record.label : t.pool.acquirer.object.label}
+            </button>
+          )
+        ) : transfer ? (
           <button
             type="button"
             className={BUTTON_SMALL}
@@ -219,8 +302,8 @@ function PoolTile({
           type="button"
           className={BUTTON_SMALL}
           onClick={() => onAssign(index)}
-          disabled={vacancies === 0}
-          title={vacancies === 0 ? t.pool.shared.noCapacity : text.assign.title}
+          disabled={vacancies === 0 || blocked}
+          title={blocked ? t.pool.acquirer.blocked : vacancies === 0 ? t.pool.shared.noCapacity : text.assign.title}
           aria-label={text.assign.aria(name)}
         >
           <UserPlus size={13} aria-hidden />
@@ -242,11 +325,13 @@ function PoolTile({
           type="button"
           className={BUTTON_SMALL}
           onClick={() => onDismiss(index)}
-          title={text.dismiss.title}
-          aria-label={transfer ? text.dismiss.ariaTransfer(name) : text.dismiss.aria(name)}
+          title={acquirer ? t.pool.acquirer.dismiss.title : text.dismiss.title}
+          aria-label={
+            acquirer ? t.pool.acquirer.dismiss.aria(name) : transfer ? text.dismiss.ariaTransfer(name) : text.dismiss.aria(name)
+          }
         >
           <UserMinus size={13} aria-hidden />
-          {transfer ? t.common.remove : text.dismiss.label}
+          {acquirer || transfer ? t.common.remove : text.dismiss.label}
         </button>
       </div>
     </li>
@@ -257,7 +342,9 @@ function PoolTile({
  * Mitarbeiter-Pools unter dem SOLL-Baum: Pool 1 „Ohne Stelle / Verbleib ungeklärt (Alt-AG)“ und Pool 2 „Übergang zum neuen
  * Arbeitgeber (§ 613a BGB)“. Der Bereich erscheint, sobald Personen in einem Pool liegen oder eine besetzte Kachel gezogen
  * wird (als Ablageziel). Kacheln und Personen lassen sich auf einen Pool ziehen; die Personen lassen sich zwischen den Pools
- * und auf eine Stelle mit freier Kapazität ziehen. Für Tastatur und Touch gibt es die Schaltflächen je Kachel.
+ * und auf eine Stelle mit freier Kapazität ziehen. Für Tastatur und Touch gibt es die Schaltflächen je Kachel. Bei der
+ * Käufer-Niederlassung im Aufbau (`acquirer`) gibt es nur den Pool „Übergang ohne Stelle (§ 613a BGB) – Zuordnung offen“:
+ * Pool 1, das Verschieben zwischen den Pools, Stand, Unterrichtung und Zielstelle gehören zur Bank SE.
  */
 export function PoolPanel({
   pool,
@@ -267,11 +354,14 @@ export function PoolPanel({
   releasableOccupant,
   draggedPerson,
   targets,
+  today,
+  acquirer,
   onDragPerson,
   onDropNode,
   onMove,
   onObject,
   onConsent,
+  onNoticeDate,
   onTarget,
   onAssign,
   onDismiss,
@@ -287,7 +377,7 @@ export function PoolPanel({
 
   /** Ablagefläche eines Pools: eine Kachel (oder Person) vom SOLL-Baum bzw. eine Person aus dem anderen Pool. */
   const dropHandlers = (toTransfer: boolean) => {
-    const movesPerson = dragged !== undefined && (dragged.transfer === true) !== toTransfer
+    const movesPerson = acquirer === undefined && dragged !== undefined && (dragged.transfer === true) !== toTransfer
     if (!dragging && !movesPerson) return undefined
     const number: PoolNumber = toTransfer ? 2 : 1
     return {
@@ -326,7 +416,7 @@ export function PoolPanel({
     if (dropHandlers(number === 2) === undefined) return null
     const lead = over === number ? text.drop.release : text.drop.here
     if (releasableNodeId !== null) {
-      const where = number === 1 ? text.drop.pool1 : text.drop.pool2
+      const where = acquirer ? text.drop.acquirer : number === 1 ? text.drop.pool1 : text.drop.pool2
       return lead(
         releasableOccupant
           ? text.drop.detachShared(releasableOccupant.name, releasableNodeId, where)
@@ -345,28 +435,57 @@ export function PoolPanel({
       dragged={draggedPerson === entry.index}
       vacancies={vacancies}
       targets={targets}
+      today={today}
+      {...(acquirer ? { acquirerStatus: acquirer.statusOf(entry.person) } : {})}
       onDragPerson={onDragPerson}
       onMove={onMove}
       onObject={onObject}
       onConsent={onConsent}
+      onNoticeDate={onNoticeDate}
       onTarget={onTarget}
       onAssign={onAssign}
       onDismiss={onDismiss}
     />
   )
 
+  // Nur beim Ziehen einer Kachel kleben die Pools am unteren Fensterrand, damit sie auch bei einem langen Baum als Ablageziel
+  // erreichbar bleiben; sonst stehen sie unter dem Baum und verdecken nichts.
+  const frame = ['mt-3 space-y-3', dragging ? 'sticky bottom-3 z-[5] max-h-[60vh] overflow-y-auto rounded-lg shadow-lg' : ''].join(' ')
+
+  if (acquirer) {
+    const hint = dropHint(2)
+    const entries = pool.map((person, index) => ({ person, index }))
+    return (
+      <div className={frame}>
+        <section aria-label={text.names.acquirerPool} {...dropHandlers(true)} className={sectionClass(2)}>
+          <h3 className="flex flex-wrap items-center gap-2 text-sm font-bold text-indigo-950">
+            <ArrowRightLeft size={16} className="shrink-0" aria-hidden />
+            {text.names.acquirerPool}
+            <span className="rounded-full bg-indigo-200 px-2 py-0.5 text-xs" aria-label={text.panel.persons(entries.length)}>
+              {entries.length}
+            </span>
+          </h3>
+          <p className="mt-1 text-xs text-slate-700">{text.acquirer.description}</p>
+
+          {hint && <p className="mt-2 text-xs font-semibold text-slate-800">{hint}</p>}
+
+          {entries.length === 0 ? (
+            <p className="mt-2 text-xs text-slate-600">{text.acquirer.empty}</p>
+          ) : (
+            <ul className="mt-2 grid gap-2 sm:grid-cols-2">{entries.map(tile)}</ul>
+          )}
+        </section>
+
+        {pool.length > 0 && <p className="px-1 text-xs text-slate-600">{text.acquirer.footer}</p>}
+      </div>
+    )
+  }
+
   const hint1 = dropHint(1)
   const hint2 = dropHint(2)
 
   return (
-    <div
-      className={[
-        'mt-3 space-y-3',
-        // Nur beim Ziehen einer Kachel kleben die Pools am unteren Fensterrand, damit sie auch bei einem langen Baum als
-        // Ablageziel erreichbar bleiben; sonst stehen sie unter dem Baum und verdecken nichts.
-        dragging ? 'sticky bottom-3 z-[5] max-h-[60vh] overflow-y-auto rounded-lg shadow-lg' : '',
-      ].join(' ')}
-    >
+    <div className={frame}>
       <section aria-label={text.names.pool1} {...dropHandlers(false)} className={sectionClass(1)}>
         <h3 className="flex flex-wrap items-center gap-2 text-sm font-bold text-amber-950">
           <UsersRound size={16} className="shrink-0" aria-hidden />

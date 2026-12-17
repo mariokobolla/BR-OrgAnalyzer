@@ -205,7 +205,7 @@ describe('exportOrgToCsv: Zeilen', () => {
 
   it('kennzeichnet Status § 613a und Widerspruch (§ 613a Abs. 6 BGB)', () => {
     const status = (name: string) => rows.find((row) => row.Zustand.startsWith('Pool') && row.Name === name)!['Status § 613a / Widerspruch']
-    expect(status('Petra Richter')).toBe('Unterrichtung / Zustimmung offen')
+    expect(status('Petra Richter')).toBe('Offen – Widerspruch noch möglich')
     expect(status('Nina Neumann')).toBe('Widerspruch § 613a Abs. 6')
     expect(status('Mia Weber')).toBe('Verbleib ungeklärt')
 
@@ -216,7 +216,7 @@ describe('exportOrgToCsv: Zeilen', () => {
       ),
     }
     const petra = table(csvOf(consented)).find((row) => row.Name === 'Petra Richter' && row.Zustand.startsWith('Pool'))!
-    expect(petra['Status § 613a / Widerspruch']).toBe('Zustimmung erteilt')
+    expect(petra['Status § 613a / Widerspruch']).toBe('Verzicht auf Widerspruch erklärt')
     expect(petra['Vorgeschlagene Besetzung (§ 613a)']).toBe('Zielstelle N-ZV06')
   })
 

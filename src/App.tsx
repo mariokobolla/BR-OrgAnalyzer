@@ -27,7 +27,7 @@ import { MergeDialog, type MergeFile } from './components/MergeDialog.tsx'
 import { OrgExplorer } from './components/OrgExplorer.tsx'
 import { OrgTreeView, type TreeEditing } from './components/OrgTreeView.tsx'
 import { PoolAssignDialog, type AssignCandidate } from './components/PoolAssignDialog.tsx'
-import { PoolPanel, type PoolTarget } from './components/PoolPanel.tsx'
+import { PoolPanel, type AcquirerPool, type PoolTarget } from './components/PoolPanel.tsx'
 import { PptxDesignDialog } from './components/PptxDesignDialog.tsx'
 import { PptxExportDialog } from './components/PptxExportDialog.tsx'
 import { QuickInputPanel } from './components/QuickInputPanel.tsx'
@@ -61,6 +61,7 @@ import type {
   MeetingMeta,
   OrgTree,
   PoolPerson,
+  PositionOccupant,
   RestructuringScenario,
   TomCapability,
   TransferConsent,
@@ -91,16 +92,15 @@ import {
   movePoolPerson,
   objectTransfer,
   recordDeparture,
-  redoBoard,
   releaseSollPerson,
   removeDeparture,
   removeScenario,
   replaceSoll,
   sameTree,
   setPoolConsent,
+  setPoolNoticeDate,
   setPoolTarget,
   switchScenario,
-  undoBoard,
   updateDeparture,
   updateScenario,
   type Board,
@@ -116,6 +116,8 @@ import { NO_DECISIONS, decisionsFor, hasDecisions, withDecision, type DecisionMa
 import { downloadBlob } from './utils/download.ts'
 import { DOWNLOAD_GAP, DownloadFailure, pause } from './utils/multiDownload.ts'
 import {
+  describeBuyerCleanup,
+  describeBuyerObjection,
   describeFinding,
   describeObjection,
   describeOccupation,
@@ -123,6 +125,7 @@ import {
   describePoolMove,
   describeRelease,
   describeSuggestionAccepted,
+  describeTransferBlocked,
   formerPositionLabel,
   nodeLabel,
   nodeLabelWithNumber,
@@ -162,13 +165,19 @@ import {
   entityFromState,
   entityState,
   evaluateCockpit,
+  isAcquirerBuildUp,
   isEntityDirty,
   isProjectDirty,
   markSaved,
+  normalizeAcquirerPool,
+  objectAtBank,
+  objectFromBuyer,
   projectXmlState,
+  redoProject,
   seedTomFromTags,
   tagUnits,
   tomCsvOptions,
+  undoProject,
   updateEntity,
   type Entity,
   type EntityBoard,
@@ -198,6 +207,7 @@ import {
   type TomCapabilityEdit,
 } from './utils/tom.ts'
 import { DEFAULT_TSA_MONTHS, computeTsaOverview } from './utils/tsa.ts'
+import { describeProvisional, describeTransferStatus, transferStatusIn } from './utils/transferStatus.ts'
 import { effectiveDepartments, flattenTree, indexTree, isInSubtree } from './utils/tree.ts'
 import {
   addNode,
@@ -514,6 +524,25 @@ export default function App() {
     [view, locale],
   )
 
+  /**
+   * Käufer-Niederlassung im Aufbau (leeres IST): ein Pool „Übergang ohne Stelle (§ 613a BGB) – Zuordnung offen“. Den Stand des
+   * Übergangs (Unterrichtung, Widerspruchsfrist, Widerspruch) pflegt die Bank SE; die Käufer-Niederlassung zeigt ihn an ihren
+   * Besetzungsvorschlägen und im Pool an und sperrt Personen mit Widerspruch.
+   */
+  const acquirer = isAcquirerBuildUp(entity, board)
+  const bankPool = boards.bank?.sollPool
+  /** Heutiges Datum (ISO): Grundlage der Widerspruchsfrist (§ 613a Abs. 6 BGB) */
+  const isoToday = todayIso()
+  /** Stand des Übergangs der Person nach den Angaben der Bank SE; `fallback` ist ihr Pool-Eintrag bei der Käufer-Niederlassung */
+  const transferStatusView = (person: PositionOccupant | PoolPerson, fallback?: PoolPerson) =>
+    describeTransferStatus(transferStatusIn(bankPool ?? [], person), isoToday, locale, fallback)
+  const acquirerPool: AcquirerPool | undefined = acquirer
+    ? { statusOf: (person) => transferStatusView(person, person) }
+    : undefined
+  /** Zusatz zur Meldung nach einer Zuordnung bei der Käufer-Niederlassung: vorläufig, solange der Übergang offen ist */
+  const provisionalNote = (person: PositionOccupant | PoolPerson) =>
+    entity === 'buyer' ? describeProvisional(poolPersonLabel(person), transferStatusIn(bankPool ?? [], person), isoToday, locale) : ''
+
   /** Stellen mit Prüfpunkt bzw. Befund: Grundlage der Filtermodi und von „Nur geänderte Äste aufklappen“ */
   const filterFacts = useMemo(
     () =>
@@ -789,7 +818,7 @@ export default function App() {
   /**
    * HR-Rücklauf: Die von Human Resources bearbeitete Datei „CSV: Alle Daten für HR“ wird der neue SOLL-Stand (und
    * Mitarbeiter-Pool); das IST bleibt unverändert. Ein einziger Schritt für „Rückgängig“. Ohne Spalte „Zustand“ gilt die
-   * ganze Eingabe als neues SOLL.
+   * ganze Eingabe als neues SOLL. Bei der Käufer-Niederlassung im Aufbau ist jede Person im Pool im Übergang.
    */
   const loadSollReturn = () => {
     if (!board || !view) return
@@ -797,7 +826,8 @@ export default function App() {
     setInputIssues(result.issues)
     if (result.issues.length > 0) return
 
-    const next = replaceSoll(board, result.soll, result.pool)
+    const returnedPool = result.pool && acquirer ? normalizeAcquirerPool(result.pool) : result.pool
+    const next = replaceSoll(board, result.soll, returnedPool)
     if (next === board) {
       setNotice({ kind: 'success', text: texts.notices.returnSame })
       return
@@ -955,11 +985,12 @@ export default function App() {
   const changeTree = (side: Side, update: (tree: OrgTree) => OrgTree) =>
     side === 'ist' ? changeIst(update) : changeSoll(update)
 
-  /** Nimmt die letzte Änderung der Gesellschaft `target` zurück bzw. stellt sie wieder her (jede Gesellschaft hat ihren eigenen Verlauf) */
-  const undoOn = (target: Entity) =>
-    setBoards((current) => updateEntity(current, target, (value) => (value ? undoBoard(value) : value)))
-  const redoOn = (target: Entity) =>
-    setBoards((current) => updateEntity(current, target, (value) => (value ? redoBoard(value) : value)))
+  /**
+   * Nimmt die letzte Änderung der Gesellschaft `target` zurück bzw. stellt sie wieder her (jede Gesellschaft hat ihren eigenen
+   * Verlauf). Eine Aktion, die beide Gesellschaften geändert hat (Widerspruch nach § 613a Abs. 6 BGB), ist ein Schritt für beide.
+   */
+  const undoOn = (target: Entity) => setBoards((current) => undoProject(current, target))
+  const redoOn = (target: Entity) => setBoards((current) => redoProject(current, target))
   const undo = () => undoOn(entity)
   const redo = () => redoOn(entity)
 
@@ -1923,14 +1954,26 @@ export default function App() {
   /**
    * Entfernt die Besetzung einer SOLL-Stelle: Person in einen Pool (Stelle bleibt vakant bzw. wird gestrichen) oder Stelle
    * und Person komplett entfernen. Mit `occupantIndex` betrifft es nur diese Person einer geteilten Stelle; mit
-   * `transfer` kommt die Person in Pool 2 (Übergang § 613a BGB) statt in Pool 1.
+   * `transfer` kommt die Person in Pool 2 (Übergang § 613a BGB) statt in Pool 1. Bei der Käufer-Niederlassung im Aufbau bleibt
+   * die Person im Übergang (Pool „Übergang ohne Stelle“); mit `objection` widerspricht sie dem Übergang (`objectAtBuyerPosition`).
    */
-  const confirmRelease = (nodeId: string, mode: ReleaseMode, occupantIndex?: number, transfer = false) => {
+  const confirmRelease = (
+    nodeId: string,
+    mode: ReleaseMode,
+    occupantIndex?: number,
+    transfer = false,
+    objection = false,
+  ) => {
     setReleaseRequest(null)
     setDraggedSollNode(null)
     if (!board || !view) return
+    if (objection && mode !== 'REMOVE') {
+      objectAtBuyerPosition(nodeId, mode, occupantIndex)
+      return
+    }
+    const toTransferPool = mode !== 'REMOVE' && (transfer || acquirer)
     const node = view.sollById.get(nodeId)
-    const next = releaseSollPerson(board, nodeId, mode, occupantIndex, transfer)
+    const next = releaseSollPerson(board, nodeId, mode, occupantIndex, toTransferPool)
     if (!node || next === board) {
       setNotice({ kind: 'error', text: texts.errors.release })
       return
@@ -1947,10 +1990,32 @@ export default function App() {
         node.id,
         leaving ? poolPersonLabel(leaving) : personLabel(node),
         staying.length > 0 ? staying.map(occupantName).join(' / ') : undefined,
-        transfer,
+        toTransferPool,
         locale,
+        acquirer,
       ),
     )
+  }
+
+  /**
+   * Widerspruch gegen den Übergang (§ 613a Abs. 6 BGB), bekannt geworden bei der Käufer-Niederlassung, für die Person auf der
+   * Stelle `nodeId`: Die Stelle bleibt vakant bzw. entfällt, bei der Bank SE kommt die Person nach Pool 1 mit Widerspruch. Ein
+   * Schritt für „Rückgängig“ in beiden Gesellschaften.
+   */
+  const objectAtBuyerPosition = (nodeId: string, mode: 'VACATE' | 'DISSOLVE', occupantIndex?: number) => {
+    const node = view?.sollById.get(nodeId)
+    const occupants = node ? getNodeOccupants(node) : []
+    const person = occupantIndex === undefined ? (occupants.length === 1 ? occupants[0] : undefined) : occupants[occupantIndex]
+    const result = objectFromBuyer(boards, { nodeId, mode, ...(occupantIndex === undefined ? {} : { occupantIndex }) })
+    if (!person || !result) {
+      setNotice({ kind: 'error', text: texts.errors.release })
+      return
+    }
+    setBoards(result.boards)
+    setNotice({
+      kind: result.bank === 'unknown' ? 'warning' : 'success',
+      text: describeBuyerObjection(poolPersonLabel(person), result.bank, { nodeId, mode }, result.buyer, locale),
+    })
   }
 
   /** Setzt die Person `index` aus dem Pool auf die Stelle `targetId` (vakant oder mit freier Kapazität). */
@@ -1959,6 +2024,11 @@ export default function App() {
     setDraggedPoolPerson(null)
     if (!board) return
     const person = board.sollPool[index]
+    // Wer dem Übergang widersprochen hat, bleibt bei der Bank SE: keine Stelle bei der Käufer-Niederlassung.
+    if (person && acquirer && transferStatusView(person, person)?.blocked === true) {
+      setNotice({ kind: 'error', text: describeTransferBlocked(poolPersonLabel(person), locale) })
+      return
+    }
     const next = assignFromPool(board, index, targetId)
     const target = flattenTree(next.soll).find((node) => node.id === targetId)
     if (!person || next === board || !target) {
@@ -1966,26 +2036,29 @@ export default function App() {
       return
     }
     setBoard(next)
-    setNotice({
-      kind: 'success',
-      text: describePoolAssignment({
-        target,
-        findings: analyzeDiff(board.ist, next.soll, next.sollPool).findings,
-        remaining: next.sollPool.length,
-        person: poolPersonLabel(person),
-        locale,
-      }),
+    const assigned = describePoolAssignment({
+      target,
+      findings: analyzeDiff(board.ist, next.soll, next.sollPool).findings,
+      remaining: next.sollPool.length,
+      person: poolPersonLabel(person),
+      locale,
     })
+    const note = acquirer ? provisionalNote(person) : ''
+    setNotice({ kind: 'success', text: note ? `${assigned} ${note}` : assigned })
   }
 
-  /** Nimmt die Person `index` ohne Stelle aus dem Pool: Sie gilt als ausgeschieden (gewöhnlicher Wegfall). */
+  /**
+   * Nimmt die Person `index` ohne Stelle aus dem Pool: Sie gilt als ausgeschieden (gewöhnlicher Wegfall). Bei der
+   * Käufer-Niederlassung im Aufbau entfällt nur der Pool-Eintrag; ein Ausscheiden erfasst die Bank SE.
+   */
   const dismissPoolPerson = (index: number) => {
     if (!board) return
     const person = board.sollPool[index]
-    const next = dismissFromPool(board, index)
+    const next = dismissFromPool(board, index, !acquirer)
     if (!person || next === board) return
     setBoard(next)
-    setNotice({ kind: 'success', text: texts.notices.poolDismissed(poolPersonLabel(person)) })
+    const label = poolPersonLabel(person)
+    setNotice({ kind: 'success', text: acquirer ? texts.notices.poolRemoved(label) : texts.notices.poolDismissed(label) })
   }
 
   /** Verschiebt die Person `index` zwischen Pool 1 und Pool 2 (ohne Widerspruch). */
@@ -2000,21 +2073,38 @@ export default function App() {
   }
 
   /**
-   * Widerspruch gegen den Übergang (§ 613a Abs. 6 BGB): Die Person wechselt von Pool 2 nach Pool 1; Verbleibsanfragen
-   * (§ 111 BetrVG) und Weiterbeschäftigung (§ 102 Abs. 3 Nr. 3 BetrVG) sind sofort neu bewertet.
+   * Widerspruch gegen den Übergang (§ 613a Abs. 6 BGB): Bei der Bank SE wechselt die Person von Pool 2 nach Pool 1;
+   * Verbleibsanfragen (§ 111 BetrVG) und Weiterbeschäftigung (§ 102 Abs. 3 Nr. 3 BetrVG) sind sofort neu bewertet. Die
+   * Käufer-Niederlassung führt die Person danach nicht mehr (Stelle wieder vakant, Vorschlag und Pool-Eintrag entfallen); beides
+   * ist ein Schritt für „Rückgängig“. Bei der Käufer-Niederlassung im Aufbau wird der Widerspruch bei der Bank SE erfasst.
    */
   const objectInPool = (index: number) => {
     if (!board) return
     const person = board.sollPool[index]
-    const next = objectTransfer(board, index)
-    if (!person || next === board) return
-    setBoard(next)
+    if (!person) return
+    if (acquirer) {
+      const result = objectFromBuyer(boards, { poolIndex: index })
+      if (!result) return
+      setBoards(result.boards)
+      setNotice({
+        kind: result.bank === 'unknown' ? 'warning' : 'success',
+        text: describeBuyerObjection(poolPersonLabel(person), result.bank, null, result.buyer, locale),
+      })
+      return
+    }
+    const result = entity === 'bank' ? objectAtBank(boards, index) : null
+    const next = result ? result.boards[entity] : objectTransfer(board, index)
+    if (!next || next === board) return
+    if (result) setBoards(result.boards)
+    else setBoard(next)
     const { findings } = analyzeDiff(next.ist, next.soll, next.sollPool)
     const inquiries = countStaffReduction(findings, next.ist)
     const continued = checkContinuedEmployment(findings, next.soll, locale)
+    const objected = describeObjection(poolPersonLabel(person), inquiries, STAFF_REDUCTION_THRESHOLD, continued?.text, locale)
+    const cleanup = describeBuyerCleanup(result?.buyer ?? null, locale)
     setNotice({
       kind: continued !== null || inquiries >= STAFF_REDUCTION_THRESHOLD ? 'warning' : 'success',
-      text: describeObjection(poolPersonLabel(person), inquiries, STAFF_REDUCTION_THRESHOLD, continued?.text, locale),
+      text: cleanup ? `${objected} ${cleanup}` : objected,
     })
   }
 
@@ -2024,35 +2114,49 @@ export default function App() {
     if (next !== board) setBoard(next)
   }
 
+  /** Zugang der Unterrichtung nach § 613a Abs. 5 BGB in Pool 2: Beginn der Widerspruchsfrist */
+  const noticeDateInPool = (index: number, date: string | undefined) => {
+    if (!board) return
+    const next = setPoolNoticeDate(board, index, date)
+    if (next !== board) setBoard(next)
+  }
+
   const targetInPool = (index: number, targetId: string | undefined) => {
     if (!board) return
     const next = setPoolTarget(board, index, targetId)
     if (next !== board) setBoard(next)
   }
 
-  /** „Vorschlag übernehmen“: Die vorgeschlagene Person besetzt die Stelle (§ 613a-Zuordnung) und verlässt Pool 1 bzw. Pool 2. */
+  /**
+   * „Vorschlag übernehmen“: Die vorgeschlagene Person besetzt die Stelle (§ 613a-Zuordnung) und verlässt Pool 1 bzw. Pool 2.
+   * Bei der Käufer-Niederlassung gilt der Stand bei der Bank SE: Wer widersprochen hat, kann die Stelle nicht besetzen; ist der
+   * Übergang noch offen, ist die Zuordnung vorläufig (Hinweis in der Meldung).
+   */
   const acceptSuggestionOn = (nodeId: string, suggestionIndex: number) => {
     if (!board || !view) return
     const suggestion = view.sollById.get(nodeId)?.suggestedOccupants?.[suggestionIndex]
+    const pooled = suggestion ? board.sollPool.find((person) => isSamePerson(person, suggestion)) : undefined
+    if (suggestion && entity === 'buyer' && transferStatusView(suggestion, pooled)?.blocked === true) {
+      setNotice({ kind: 'error', text: describeTransferBlocked(poolPersonLabel(suggestion), locale) })
+      return
+    }
     const next = acceptSuggestion(board, nodeId, suggestionIndex)
     const target = flattenTree(next.soll).find((node) => node.id === nodeId)
     if (!suggestion || next === board || !target) {
       setNotice({ kind: 'error', text: texts.errors.suggestion })
       return
     }
-    const pooled = board.sollPool.find((person) => isSamePerson(person, suggestion))
     setBoard(next)
-    announce(
-      board,
-      next,
-      describeSuggestionAccepted({
-        target,
-        findings: analyzeDiff(board.ist, next.soll, next.sollPool).findings,
-        person: poolPersonLabel(suggestion),
-        fromPool: pooled ? (pooled.transfer === true ? 2 : 1) : null,
-        locale,
-      }),
-    )
+    const accepted = describeSuggestionAccepted({
+      target,
+      findings: analyzeDiff(board.ist, next.soll, next.sollPool).findings,
+      person: poolPersonLabel(suggestion),
+      // Bei der Käufer-Niederlassung im Aufbau gibt es nur einen Pool, keinen „Pool 2“.
+      fromPool: pooled && !acquirer ? (pooled.transfer === true ? 2 : 1) : null,
+      locale,
+    })
+    const note = provisionalNote(suggestion)
+    announce(board, next, note ? `${accepted} ${note}` : accepted)
   }
 
   const renderReleaseDialog = () => {
@@ -2078,7 +2182,17 @@ export default function App() {
                 .join(' / '),
             }
           : {})}
-        onConfirm={(mode, transfer) => confirmRelease(node.id, mode, releaseRequest.occupantIndex, transfer)}
+        // Widerspruch nur für eine einzelne interne Person: Er ist eine Erklärung der Person, Fremdpersonal geht nicht über.
+        {...(acquirer
+          ? {
+              acquirer: {
+                canObject: person ? person.isInternal : occupants.length === 1 && occupants[0].isInternal,
+              },
+            }
+          : {})}
+        onConfirm={(mode, transfer, objection) =>
+          confirmRelease(node.id, mode, releaseRequest.occupantIndex, transfer, objection === true)
+        }
         onClose={() => setReleaseRequest(null)}
       />
     )
@@ -2141,6 +2255,12 @@ export default function App() {
                 setFillRequest({ targetId, sourceId, ...(occupantIndex === undefined ? {} : { occupantIndex }) }),
               onFill: (targetId) => setFillRequest({ targetId }),
               onAcceptSuggestion: acceptSuggestionOn,
+              ...(entity === 'buyer'
+                ? {
+                    suggestionStatus: (person: PositionOccupant) =>
+                      transferStatusView(person, board.sollPool.find((entry) => isSamePerson(entry, person))),
+                  }
+                : {}),
             }
           : undefined,
       pool:
@@ -2149,6 +2269,9 @@ export default function App() {
               draggedPerson: draggedPoolPerson,
               canAssign: (targetId) => {
                 const target = byId.get(targetId)
+                const dragged = draggedPoolPerson === null ? undefined : board.sollPool[draggedPoolPerson]
+                // Bei der Käufer-Niederlassung im Aufbau lässt sich eine Person mit Widerspruch keiner Stelle zuweisen.
+                if (acquirer && dragged && transferStatusView(dragged, dragged)?.blocked === true) return false
                 return target !== undefined && occupancyOf(target).remainingFte > 0
               },
               onDropPerson: assignFromPoolTo,
@@ -2448,6 +2571,7 @@ export default function App() {
                     continuedEmployment={checks.continuedEmployment}
                     obsConflicts={checks.obsConflicts.length}
                     governance={checks.governance}
+                    acquirer={acquirer}
                   />
                   <GovernancePanel findings={checks.governance} conflicts={checks.obsConflicts} />
                   <ConsentDecisions
@@ -2603,7 +2727,15 @@ export default function App() {
                           describe={view.describe}
                           governanceByNode={checks.governanceByNode}
                           editing={treeEditing('soll')}
-                          hint={shown.focus ? texts.panel.hints.sollFocus : texts.panel.hints.soll}
+                          hint={
+                            shown.focus
+                              ? acquirer
+                                ? texts.panel.hints.sollFocusAcquirer
+                                : texts.panel.hints.sollFocus
+                              : acquirer
+                                ? texts.panel.hints.sollAcquirer
+                                : texts.panel.hints.soll
+                          }
                           collapsed={sollCollapsed}
                           onCollapsedChange={setSollCollapsed}
                           filter={shown.sollFilter}
@@ -2622,6 +2754,8 @@ export default function App() {
                           releasableOccupant={releasableOccupant}
                           draggedPerson={draggedPoolPerson}
                           targets={poolTargets}
+                          today={isoToday}
+                          {...(acquirerPool ? { acquirer: acquirerPool } : {})}
                           onDragPerson={setDraggedPoolPerson}
                           onDropNode={(nodeId, occupantIndex, transfer) =>
                             confirmRelease(nodeId, 'VACATE', occupantIndex, transfer)
@@ -2629,6 +2763,7 @@ export default function App() {
                           onMove={movePool}
                           onObject={objectInPool}
                           onConsent={consentInPool}
+                          onNoticeDate={noticeDateInPool}
                           onTarget={targetInPool}
                           onAssign={setAssignRequest}
                           onDismiss={dismissPoolPerson}

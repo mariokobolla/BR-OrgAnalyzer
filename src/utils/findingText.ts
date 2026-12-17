@@ -1,10 +1,10 @@
 import type { DiffFinding, EmployeeNode, ExternalStaffFinding, FindingKind, PoolFinding, PoolPerson } from '../types.ts'
 import { TEXTS } from '../i18n/areas/findings.ts'
-import { formatFteFor, formatPercentFor } from '../i18n/format.ts'
+import { formatDateFor, formatFteFor, formatPercentFor } from '../i18n/format.ts'
 import type { Locale } from '../i18n/locale.ts'
-import { MAX_DIRECT_REPORTS, displayName, isStaffReduction, isVacant } from './betrvg.ts'
+import { MAX_DIRECT_REPORTS, calculateObjectionDeadline, displayName, isStaffReduction, isVacant } from './betrvg.ts'
 import { occupancyOf } from './occupancy.ts'
-import type { ReleaseMode } from './pool.ts'
+import type { ObjectionOutcome, ReleaseMode, Withdrawal } from './pool.ts'
 
 export type NodeIndex = ReadonlyMap<string, EmployeeNode>
 
@@ -168,12 +168,19 @@ function poolAssessment(finding: PoolFinding, locale: Locale): string {
   return SENTENCE_END.test(note) ? `${note} ${text}` : `${note}. ${text}`
 }
 
-/** Stand der Person in Pool 2 für den Zustand „nach der Planung“: Zustimmung (sofern nicht offen) und Zielstelle. */
+/**
+ * Stand der Person in Pool 2 für den Zustand „nach der Planung“: Stand des Übergangs (sofern nicht offen), Zugang der
+ * Unterrichtung mit dem Ende der Widerspruchsfrist (§ 613a Abs. 5, 6 BGB) und Zielstelle.
+ */
 function transferDetails(finding: PoolFinding, locale: Locale): string {
   const t = TEXTS[locale].pool
   const consent = finding.transferConsent && finding.transferConsent !== 'pending' ? t.consent[finding.transferConsent] : ''
+  const deadline = calculateObjectionDeadline(finding.transferNoticeDate)
+  const notice = deadline
+    ? `${t.noticeDate(formatDateFor(deadline.noticeDate, locale))}, ${t.objectionDeadline(formatDateFor(deadline.deadline, locale))}`
+    : ''
   const target = finding.suggestedTargetId ? t.targetPosition(finding.suggestedTargetId) : ''
-  const parts = [consent, target].filter(Boolean)
+  const parts = [consent, notice, target].filter(Boolean)
   return parts.length === 0 ? '' : ` (${parts.join(', ')})`
 }
 
@@ -718,7 +725,8 @@ export function describePoolAssignment({
 /**
  * Rückmeldung nach dem Entfernen einer besetzten Stelle im SOLL, siehe `ReleaseMode`. Bleiben nach dem Lösen einer
  * einzelnen Person andere auf der geteilten Stelle (`stays`), bleibt die Stelle bestehen und ein Anteil ist frei.
- * Mit `transfer` kommt die Person in Pool 2 (Übergang § 613a BGB) statt in den Mitarbeiter-Pool (Pool 1).
+ * Mit `transfer` kommt die Person in Pool 2 (Übergang § 613a BGB) statt in den Mitarbeiter-Pool (Pool 1); mit `acquirer`
+ * (Käufer-Niederlassung im Aufbau) in den Pool „Übergang ohne Stelle“.
  */
 export function describeRelease(
   mode: ReleaseMode,
@@ -727,10 +735,11 @@ export function describeRelease(
   stays?: string,
   transfer = false,
   locale: Locale = 'de',
+  acquirer = false,
 ): string {
   const toast = TEXTS[locale].toast
   const t = toast.release
-  const lies = t.personLies(person, transfer ? t.inPool2 : t.inPool1)
+  const lies = t.personLies(person, acquirer ? t.inAcquirerPool : transfer ? t.inPool2 : t.inPool1)
   if (stays && mode !== 'DISSOLVE') {
     const note = toast.partVacancy(positionId, stays)
     return mode === 'VACATE' ? `${lies} ${note}` : `${t.personRemoved(person)} ${note}`
@@ -791,4 +800,49 @@ export function describeSuggestionAccepted({
   const t = TEXTS[locale].toast.suggestion
   const text = t.accepted(target.id, person, describeMeasures(findings, target.id, locale))
   return fromPool === null ? text : `${text} ${t.removedFromPool(person, fromPool)}`
+}
+
+/** Was die Käufer-Niederlassung nach einem Widerspruch nicht mehr führt, siehe `Withdrawal` in pool.ts. */
+type WithdrawalSummary = Pick<Withdrawal, 'vacated' | 'proposals' | 'pooled'>
+
+/**
+ * Bereinigung der Käufer-Niederlassung nach einem Widerspruch (§ 613a Abs. 6 BGB), z. B. „Käufer-Niederlassung bereinigt: B030
+ * wieder vakant (Ausschreibung § 93 prüfen), Person aus dem Pool entfernt.“; leer, wenn sie die Person nicht führte.
+ */
+export function describeBuyerCleanup(withdrawal: WithdrawalSummary | null, locale: Locale = 'de'): string {
+  if (withdrawal === null) return ''
+  const t = TEXTS[locale].toast.transfer
+  const parts = [
+    withdrawal.vacated.length > 0 ? t.vacated(withdrawal.vacated.join(', ')) : '',
+    withdrawal.proposals.length > 0 ? t.proposals(withdrawal.proposals.join(', ')) : '',
+    withdrawal.pooled ? t.pooled : '',
+  ].filter(Boolean)
+  return parts.length === 0 ? '' : t.cleanup(parts.join(', '))
+}
+
+/**
+ * Rückmeldung nach einem Widerspruch, der bei der Käufer-Niederlassung bekannt wird: wie er bei der Bank SE erfasst ist
+ * (`outcome`), was mit der gelösten Stelle geschieht (`release`: vakant bzw. gestrichen) und was die Käufer-Niederlassung sonst
+ * nicht mehr führt.
+ */
+export function describeBuyerObjection(
+  person: string,
+  outcome: ObjectionOutcome,
+  release: { nodeId: string; mode: 'VACATE' | 'DISSOLVE' } | null,
+  withdrawal: WithdrawalSummary | null,
+  locale: Locale = 'de',
+): string {
+  const toast = TEXTS[locale].toast
+  const position =
+    release === null
+      ? ''
+      : release.mode === 'VACATE'
+        ? toast.release.vacated(release.nodeId)
+        : toast.positionRemoved(release.nodeId)
+  return [toast.transfer[outcome](person), position, describeBuyerCleanup(withdrawal, locale)].filter(Boolean).join(' ')
+}
+
+/** Meldung, wenn eine Person mit Widerspruch (§ 613a Abs. 6 BGB) bei der Käufer-Niederlassung eine Stelle besetzen soll. */
+export function describeTransferBlocked(person: string, locale: Locale = 'de'): string {
+  return TEXTS[locale].toast.transfer.blocked(person)
 }

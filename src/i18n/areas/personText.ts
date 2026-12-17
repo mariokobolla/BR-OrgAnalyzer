@@ -63,6 +63,11 @@ export const de = {
       count === 1
         ? `Hinweis: 1 Person hat dem Übergang widersprochen (§ 613a Abs. 6 BGB), steht aber noch bei der Käufer-Niederlassung, auf einer Stelle, als Besetzungsvorschlag oder als Pool-Eintrag (${names}). Die Person bleibt bei der Bank SE (Pool 1): Käufer-Niederlassung bereinigen.`
         : `Hinweis: ${count} Personen haben dem Übergang widersprochen (§ 613a Abs. 6 BGB), stehen aber noch bei der Käufer-Niederlassung, auf einer Stelle, als Besetzungsvorschlag oder als Pool-Eintrag (${names}). Die Personen bleiben bei der Bank SE (Pool 1): Käufer-Niederlassung bereinigen.`,
+    /** Widerspruch nur im Pool der Käufer-Niederlassung erfasst (ältere Stände): Er wirkt bei der Bank SE und ist dort zu erfassen */
+    objectedOnlyAtBuyer: (count: number, names: string) =>
+      count === 1
+        ? `Hinweis: Bei 1 Person ist der Widerspruch gegen den Übergang (§ 613a Abs. 6 BGB) nur bei der Käufer-Niederlassung erfasst (${names}). Er wirkt bei der Bank SE: im Pool der Käufer-Niederlassung „Bei der Bank SE erfassen“ wählen.`
+        : `Hinweis: Bei ${count} Personen ist der Widerspruch gegen den Übergang (§ 613a Abs. 6 BGB) nur bei der Käufer-Niederlassung erfasst (${names}). Er wirkt bei der Bank SE: im Pool der Käufer-Niederlassung „Bei der Bank SE erfassen“ wählen.`,
     /** Personen aus Pool 2 der Bank SE, die bei der Käufer-Niederlassung noch nirgends vorkommen (Hinweis, kein Fehler) */
     unrecordedPool2: (count: number, names: string) =>
       count === 1
@@ -117,6 +122,10 @@ export const en: typeof de = {
       count === 1
         ? `Note: 1 person has objected to the transfer (§ 613a para. 6 BGB) but is still recorded at the buyer branch, in a position, as a staffing proposal or as a pool entry (${names}). The person stays at Bank SE (Pool 1): clean up the buyer branch data.`
         : `Note: ${count} persons have objected to the transfer (§ 613a para. 6 BGB) but are still recorded at the buyer branch, in a position, as a staffing proposal or as a pool entry (${names}). They stay at Bank SE (Pool 1): clean up the buyer branch data.`,
+    objectedOnlyAtBuyer: (count: number, names: string) =>
+      count === 1
+        ? `Note: for 1 person the objection to the transfer (§ 613a para. 6 BGB) is recorded only at the buyer branch (${names}). It takes effect at Bank SE: choose “Record at Bank SE” in the buyer branch pool.`
+        : `Note: for ${count} persons the objection to the transfer (§ 613a para. 6 BGB) is recorded only at the buyer branch (${names}). It takes effect at Bank SE: choose “Record at Bank SE” in the buyer branch pool.`,
     unrecordedPool2: (count: number, names: string) =>
       count === 1
         ? `Note: 1 person from Pool 2 is not yet recorded at the buyer branch, neither in a position nor as a staffing proposal nor in the pool (${names}).`
@@ -171,6 +180,10 @@ export const fr: typeof de = {
       count < 2
         ? `Remarque\u00A0: 1 personne s’est opposée au transfert (§ 613a al. 6 BGB) mais figure encore auprès de la succursale de l’acquéreur, sur un poste, comme proposition d’affectation ou comme entrée de pool (${names}). La personne reste chez Bank SE (Pool 1)\u00A0: corriger les données de la succursale de l’acquéreur.`
         : `Remarque\u00A0: ${count} personnes se sont opposées au transfert (§ 613a al. 6 BGB) mais figurent encore auprès de la succursale de l’acquéreur, sur un poste, comme proposition d’affectation ou comme entrée de pool (${names}). Elles restent chez Bank SE (Pool 1)\u00A0: corriger les données de la succursale de l’acquéreur.`,
+    objectedOnlyAtBuyer: (count: number, names: string) =>
+      count < 2
+        ? `Remarque\u00A0: pour 1 personne, l’opposition au transfert (§ 613a al. 6 BGB) n’est saisie qu’auprès de la succursale de l’acquéreur (${names}). Elle produit ses effets chez Bank SE\u00A0: choisir «\u00A0Saisir chez Bank SE\u00A0» dans le pool de la succursale de l’acquéreur.`
+        : `Remarque\u00A0: pour ${count} personnes, l’opposition au transfert (§ 613a al. 6 BGB) n’est saisie qu’auprès de la succursale de l’acquéreur (${names}). Elle produit ses effets chez Bank SE\u00A0: choisir «\u00A0Saisir chez Bank SE\u00A0» dans le pool de la succursale de l’acquéreur.`,
     unrecordedPool2: (count: number, names: string) =>
       count < 2
         ? `Remarque\u00A0: 1 personne du Pool 2 n’est pas encore saisie auprès de la succursale de l’acquéreur, ni sur un poste, ni comme proposition d’affectation, ni dans le pool (${names}).`

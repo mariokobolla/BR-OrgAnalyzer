@@ -30,7 +30,7 @@ const SINGLE: Partial<Props> = { persons: 2, person: 'Alpha [a1]', sharedWith: '
 describe('ReleasePersonDialog: Besetzte Stelle im SOLL entfernen', () => {
   let container: HTMLDivElement
   let root: Root
-  const onConfirm = vi.fn<(mode: ReleaseMode, transfer: boolean) => void>()
+  const onConfirm = vi.fn<(mode: ReleaseMode, transfer: boolean, objection?: boolean) => void>()
   const onClose = vi.fn<() => void>()
 
   beforeAll(() => {
@@ -206,6 +206,51 @@ describe('ReleasePersonDialog: Besetzte Stelle im SOLL entfernen', () => {
     it('enthält deutsche Textbausteine (Gegenprobe zur Prüfung der Übersetzungen)', () => {
       show(MANY)
       expect(countGermanFragments(container)).toBeGreaterThan(5)
+    })
+  })
+
+  describe('Käufer-Niederlassung im Aufbau: Übergang ohne Stelle oder Widerspruch statt Pool 1 und Pool 2', () => {
+    it('fragt nach dem Verbleib im Übergang oder dem Widerspruch und meldet die Wahl', () => {
+      show({ ...ONE, acquirer: { canObject: true } })
+
+      expect(legends()).toEqual(['Was soll geschehen?', 'Was geschieht mit der Person?'])
+      expect(choices().slice(3)).toEqual([
+        [
+          'Übergang ohne Stelle (§ 613a BGB) – Zuordnung offen',
+          'Das Arbeitsverhältnis geht weiter über; die Person lässt sich einer anderen Stelle zuordnen.',
+        ],
+        [
+          'Widerspruch gegen den Übergang (§ 613a Abs. 6 BGB)',
+          'Die Person bleibt bei der Bank SE: Der Widerspruch wird dort erfasst (Pool 1, Verbleib ungeklärt), hier entfällt sie.',
+        ],
+      ])
+
+      act(() => button('Übernehmen').click())
+      expect(onConfirm).toHaveBeenLastCalledWith('VACATE', true, false)
+
+      act(() => radio('Widerspruch gegen den Übergang (§ 613a Abs. 6 BGB)').click())
+      act(() => radio('Stelle streichen, Person in den Pool verschieben').click())
+      act(() => button('Übernehmen').click())
+      expect(onConfirm).toHaveBeenLastCalledWith('DISSOLVE', true, true)
+
+      act(() => radio('Stelle und Person komplett entfernen (z. B. Austritt/Rente)').click())
+      act(() => button('Übernehmen').click())
+      expect(onConfirm).toHaveBeenLastCalledWith('REMOVE', false, false)
+    })
+
+    it('bietet den Widerspruch nur an, wenn er möglich ist (eine interne Person)', () => {
+      show({ ...MANY, acquirer: { canObject: false } })
+
+      expect(legends()).toEqual(['Was soll geschehen?', 'Was geschieht mit den Personen?'])
+      expect(choices().slice(3).map(([label]) => label)).toEqual(['Übergang ohne Stelle (§ 613a BGB) – Zuordnung offen'])
+      act(() => button('Übernehmen').click())
+      expect(onConfirm).toHaveBeenLastCalledWith('VACATE', true, false)
+    })
+
+    it('übersetzt die Fragen der Käufer-Niederlassung', () => {
+      show({ ...ONE, acquirer: { canObject: true } }, 'en')
+      expect(legends()).toEqual(['What should happen?', 'What happens to the person?'])
+      expectNoGerman(container, 'en')
     })
   })
 

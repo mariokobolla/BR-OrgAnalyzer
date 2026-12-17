@@ -10,10 +10,13 @@ import {
   moveToTransferPool,
   objectToTransfer,
   reconcilePool,
+  recordObjection,
   releasePerson,
   setSuggestedTarget,
   setTransferConsent,
+  setTransferNoticeDate,
   splitPool,
+  withdrawPerson,
   type PlanState,
 } from './pool.ts'
 import { parseQuickInput } from './quickInput.ts'
@@ -490,6 +493,21 @@ describe('Zwei Pools: Pool 1 (Verbleib ungeklärt) und Pool 2 (Übergang § 613a
     expect(setSuggestedTarget(pool2, 0, undefined)).toBe(pool2)
   })
 
+  it('führt den Zugang der Unterrichtung (§ 613a Abs. 5 BGB) nur in Pool 2; Widerspruch und Rückkehr nach Pool 1 lassen ihn entfallen', () => {
+    const pool2 = released(true)
+    const informed = setTransferNoticeDate(pool2, 0, ' 2026-12-17 ')
+
+    expect(informed.sollPool).toEqual([{ ...IN_POOL_2, transferNoticeDate: '2026-12-17' }])
+    expect(setTransferNoticeDate(informed, 0, '2026-12-17')).toBe(informed)
+    // Ein ungültiges Datum (z. B. eine Zwischenstufe beim Tippen) ändert nichts; leer entfernt den Zugang.
+    expect(setTransferNoticeDate(informed, 0, '2026-02-30')).toBe(informed)
+    expect(setTransferNoticeDate(informed, 0, '').sollPool[0]).not.toHaveProperty('transferNoticeDate')
+    expect(setTransferNoticeDate(released(false), 0, '2026-12-17').sollPool).toEqual([CARLA])
+
+    expect(objectToTransfer(informed, 0).sollPool).toEqual([{ ...CARLA, objected613a: true }])
+    expect(moveToRetentionPool(informed, 0).sollPool).toEqual([CARLA])
+  })
+
   describe('acceptSuggestedOccupant: Besetzungsvorschlag übernehmen', () => {
     /** Carla liegt im Pool; P006 und P003 (ihre alte Stelle) tragen sie als Vorschlag */
     const planned = (transfer: boolean): PlanState => {
@@ -565,6 +583,88 @@ describe('Zwei Pools: Pool 1 (Verbleib ungeklärt) und Pool 2 (Übergang § 613a
       expect(acceptSuggestedOccupant(seated, 'P006', 0)).toBe(seated)
       const byNumber = start(updateNode(IST, 'P006', { suggestedOccupants: [{ name: 'C. Andere', personnelNumber: 'B10003', fte: 1, isInternal: true }] }))
       expect(acceptSuggestedOccupant(byNumber, 'P006', 0)).toBe(byNumber)
+    })
+  })
+})
+
+describe('Widerspruch über zwei Gesellschaften (§ 613a Abs. 6 BGB)', () => {
+  const SUGGESTION = { name: 'Carla', personnelNumber: 'b10003', fte: 1, isInternal: true }
+  const IN_POOL_2: PoolPerson = { ...CARLA, transfer: true, transferConsent: 'consented', transferNoticeDate: '2026-12-17', suggestedTargetId: 'P006' }
+
+  describe('withdrawPerson: Die Käufer-Niederlassung führt die Person nicht mehr', () => {
+    it('räumt Stelle, Besetzungsvorschläge und Pool-Eintrag der Person; die Stelle bleibt als Vakanz', () => {
+      const state = start(updateNode(IST, 'P006', { suggestedOccupants: [SUGGESTION] }), [IN_POOL_2])
+      const { state: next, vacated, proposals, pooled } = withdrawPerson(state, { name: 'Carla', personnelNumber: 'b10003' })
+
+      expect(isVacant(node(next.soll, 'P003'))).toBe(true)
+      expect(node(next.soll, 'P003')).toMatchObject({ title: 'Sachbearbeiterin', managerId: 'P002' })
+      expect(node(next.soll, 'P006')).not.toHaveProperty('suggestedOccupants')
+      expect(next.sollPool).toEqual([])
+      expect({ vacated, proposals, pooled }).toEqual({ vacated: ['P003'], proposals: ['P006'], pooled: true })
+    })
+
+    it('lässt bei einer geteilten Stelle die übrigen Personen; der Anteil wird zur Teilvakanz', () => {
+      const shared = updateNode(IST, 'P003', {
+        occupants: [
+          { name: 'Laura Hoffmann', fte: 0.6, isInternal: true },
+          { name: 'Jonas Richter', fte: 0.4, isInternal: true },
+        ],
+      })
+      const { state: next, vacated } = withdrawPerson(start(shared), { name: 'jonas  richter' })
+
+      expect(vacated).toEqual(['P003'])
+      expect(occupancyOf(node(next.soll, 'P003'))).toMatchObject({ headcount: 1, remainingFte: 0.4 })
+    })
+
+    it('lässt den Stand unverändert, wenn die Person nirgends geführt wird', () => {
+      const state = start(IST, [CARLA])
+      const result = withdrawPerson(state, { name: 'Fiona Neu' })
+
+      expect(result.state.soll).toBe(state.soll)
+      expect(result.state.sollPool).toBe(state.sollPool)
+      expect(result).toMatchObject({ vacated: [], proposals: [], pooled: false })
+    })
+  })
+
+  describe('recordObjection: Der Widerspruch wirkt bei der abgebenden Gesellschaft', () => {
+    const withoutCarla = releasePerson(start(), 'P003', 'REMOVE', IST)
+
+    it('führt die Person aus Pool 2 nach Pool 1 mit Widerspruch; Stand, Unterrichtung und Zielstelle entfallen', () => {
+      const result = recordObjection({ soll: withoutCarla.soll, sollPool: [IN_POOL_2] }, SUGGESTION, IST)
+
+      expect(result.outcome).toBe('recorded')
+      expect(result.state.sollPool).toEqual([{ ...CARLA, objected613a: true }])
+    })
+
+    it('kennzeichnet eine Person in Pool 1 und erkennt einen schon erfassten Widerspruch', () => {
+      const flagged = recordObjection({ soll: withoutCarla.soll, sollPool: [CARLA] }, SUGGESTION, IST)
+      expect(flagged).toMatchObject({ outcome: 'recorded', state: { sollPool: [{ ...CARLA, objected613a: true }] } })
+
+      const already = recordObjection(flagged.state, SUGGESTION, IST)
+      expect(already.outcome).toBe('already')
+      expect(already.state).toBe(flagged.state)
+    })
+
+    it('nimmt eine Person ohne Stelle und ohne Pool-Eintrag mit ihrer Stelle im IST in Pool 1 auf', () => {
+      const result = recordObjection(withoutCarla, { name: 'Carla', personnelNumber: 'b10003' }, IST)
+
+      expect(result.outcome).toBe('recorded')
+      expect(result.state.sollPool).toEqual([{ ...CARLA, objected613a: true }])
+      expect(result.state.soll).toBe(withoutCarla.soll)
+    })
+
+    it('nimmt ohne Stelle im IST die Ersatzangaben (Pool-Eintrag der Käufer-Niederlassung) ohne die Angaben zu Pool 2', () => {
+      const fallback: PoolPerson = { ...IN_POOL_2, oldNodeId: 'K9', name: 'Fiona Neu', personnelNumber: 'k9' }
+      const result = recordObjection(withoutCarla, fallback, IST, fallback)
+
+      expect(result.outcome).toBe('recorded')
+      expect(result.state.sollPool).toEqual([{ ...CARLA, oldNodeId: 'K9', name: 'Fiona Neu', personnelNumber: 'k9', objected613a: true }])
+      expect(recordObjection(withoutCarla, fallback, IST)).toEqual({ state: withoutCarla, outcome: 'unknown' })
+    })
+
+    it('lässt eine Person auf einer Stelle des SOLL dort: Ihr Arbeitsverhältnis bleibt ohnehin', () => {
+      const state = start()
+      expect(recordObjection(state, SUGGESTION, IST)).toEqual({ state, outcome: 'seated' })
     })
   })
 })

@@ -10,15 +10,16 @@ import type { AreaExemptions } from './types.ts'
  * Nutzerdaten und werden nicht übersetzt.
  */
 export const de = {
-  /** Bezeichnungen der Pools und Stände, siehe `POOL1_TITLE`, `POOL2_TITLE`, `OBJECTION_LABEL` und `TRANSFER_CONSENT_LABELS` */
+  /** Bezeichnungen der Pools und Stände, siehe `POOL1_TITLE`, `POOL2_TITLE`, `ACQUIRER_POOL_TITLE`, `OBJECTION_LABEL` und `TRANSFER_CONSENT_LABELS` */
   names: {
     pool1: 'Pool 1: Ohne Stelle / Verbleib ungeklärt (Alt-AG)',
     pool2: 'Pool 2: Übergang zum neuen Arbeitgeber (§ 613a BGB)',
+    acquirerPool: 'Übergang ohne Stelle (§ 613a BGB) – Zuordnung offen',
     objection: 'Widerspruch § 613a Abs. 6',
     consent: {
-      pending: 'Unterrichtung / Zustimmung offen',
-      no_objection: 'Kein Widerspruch',
-      consented: 'Zustimmung erteilt',
+      pending: 'Offen – Widerspruch noch möglich',
+      no_objection: 'Kein Widerspruch (Frist abgelaufen)',
+      consented: 'Verzicht auf Widerspruch erklärt',
     },
   },
 
@@ -51,7 +52,14 @@ export const de = {
     /** Bisherige Stelle: „bisher P005 Sachbearbeiter, Grade 9, FRA“ */
     former: (position: string) => `bisher ${position}`,
     status: 'Status:',
-    consentLabel: (name: string) => `Stand der Unterrichtung von ${name} (§ 613a BGB)`,
+    consentLabel: (name: string) => `Stand des Übergangs von ${name} (§ 613a BGB)`,
+    /** Zugang der Unterrichtung (Pool 2): Beginn der Widerspruchsfrist */
+    notice: {
+      label: 'Unterrichtet am:',
+      ariaLabel: (name: string) => `Zugang der Unterrichtung von ${name} (§ 613a Abs. 5 BGB)`,
+      title:
+        'Zugang der Unterrichtung über den Übergang (§ 613a Abs. 5 BGB): Mit ihm beginnt die Widerspruchsfrist von einem Monat (§ 613a Abs. 6 BGB).',
+    },
     target: {
       label: 'Zielstelle (neuer AG):',
       ariaLabel: (name: string) => `Geplante Zielstelle von ${name} beim neuen Arbeitgeber`,
@@ -100,6 +108,62 @@ export const de = {
       'Person auf eine vakante SOLL-Stelle oder eine Stelle mit freiem Anteil (Teilvakanz) ziehen oder „Stelle zuweisen“ wählen. Wer als ausgeschieden entfernt wird, gilt im Vergleich als gewöhnlicher Wegfall.',
   },
 
+  /** Widerspruchsfrist (§ 613a Abs. 6 BGB) nach Zugang der Unterrichtung; `date` mit Wochentag */
+  deadline: {
+    missing: 'Unterrichtung nicht erfasst – Frist läuft noch nicht',
+    running: (date: string, days: number) => `Widerspruchsfrist bis ${date} (noch ${days} ${days === 1 ? 'Tag' : 'Tage'})`,
+    today: (date: string) => `Widerspruchsfrist endet heute (${date})`,
+    overdue: (date: string) => `Widerspruchsfrist abgelaufen am ${date} – Stand prüfen`,
+    ended: (date: string) => `Widerspruchsfrist bis ${date}`,
+    note:
+      'Widerspruchsfrist: ein Monat nach Zugang der Unterrichtung (§ 613a Abs. 6 BGB; Fristende nach §§ 187, 188 BGB, am ' +
+      'Wochenende der nächste Montag nach § 193 BGB, Feiertage nicht berücksichtigt). Sie läuft nur nach ordnungsgemäßer ' +
+      'Unterrichtung (§ 613a Abs. 5 BGB).',
+  },
+
+  /** Stand des Übergangs nach den Angaben der Bank SE (Käufer-Niederlassung: an Besetzungsvorschlägen und im Pool) */
+  status: {
+    /** Geklärter Stand: „Bank SE: Verzicht auf Widerspruch erklärt“; `consent` ist ein Text aus `names.consent` */
+    bank: (consent: string) => `Bank SE: ${consent}`,
+    /** Offener Stand mit Frist: „Bank SE: Offen – Widerspruch noch möglich · Widerspruchsfrist bis …“ */
+    bankWithDeadline: (consent: string, deadline: string) => `Bank SE: ${consent} · ${deadline}`,
+    objected: 'Bank SE: Widerspruch § 613a Abs. 6 – bleibt bei der Bank SE',
+    objectedTitle:
+      'Die Person hat dem Übergang widersprochen (§ 613a Abs. 6 BGB): Ihr Arbeitsverhältnis bleibt bei der Bank SE, sie kann bei der Käufer-Niederlassung keine Stelle besetzen.',
+    retention: 'Bank SE: Pool 1 – Übergang dort noch nicht vorgesehen',
+    retentionTitle:
+      'Bei der Bank SE liegt die Person in Pool 1 (ohne Stelle, Verbleib ungeklärt): Geht sie über, dort „In Übergangs-Pool (§ 613a) verschieben“ wählen.',
+    objectedHere: 'Widerspruch nur hier erfasst – bei der Bank SE erfassen',
+    objectedHereTitle:
+      'Der Widerspruch (§ 613a Abs. 6 BGB) steht nur bei der Käufer-Niederlassung. Er wirkt bei der Bank SE: „Bei der Bank SE erfassen“ führt die Person dort nach Pool 1 und entfernt sie hier.',
+  },
+
+  /** Pool der Käufer-Niederlassung im Aufbau: ein Pool, der Stand des Übergangs nur zur Ansicht (gepflegt bei der Bank SE) */
+  acquirer: {
+    description:
+      'Personen, deren Arbeitsverhältnis nach dem Plan der Bank SE übergeht (§ 613a BGB) und die hier noch keine Stelle haben. Den Stand des Übergangs (Unterrichtung, Widerspruchsfrist, Widerspruch) pflegt die Bank SE; hier steht er nur zur Ansicht.',
+    empty: 'Niemand ohne Stelle. Eine besetzte Stelle hierher ziehen löst die Person; sie bleibt im Übergang.',
+    footer:
+      'Person auf eine vakante Stelle oder eine Stelle mit freiem Anteil ziehen oder „Stelle zuweisen“ wählen. Solange ein Widerspruch noch möglich ist, ist jede Zuordnung vorläufig.',
+    object: {
+      label: 'Widerspruch erfassen',
+      title:
+        'Die Person widerspricht dem Übergang (§ 613a Abs. 6 BGB): Bei der Bank SE kommt sie nach Pool 1 (Verbleib ungeklärt), hier entfällt sie.',
+      aria: (name: string) => `Widerspruch von ${name} gegen den Übergang erfassen (§ 613a Abs. 6 BGB)`,
+    },
+    record: {
+      label: 'Bei der Bank SE erfassen',
+      title:
+        'Den hier erfassten Widerspruch (§ 613a Abs. 6 BGB) bei der Bank SE übernehmen: Dort kommt die Person nach Pool 1, hier entfällt sie.',
+      aria: (name: string) => `Widerspruch von ${name} bei der Bank SE erfassen`,
+    },
+    dismiss: {
+      title: 'Aus dem Pool der Käufer-Niederlassung nehmen; ein Ausscheiden erfasst die Bank SE, bei der das Arbeitsverhältnis besteht.',
+      aria: (name: string) => `${name} aus dem Pool der Käufer-Niederlassung entfernen`,
+    },
+    blocked: 'Widerspruch erfasst: Die Person bleibt bei der Bank SE und kann hier keine Stelle besetzen.',
+  },
+
   /** Hinweis beim Ziehen: Was geschieht, wenn die Kachel bzw. Person hier abgelegt wird */
   drop: {
     here: (text: string) => `Hier ablegen: ${text}`,
@@ -107,6 +171,7 @@ export const de = {
     release: (text: string) => `Loslassen: ${text}`,
     pool1: 'Pool 1 (Verbleib ungeklärt)',
     pool2: 'Pool 2 (Übergang § 613a BGB)',
+    acquirer: 'den Pool „Übergang ohne Stelle“',
     detachShared: (name: string, id: string, where: string) =>
       `${name} von Stelle ${id} lösen – die andere Besetzung bleibt, der Stellenanteil wird Teilvakanz, die Person kommt in ${where}.`,
     detach: (id: string, where: string) => `Person von Stelle ${id} lösen – die Stelle wird vakant, die Person kommt in ${where}.`,
@@ -185,6 +250,19 @@ export const de = {
       label: 'In Pool 2 verschieben (Übergang § 613a BGB)',
       hint: 'Übergang zum neuen Arbeitgeber: kein Personalabbau und keine Verbleibsanfrage. Ein Widerspruch (§ 613a Abs. 6 BGB) führt die Person später zurück in Pool 1.',
     },
+    /** Käufer-Niederlassung im Aufbau: Die Person bleibt im Übergang (Pool „Übergang ohne Stelle“) oder widerspricht */
+    acquirer: {
+      question: {
+        one: 'Was geschieht mit der Person?',
+        many: 'Was geschieht mit den Personen?',
+      },
+      /** Die Wahl heißt wie `names.acquirerPool` */
+      stayHint: 'Das Arbeitsverhältnis geht weiter über; die Person lässt sich einer anderen Stelle zuordnen.',
+      object: {
+        label: 'Widerspruch gegen den Übergang (§ 613a Abs. 6 BGB)',
+        hint: 'Die Person bleibt bei der Bank SE: Der Widerspruch wird dort erfasst (Pool 1, Verbleib ungeklärt), hier entfällt sie.',
+      },
+    },
     externalPerson: 'Die Person ist extern: Externe zählen weder bei Verbleibsanfragen noch beim Personalabbau (§ 111 BetrVG).',
     externalPosition: 'Die Stelle ist extern besetzt: Externe zählen weder bei Verbleibsanfragen noch beim Personalabbau (§ 111 BetrVG).',
   },
@@ -233,11 +311,12 @@ export const en: typeof de = {
   names: {
     pool1: 'Pool 1: No position / retention unresolved (former employer)',
     pool2: 'Pool 2: Transfer to the new employer (§ 613a BGB)',
+    acquirerPool: 'Transfer without position (§ 613a BGB) – assignment open',
     objection: 'Objection § 613a para. 6',
     consent: {
-      pending: 'Information / consent pending',
-      no_objection: 'No objection',
-      consented: 'Consent given',
+      pending: 'Open – objection still possible',
+      no_objection: 'No objection (period expired)',
+      consented: 'Waiver of objection declared',
     },
   },
 
@@ -266,7 +345,13 @@ export const en: typeof de = {
       'The person has objected to the transfer (§ 613a para. 6 BGB) and remains with the former employer: they count towards the retention enquiries (§ 111 BetrVG) and for continued employment (§ 102 para. 3 no. 3 BetrVG)',
     former: (position: string) => `formerly ${position}`,
     status: 'Status:',
-    consentLabel: (name: string) => `Information status of ${name} (§ 613a BGB)`,
+    consentLabel: (name: string) => `Transfer status of ${name} (§ 613a BGB)`,
+    notice: {
+      label: 'Informed on:',
+      ariaLabel: (name: string) => `Date ${name} received the information (§ 613a para. 5 BGB)`,
+      title:
+        'Date the information about the transfer was received (§ 613a para. 5 BGB): the one-month objection period starts with it (§ 613a para. 6 BGB).',
+    },
     target: {
       label: 'Target position (new employer):',
       ariaLabel: (name: string) => `Planned target position of ${name} at the new employer`,
@@ -313,11 +398,63 @@ export const en: typeof de = {
       'Drag a person onto a vacant position in the target state or a position with a free share (part-vacancy), or choose “Assign position”. Anyone removed as having left counts as an ordinary removal in the comparison.',
   },
 
+  deadline: {
+    missing: 'Information not recorded – the period has not started',
+    running: (date: string, days: number) => `Objection period until ${date} (${days} ${days === 1 ? 'day' : 'days'} left)`,
+    today: (date: string) => `Objection period ends today (${date})`,
+    overdue: (date: string) => `Objection period expired on ${date} – check the status`,
+    ended: (date: string) => `Objection period until ${date}`,
+    note:
+      'Objection period: one month after receipt of the information (§ 613a para. 6 BGB; end of period under §§ 187, 188 BGB, ' +
+      'moved to the next Monday at weekends under § 193 BGB, public holidays not considered). It only runs after proper ' +
+      'information (§ 613a para. 5 BGB).',
+  },
+
+  status: {
+    bank: (consent: string) => `Bank SE status: ${consent}`,
+    bankWithDeadline: (consent: string, deadline: string) => `Bank SE status: ${consent} · ${deadline}`,
+    objected: 'Bank SE status: objection § 613a para. 6 – stays with Bank SE',
+    objectedTitle:
+      'The person has objected to the transfer (§ 613a para. 6 BGB): their employment stays with Bank SE, they cannot fill a position at the buyer branch.',
+    retention: 'Bank SE status: Pool 1 – transfer not yet planned there',
+    retentionTitle:
+      'At Bank SE the person is in Pool 1 (no position, retention unresolved): if they transfer, choose “Move to transfer pool (§ 613a)” there.',
+    objectedHere: 'Objection recorded here only – record it at Bank SE',
+    objectedHereTitle:
+      'The objection (§ 613a para. 6 BGB) is recorded only at the buyer branch. It takes effect at Bank SE: “Record at Bank SE” moves the person to Pool 1 there and removes them here.',
+  },
+
+  acquirer: {
+    description:
+      'Persons whose employment transfers under the Bank SE plan (§ 613a BGB) and who have no position here yet. Bank SE maintains the transfer status (information, objection period, objection); it is shown here for reference only.',
+    empty: 'Nobody without a position. Dragging a filled position here releases the person; they remain in transfer.',
+    footer:
+      'Drag a person onto a vacant position or a position with a free share, or choose “Assign position”. As long as an objection is still possible, every assignment is provisional.',
+    object: {
+      label: 'Record objection',
+      title:
+        'The person objects to the transfer (§ 613a para. 6 BGB): at Bank SE they move to Pool 1 (retention unresolved), here they are removed.',
+      aria: (name: string) => `Record the objection of ${name} to the transfer (§ 613a para. 6 BGB)`,
+    },
+    record: {
+      label: 'Record at Bank SE',
+      title:
+        'Take over the objection recorded here (§ 613a para. 6 BGB) at Bank SE: there the person moves to Pool 1, here they are removed.',
+      aria: (name: string) => `Record the objection of ${name} at Bank SE`,
+    },
+    dismiss: {
+      title: 'Remove from the buyer branch pool; a departure is recorded at Bank SE, where the employment exists.',
+      aria: (name: string) => `Remove ${name} from the buyer branch pool`,
+    },
+    blocked: 'Objection recorded: the person stays with Bank SE and cannot fill a position here.',
+  },
+
   drop: {
     here: (text: string) => `Drop here: ${text}`,
     release: (text: string) => `Drop: ${text}`,
     pool1: 'Pool 1 (retention unresolved)',
     pool2: 'Pool 2 (transfer § 613a BGB)',
+    acquirer: 'the pool “Transfer without position”',
     detachShared: (name: string, id: string, where: string) =>
       `release ${name} from position ${id} – the other occupant stays, the position’s share becomes a part-vacancy, the person goes to ${where}.`,
     detach: (id: string, where: string) =>
@@ -393,6 +530,17 @@ export const en: typeof de = {
       label: 'Move to Pool 2 (transfer § 613a BGB)',
       hint: 'Transfer to the new employer: no staff reduction and no retention enquiry. An objection (§ 613a para. 6 BGB) later returns the person to Pool 1.',
     },
+    acquirer: {
+      question: {
+        one: 'What happens to the person?',
+        many: 'What happens to the persons?',
+      },
+      stayHint: 'The employment still transfers; the person can be assigned to another position.',
+      object: {
+        label: 'Objection to the transfer (§ 613a para. 6 BGB)',
+        hint: 'The person stays with Bank SE: the objection is recorded there (Pool 1, retention unresolved), here the person is removed.',
+      },
+    },
     externalPerson:
       'The person is external: external persons count neither towards retention enquiries nor towards staff reduction (§ 111 BetrVG).',
     externalPosition:
@@ -440,11 +588,12 @@ export const fr: typeof de = {
   names: {
     pool1: 'Pool 1\u00A0: Sans poste / maintien non résolu (ancien employeur)',
     pool2: 'Pool 2\u00A0: Transfert au nouvel employeur (§ 613a BGB)',
+    acquirerPool: 'Transfert sans poste (§ 613a BGB) – affectation ouverte',
     objection: 'Opposition § 613a al. 6',
     consent: {
-      pending: 'Information / accord en attente',
-      no_objection: 'Pas d’opposition',
-      consented: 'Accord donné',
+      pending: 'Ouvert – opposition encore possible',
+      no_objection: 'Pas d’opposition (délai expiré)',
+      consented: 'Renonciation à l’opposition déclarée',
     },
   },
 
@@ -473,7 +622,13 @@ export const fr: typeof de = {
       'La personne a fait opposition au transfert (§ 613a al. 6 BGB) et reste chez l’ancien employeur\u00A0: elle compte dans les demandes de maintien (§ 111 BetrVG) et pour le maintien dans l’emploi (§ 102 al. 3 n° 3 BetrVG)',
     former: (position: string) => `précédemment ${position}`,
     status: 'Statut\u00A0:',
-    consentLabel: (name: string) => `Statut de l’information de ${name} (§ 613a BGB)`,
+    consentLabel: (name: string) => `Statut du transfert de ${name} (§ 613a BGB)`,
+    notice: {
+      label: 'Informé le\u00A0:',
+      ariaLabel: (name: string) => `Réception de l’information par ${name} (§ 613a al. 5 BGB)`,
+      title:
+        'Réception de l’information sur le transfert (§ 613a al. 5 BGB)\u00A0: le délai d’opposition d’un mois court à partir de cette date (§ 613a al. 6 BGB).',
+    },
     target: {
       label: 'Poste cible (nouvel employeur)\u00A0:',
       ariaLabel: (name: string) => `Poste cible prévu pour ${name} chez le nouvel employeur`,
@@ -522,11 +677,64 @@ export const fr: typeof de = {
       'Faites glisser une personne sur un poste vacant de la situation cible ou sur un poste avec quote-part libre (vacance partielle), ou choisissez «\u00A0Affecter un poste\u00A0». Une personne retirée comme ayant quitté l’entreprise est comptée comme une suppression ordinaire dans la comparaison.',
   },
 
+  deadline: {
+    missing: 'Information non saisie – le délai ne court pas encore',
+    running: (date: string, days: number) =>
+      `Délai d’opposition jusqu’au ${date} (encore ${days} ${days < 2 ? 'jour' : 'jours'})`,
+    today: (date: string) => `Le délai d’opposition expire aujourd’hui (${date})`,
+    overdue: (date: string) => `Délai d’opposition expiré le ${date} – vérifier le statut`,
+    ended: (date: string) => `Délai d’opposition jusqu’au ${date}`,
+    note:
+      'Délai d’opposition\u00A0: un mois après réception de l’information (§ 613a al. 6 BGB\u00A0; fin du délai selon les ' +
+      '§§ 187, 188 BGB, reportée au lundi suivant en fin de semaine selon le § 193 BGB, jours fériés non pris en compte). Il ne ' +
+      'court qu’après une information régulière (§ 613a al. 5 BGB).',
+  },
+
+  status: {
+    bank: (consent: string) => `Statut Bank SE\u00A0: ${consent}`,
+    bankWithDeadline: (consent: string, deadline: string) => `Statut Bank SE\u00A0: ${consent} · ${deadline}`,
+    objected: 'Statut Bank SE\u00A0: opposition § 613a al. 6 – reste chez Bank SE',
+    objectedTitle:
+      'La personne s’est opposée au transfert (§ 613a al. 6 BGB)\u00A0: son contrat de travail reste chez Bank SE, elle ne peut pas occuper de poste auprès de la succursale de l’acquéreur.',
+    retention: 'Statut Bank SE\u00A0: Pool 1 – transfert pas encore prévu',
+    retentionTitle:
+      'Chez Bank SE, la personne figure dans le Pool 1 (sans poste, maintien non résolu)\u00A0: si elle est transférée, choisir «\u00A0Déplacer vers le pool de transfert (§ 613a)\u00A0» là-bas.',
+    objectedHere: 'Opposition saisie ici seulement – la saisir chez Bank SE',
+    objectedHereTitle:
+      'L’opposition (§ 613a al. 6 BGB) n’est saisie qu’auprès de la succursale de l’acquéreur. Elle produit ses effets chez Bank SE\u00A0: «\u00A0Saisir chez Bank SE\u00A0» place la personne dans le Pool 1 là-bas et la retire ici.',
+  },
+
+  acquirer: {
+    description:
+      'Personnes dont le contrat de travail est transféré selon le plan de Bank SE (§ 613a BGB) et qui n’ont pas encore de poste ici. Bank SE gère le statut du transfert (information, délai d’opposition, opposition)\u00A0; il n’est affiché ici qu’à titre indicatif.',
+    empty: 'Aucune personne sans poste. Faire glisser un poste occupé ici détache la personne\u00A0; elle reste en transfert.',
+    footer:
+      'Faites glisser une personne sur un poste vacant ou un poste avec quote-part libre, ou choisissez «\u00A0Affecter un poste\u00A0». Tant qu’une opposition reste possible, toute affectation est provisoire.',
+    object: {
+      label: 'Saisir l’opposition',
+      title:
+        'La personne s’oppose au transfert (§ 613a al. 6 BGB)\u00A0: chez Bank SE, elle passe dans le Pool 1 (maintien non résolu), ici elle est retirée.',
+      aria: (name: string) => `Saisir l’opposition de ${name} au transfert (§ 613a al. 6 BGB)`,
+    },
+    record: {
+      label: 'Saisir chez Bank SE',
+      title:
+        'Reprendre chez Bank SE l’opposition saisie ici (§ 613a al. 6 BGB)\u00A0: la personne passe dans le Pool 1 là-bas et est retirée ici.',
+      aria: (name: string) => `Saisir l’opposition de ${name} chez Bank SE`,
+    },
+    dismiss: {
+      title: 'Retirer du pool de la succursale de l’acquéreur\u00A0; un départ est saisi chez Bank SE, où le contrat de travail existe.',
+      aria: (name: string) => `Retirer ${name} du pool de la succursale de l’acquéreur`,
+    },
+    blocked: 'Opposition saisie\u00A0: la personne reste chez Bank SE et ne peut pas occuper de poste ici.',
+  },
+
   drop: {
     here: (text: string) => `Déposer ici\u00A0: ${text}`,
     release: (text: string) => `Relâcher\u00A0: ${text}`,
     pool1: 'le Pool 1 (maintien non résolu)',
     pool2: 'le Pool 2 (transfert § 613a BGB)',
+    acquirer: 'le pool «\u00A0Transfert sans poste\u00A0»',
     detachShared: (name: string, id: string, where: string) =>
       `détacher ${name} du poste ${id} – l’autre occupant reste, la quote-part du poste devient une vacance partielle, la personne est placée dans ${where}.`,
     detach: (id: string, where: string) =>
@@ -602,6 +810,17 @@ export const fr: typeof de = {
     pool2: {
       label: 'Déplacer dans le Pool 2 (transfert § 613a BGB)',
       hint: 'Transfert au nouvel employeur\u00A0: pas de réduction d’effectifs ni de demande de maintien. Une opposition (§ 613a al. 6 BGB) ramène ensuite la personne dans le Pool 1.',
+    },
+    acquirer: {
+      question: {
+        one: 'Qu’advient-il de la personne\u00A0?',
+        many: 'Qu’advient-il des personnes\u00A0?',
+      },
+      stayHint: 'Le contrat de travail reste transféré\u00A0; la personne peut être affectée à un autre poste.',
+      object: {
+        label: 'Opposition au transfert (§ 613a al. 6 BGB)',
+        hint: 'La personne reste chez Bank SE\u00A0: l’opposition y est saisie (Pool 1, maintien non résolu), ici la personne est retirée.',
+      },
     },
     externalPerson:
       'La personne est externe\u00A0: les personnes externes ne comptent ni dans les demandes de maintien ni dans la réduction d’effectifs (§ 111 BetrVG).',

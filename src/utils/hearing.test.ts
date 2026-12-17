@@ -3,12 +3,35 @@ import {
   HEARING_DEADLINE_NOTE,
   SECTION_99_REASONS,
   calculateHearingDeadline,
+  calculateObjectionDeadline,
   formatDateWithWeekday,
   hearingCountdown,
   hearingDeadlineNote,
   isValidIsoDate,
 } from './betrvg.ts'
 import { HEARING_LABEL, hearingHeaderLines, hearingStatus } from './hearing.ts'
+
+describe('calculateObjectionDeadline (Widerspruchsfrist nach § 613a Abs. 6 BGB)', () => {
+  it('endet einen Monat nach Zugang der Unterrichtung am Tag gleicher Zahl (§ 188 Abs. 2 BGB)', () => {
+    expect(calculateObjectionDeadline('2026-11-10')).toEqual({ noticeDate: '2026-11-10', deadline: '2026-12-10' })
+  })
+
+  it('verschiebt ein Fristende am Samstag oder Sonntag auf den Montag (§ 193 BGB)', () => {
+    // 17.01.2027 ist ein Sonntag, 16.01.2027 ein Samstag.
+    expect(calculateObjectionDeadline('2026-12-17')).toEqual({ noticeDate: '2026-12-17', deadline: '2027-01-18', shifted: true })
+    expect(calculateObjectionDeadline('2026-12-16')).toMatchObject({ deadline: '2027-01-18', shifted: true })
+  })
+
+  it('nimmt den letzten Tag des Monats, wenn es den Tag gleicher Zahl nicht gibt (§ 188 Abs. 3 BGB)', () => {
+    // 28.02.2027 ist ein Sonntag; im Schaltjahr 2028 endet die Frist am Dienstag, 29.02.
+    expect(calculateObjectionDeadline('2027-01-31')).toMatchObject({ deadline: '2027-03-01', shifted: true })
+    expect(calculateObjectionDeadline('2028-01-31')).toEqual({ noticeDate: '2028-01-31', deadline: '2028-02-29' })
+  })
+
+  it.each([undefined, '', '17.12.2026', '2026-02-30'])('liefert ohne gültiges Datum (%j) keine Frist', (value) => {
+    expect(calculateObjectionDeadline(value)).toBeNull()
+  })
+})
 
 describe('calculateHearingDeadline (Frist nach § 99 Abs. 3 BetrVG)', () => {
   it('rechnet eine Woche ab dem Eingang: Montag bis Montag', () => {

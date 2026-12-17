@@ -382,11 +382,14 @@ export const de = {
     afterObjection: 'ohne Planstelle, Verbleib ungeklärt (Widerspruch § 613a Abs. 6 BGB)',
     after: 'ohne Planstelle, Verbleib ungeklärt',
     targetPosition: (id: string) => `Zielstelle ${id}`,
-    /** Stand der Unterrichtung bzw. Zustimmung in Pool 2, siehe `TRANSFER_CONSENT_LABELS` in pool.ts */
+    /** Zugang der Unterrichtung und Ende der Widerspruchsfrist in Pool 2 (§ 613a Abs. 5, 6 BGB) */
+    noticeDate: (date: string) => `unterrichtet am ${date}`,
+    objectionDeadline: (date: string) => `Widerspruchsfrist bis ${date}`,
+    /** Stand des Übergangs in Pool 2, siehe `TRANSFER_CONSENT_LABELS` in pool.ts */
     consent: {
-      pending: 'Unterrichtung / Zustimmung offen',
-      no_objection: 'Kein Widerspruch',
-      consented: 'Zustimmung erteilt',
+      pending: 'Offen – Widerspruch noch möglich',
+      no_objection: 'Kein Widerspruch (Frist abgelaufen)',
+      consented: 'Verzicht auf Widerspruch erklärt',
     },
     assessment:
       'Person ohne Planstelle, Verbleib ungeklärt: Beim Arbeitgeber erfragen, wo die Person künftig beschäftigt wird – ' +
@@ -459,6 +462,8 @@ export const de = {
     release: {
       inPool1: 'im Mitarbeiter-Pool (ohne Stelle, Verbleib ungeklärt)',
       inPool2: 'in Pool 2 (Übergang zum neuen Arbeitgeber, § 613a BGB; kein Personalabbau)',
+      /** Käufer-Niederlassung im Aufbau: Es gibt nur den Pool der Personen im Übergang ohne Stelle */
+      inAcquirerPool: 'im Pool „Übergang ohne Stelle“ (§ 613a BGB; Zuordnung offen)',
       personLies: (person: string, where: string) => `${person} liegt ${where}.`,
       vacated: (positionId: string) => `${positionId} ist jetzt vakant (Ausschreibung § 93 prüfen).`,
       personRemoved: (person: string) => `${person} ist entfernt (kein Pool).`,
@@ -479,6 +484,37 @@ export const de = {
       accepted: (targetId: string, person: string, measures: string) =>
         `${targetId} mit ${person} besetzt (Besetzungsvorschlag § 613a übernommen; ${measures}).`,
       removedFromPool: (person: string, pool: number) => `${person} ist aus Pool ${pool} entfernt.`,
+    },
+    /**
+     * Widerspruch gegen den Übergang (§ 613a Abs. 6 BGB) über beide Gesellschaften: Bereinigung der Käufer-Niederlassung, ein dort
+     * bekannt gewordener Widerspruch, die Sperre für Personen mit Widerspruch und der Hinweis auf eine vorläufige Zuordnung
+     */
+    transfer: {
+      /** Was die Käufer-Niederlassung nach einem Widerspruch nicht mehr führt; `parts` aus `vacated`, `proposals` und `pooled` */
+      cleanup: (parts: string) => `Käufer-Niederlassung bereinigt: ${parts}.`,
+      vacated: (ids: string) => `${ids} wieder vakant (Ausschreibung § 93 prüfen)`,
+      proposals: (ids: string) => `Besetzungsvorschlag an ${ids} entfernt`,
+      pooled: 'Person aus dem Pool entfernt',
+      recorded: (person: string) =>
+        `${person} hat dem Übergang widersprochen (§ 613a Abs. 6 BGB): Bei der Bank SE liegt die Person jetzt in Pool 1 ` +
+        '(Verbleib ungeklärt, zählt bei den Verbleibsanfragen); die Käufer-Niederlassung führt sie nicht mehr.',
+      already: (person: string) =>
+        `${person}: Der Widerspruch (§ 613a Abs. 6 BGB) war bei der Bank SE schon erfasst; die Käufer-Niederlassung führt ` +
+        'die Person nicht mehr.',
+      seated: (person: string) =>
+        `${person} hat dem Übergang widersprochen (§ 613a Abs. 6 BGB): Bei der Bank SE steht die Person auf einer Stelle ` +
+        'des SOLL und bleibt dort; die Käufer-Niederlassung führt sie nicht mehr.',
+      unknown: (person: string) =>
+        `${person} hat dem Übergang widersprochen (§ 613a Abs. 6 BGB), ist bei der Bank SE aber nicht zu finden: dort von ` +
+        'Hand erfassen. Die Käufer-Niederlassung führt die Person nicht mehr.',
+      blocked: (person: string) =>
+        `${person} hat dem Übergang widersprochen (§ 613a Abs. 6 BGB) und bleibt bei der Bank SE: keine Stelle bei der ` +
+        'Käufer-Niederlassung.',
+      /** Zuordnung bei offenem Stand; `status` ist der Text der Frist („Widerspruchsfrist bis …“) */
+      provisional: (person: string, status: string) =>
+        `Vorläufige Zuordnung von ${person}, solange ein Widerspruch möglich ist (§ 613a Abs. 6 BGB). Stand bei der Bank SE: ${status}.`,
+      retention: (person: string) =>
+        `Hinweis: Bei der Bank SE liegt ${person} in Pool 1 (Verbleib ungeklärt); der Übergang ist dort noch nicht vorgesehen.`,
     },
   },
 }
@@ -822,10 +858,12 @@ export const en: typeof de = {
     afterObjection: 'without a position, retention unresolved (objection § 613a para. 6 BGB)',
     after: 'without a position, retention unresolved',
     targetPosition: (id: string) => `Target position ${id}`,
+    noticeDate: (date: string) => `informed on ${date}`,
+    objectionDeadline: (date: string) => `objection period until ${date}`,
     consent: {
-      pending: 'Information / consent pending',
-      no_objection: 'No objection',
-      consented: 'Consent given',
+      pending: 'Open – objection still possible',
+      no_objection: 'No objection (period expired)',
+      consented: 'Waiver of objection declared',
     },
     assessment:
       'Person without a position, retention unresolved: ask the employer where the person will be employed in future – ' +
@@ -893,6 +931,7 @@ export const en: typeof de = {
     release: {
       inPool1: 'in the employee pool (no position, retention unresolved)',
       inPool2: 'in Pool 2 (transfer to the new employer, § 613a BGB; no staff reduction)',
+      inAcquirerPool: 'in the pool “Transfer without position” (§ 613a BGB; assignment open)',
       personLies: (person: string, where: string) => `${person} is ${where}.`,
       vacated: (positionId: string) => `${positionId} is now vacant (check posting § 93).`,
       personRemoved: (person: string) => `${person} is removed (no pool).`,
@@ -913,6 +952,30 @@ export const en: typeof de = {
       accepted: (targetId: string, person: string, measures: string) =>
         `${targetId} filled by ${person} (staffing proposal § 613a accepted; ${measures}).`,
       removedFromPool: (person: string, pool: number) => `${person} has been removed from Pool ${pool}.`,
+    },
+    transfer: {
+      cleanup: (parts: string) => `Buyer branch cleaned up: ${parts}.`,
+      vacated: (ids: string) => `${ids} vacant again (check internal posting § 93)`,
+      proposals: (ids: string) => `staffing proposal for ${ids} removed`,
+      pooled: 'person removed from the pool',
+      recorded: (person: string) =>
+        `${person} has objected to the transfer (§ 613a para. 6 BGB): at Bank SE the person is now in Pool 1 ` +
+        '(retention unresolved, counts towards the retention enquiries); the buyer branch no longer lists them.',
+      already: (person: string) =>
+        `${person}: the objection (§ 613a para. 6 BGB) had already been recorded at Bank SE; the buyer branch no longer ` +
+        'lists the person.',
+      seated: (person: string) =>
+        `${person} has objected to the transfer (§ 613a para. 6 BGB): at Bank SE the person holds a position in the target ` +
+        'state and stays there; the buyer branch no longer lists them.',
+      unknown: (person: string) =>
+        `${person} has objected to the transfer (§ 613a para. 6 BGB) but cannot be found at Bank SE: record it there ` +
+        'manually. The buyer branch no longer lists the person.',
+      blocked: (person: string) =>
+        `${person} has objected to the transfer (§ 613a para. 6 BGB) and stays with Bank SE: no position at the buyer branch.`,
+      provisional: (person: string, status: string) =>
+        `Provisional assignment of ${person} as long as an objection is possible (§ 613a para. 6 BGB). Status at Bank SE: ${status}.`,
+      retention: (person: string) =>
+        `Note: at Bank SE, ${person} is in Pool 1 (retention unresolved); the transfer is not yet planned there.`,
     },
   },
 }
@@ -1266,10 +1329,12 @@ export const fr: typeof de = {
     afterObjection: 'sans poste, maintien non résolu (opposition § 613a al. 6 BGB)',
     after: 'sans poste, maintien non résolu',
     targetPosition: (id: string) => `Poste cible ${id}`,
+    noticeDate: (date: string) => `informé le ${date}`,
+    objectionDeadline: (date: string) => `délai d’opposition jusqu’au ${date}`,
     consent: {
-      pending: 'Information / accord en attente',
-      no_objection: 'Pas d’opposition',
-      consented: 'Accord donné',
+      pending: 'Ouvert – opposition encore possible',
+      no_objection: 'Pas d’opposition (délai expiré)',
+      consented: 'Renonciation à l’opposition déclarée',
     },
     assessment:
       'Personne sans poste, maintien non résolu\u00A0: se renseigner auprès de l’employeur sur la future affectation de la ' +
@@ -1341,6 +1406,7 @@ export const fr: typeof de = {
     release: {
       inPool1: 'dans le pool de collaborateurs (sans poste, maintien non résolu)',
       inPool2: 'dans le Pool 2 (transfert au nouvel employeur, § 613a BGB\u00A0; pas de réduction d’effectifs)',
+      inAcquirerPool: 'dans le pool «\u00A0Transfert sans poste\u00A0» (§ 613a BGB\u00A0; affectation ouverte)',
       personLies: (person: string, where: string) => `${person} se trouve ${where}.`,
       vacated: (positionId: string) => `${positionId} est désormais vacant (vérifier la publication § 93).`,
       personRemoved: (person: string) => `${person} ne figure plus dans la situation cible (pas de pool).`,
@@ -1361,6 +1427,32 @@ export const fr: typeof de = {
       accepted: (targetId: string, person: string, measures: string) =>
         `${targetId} pourvu par ${person} (proposition d’affectation § 613a acceptée\u00A0; ${measures}).`,
       removedFromPool: (person: string, pool: number) => `${person} ne figure plus dans le Pool ${pool}.`,
+    },
+    transfer: {
+      cleanup: (parts: string) => `Succursale de l’acquéreur mise à jour\u00A0: ${parts}.`,
+      vacated: (ids: string) => `${ids} de nouveau vacant (vérifier la publication interne § 93)`,
+      proposals: (ids: string) => `proposition d’affectation pour ${ids} retirée`,
+      pooled: 'personne retirée du pool',
+      recorded: (person: string) =>
+        `${person} s’est opposé(e) au transfert (§ 613a al. 6 BGB)\u00A0: chez Bank SE, la personne figure désormais dans ` +
+        'le Pool 1 (maintien non résolu, comptée dans les demandes de maintien)\u00A0; la succursale de l’acquéreur ne la ' +
+        'mentionne plus.',
+      already: (person: string) =>
+        `${person}\u00A0: l’opposition (§ 613a al. 6 BGB) était déjà saisie chez Bank SE\u00A0; la succursale de l’acquéreur ` +
+        'ne mentionne plus la personne.',
+      seated: (person: string) =>
+        `${person} s’est opposé(e) au transfert (§ 613a al. 6 BGB)\u00A0: chez Bank SE, la personne occupe un poste de la ` +
+        'situation cible et y reste\u00A0; la succursale de l’acquéreur ne la mentionne plus.',
+      unknown: (person: string) =>
+        `${person} s’est opposé(e) au transfert (§ 613a al. 6 BGB), mais est introuvable chez Bank SE\u00A0: l’y saisir ` +
+        'manuellement. La succursale de l’acquéreur ne mentionne plus la personne.',
+      blocked: (person: string) =>
+        `${person} s’est opposé(e) au transfert (§ 613a al. 6 BGB) et reste chez Bank SE\u00A0: aucun poste auprès de la ` +
+        'succursale de l’acquéreur.',
+      provisional: (person: string, status: string) =>
+        `Affectation provisoire de ${person} tant qu’une opposition reste possible (§ 613a al. 6 BGB). Statut chez Bank SE\u00A0: ${status}.`,
+      retention: (person: string) =>
+        `Remarque\u00A0: chez Bank SE, ${person} figure dans le Pool 1 (maintien non résolu)\u00A0; le transfert n’y est pas encore prévu.`,
     },
   },
 }

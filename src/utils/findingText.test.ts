@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 import type { EmployeeNode, FindingKind, OrgTree, PoolPerson } from '../types.ts'
 import { analyzeDiff } from './betrvg.ts'
 import {
+  describeBuyerCleanup,
+  describeBuyerObjection,
   describeFinding,
   describeObjection,
   describeOccupation,
@@ -9,6 +11,7 @@ import {
   describePoolMove,
   describeRelease,
   describeSuggestionAccepted,
+  describeTransferBlocked,
   formerPositionLabel,
   nodeLabelWithNumber,
   personLabel,
@@ -521,6 +524,45 @@ describe('Zwei Pools: Befundtexte und Rückmeldungen', () => {
     )
     expect(describeSuggestionAccepted({ ...input, fromPool: 1 })).toMatch(/ist aus Pool 1 entfernt\.$/)
     expect(describeSuggestionAccepted({ ...input, fromPool: null })).toMatch(/erkannt\)\.$/)
+  })
+
+  it('meldet einen Widerspruch über beide Gesellschaften: Erfassung bei der Bank SE und Bereinigung der Käufer-Niederlassung', () => {
+    const cleanup = { vacated: ['B030'], proposals: ['B031', 'B032'], pooled: true }
+    expect(describeBuyerCleanup(cleanup)).toBe(
+      'Käufer-Niederlassung bereinigt: B030 wieder vakant (Ausschreibung § 93 prüfen), Besetzungsvorschlag an B031, B032 entfernt, ' +
+        'Person aus dem Pool entfernt.',
+    )
+    expect(describeBuyerCleanup({ vacated: [], proposals: [], pooled: false })).toBe('')
+    expect(describeBuyerCleanup(null)).toBe('')
+
+    expect(describeBuyerObjection('Emil Probe [b10003]', 'recorded', { nodeId: 'B030', mode: 'VACATE' }, { vacated: [], proposals: [], pooled: false })).toBe(
+      'Emil Probe [b10003] hat dem Übergang widersprochen (§ 613a Abs. 6 BGB): Bei der Bank SE liegt die Person jetzt in Pool 1 ' +
+        '(Verbleib ungeklärt, zählt bei den Verbleibsanfragen); die Käufer-Niederlassung führt sie nicht mehr. ' +
+        'B030 ist jetzt vakant (Ausschreibung § 93 prüfen).',
+    )
+    expect(describeBuyerObjection('Emil', 'already', null, { vacated: [], proposals: [], pooled: true })).toBe(
+      'Emil: Der Widerspruch (§ 613a Abs. 6 BGB) war bei der Bank SE schon erfasst; die Käufer-Niederlassung führt die Person ' +
+        'nicht mehr. Käufer-Niederlassung bereinigt: Person aus dem Pool entfernt.',
+    )
+    expect(describeBuyerObjection('Emil', 'unknown', { nodeId: 'B030', mode: 'DISSOLVE' }, null)).toMatch(
+      /ist bei der Bank SE aber nicht zu finden: dort von Hand erfassen\. .* B030 entfällt\.$/,
+    )
+    expect(describeTransferBlocked('Emil')).toBe(
+      'Emil hat dem Übergang widersprochen (§ 613a Abs. 6 BGB) und bleibt bei der Bank SE: keine Stelle bei der Käufer-Niederlassung.',
+    )
+    // Käufer-Niederlassung im Aufbau: Es gibt nur den Pool „Übergang ohne Stelle“.
+    expect(describeRelease('VACATE', 'B030', 'Emil', undefined, true, 'de', true)).toBe(
+      'B030 ist jetzt vakant (Ausschreibung § 93 prüfen). Emil liegt im Pool „Übergang ohne Stelle“ (§ 613a BGB; Zuordnung offen).',
+    )
+  })
+
+  it('nennt in Pool 2 den Zugang der Unterrichtung und das Ende der Widerspruchsfrist', () => {
+    const informed = { ...pool2, sollPool: pool2.sollPool.map((person) => ({ ...person, transferNoticeDate: '2026-11-10' })) }
+    const finding = analyzeDiff(IST, informed.soll, informed.sollPool).findings.find((entry) => entry.kind === 'VERBLEIB_POOL')!
+
+    expect(describeFinding(finding, indexTree(IST), indexTree(informed.soll)).after).toBe(
+      'ohne Planstelle, Übergang vorgesehen (unterrichtet am 10.11.2026, Widerspruchsfrist bis 10.12.2026)',
+    )
   })
 })
 

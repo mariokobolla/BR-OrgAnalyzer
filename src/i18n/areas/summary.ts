@@ -43,6 +43,8 @@ export const de = {
       POOL2: 'Pool 2 (Übergang § 613a)',
       STELLENAENDERUNG: 'Geänderte Stellen',
     },
+    /** Statt „Pool 2“ bei der Käufer-Niederlassung im Aufbau: Personen im Übergang ohne Stelle */
+    acquirerPool: 'Übergang ohne Stelle (§ 613a)',
     /** Erläuterung des roten Zählers zur Regelungsabrede (OBS) */
     obsTitle:
       'Stellen aus Saarbrücken (OBS) im Organigramm der Bank SE oder Berichtslinien zwischen OBS und Bank: Details im roten Feld unter dieser Zeile.',
@@ -179,6 +181,7 @@ export const en: typeof de = {
       POOL2: 'Pool 2 (transfer § 613a)',
       STELLENAENDERUNG: 'Changed positions',
     },
+    acquirerPool: 'Transfer without position (§ 613a)',
     obsTitle:
       'Positions from Saarbrücken (OBS) in the Bank SE org chart or reporting lines between OBS and the bank: details in the red panel below this line.',
     continued: {
@@ -293,6 +296,7 @@ export const fr: typeof de = {
       POOL2: 'Pool 2 (transfert § 613a)',
       STELLENAENDERUNG: 'Postes modifiés',
     },
+    acquirerPool: 'Transfert sans poste (§ 613a)',
     obsTitle:
       'Postes de Sarrebruck (OBS) dans l’organigramme de Bank SE ou lignes hiérarchiques entre OBS et la banque\u00A0: détails dans l’encadré rouge sous cette ligne.',
     continued: {

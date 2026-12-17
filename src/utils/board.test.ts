@@ -18,6 +18,7 @@ import {
   editTom,
   editUnitTags,
   ensureScenarios,
+  linkLastStep,
   mergeBaseline,
   movePoolPerson,
   objectTransfer,
@@ -29,7 +30,9 @@ import {
   replaceSoll,
   sameTree,
   setPoolConsent,
+  setPoolNoticeDate,
   setPoolTarget,
+  stepLink,
   switchScenario,
   undoBoard,
   updateDeparture,
@@ -564,6 +567,50 @@ describe('Zwei Pools im Board: Übergang § 613a, Widerspruch und Besetzungsvors
     // Die Übernahme ist ein Schritt; eine zweite ändert nichts mehr.
     expect(adopted.past).toHaveLength(planned.past.length + 1)
     expect(adoptSollAsIst(adopted)).toBe(adopted)
+  })
+
+  it('führt den Zugang der Unterrichtung in Pool 2; aufeinanderfolgende Eingaben für dieselbe Person sind ein Schritt', () => {
+    const pool2 = releaseSollPerson(withVacancy(), 'P003', 'VACATE', undefined, true)
+    // Ein Datumsfeld meldet beim Tippen gültige Zwischenstufen (Jahr 0202, dann 2026).
+    const typed = setPoolNoticeDate(setPoolNoticeDate(pool2, 0, '0202-12-17'), 0, '2026-12-17')
+
+    expect(typed.sollPool).toMatchObject([{ name: 'Carla', transfer: true, transferNoticeDate: '2026-12-17' }])
+    expect(typed.past).toHaveLength(pool2.past.length + 1)
+    expect(undoBoard(typed).sollPool).toBe(pool2.sollPool)
+    expect(setPoolNoticeDate(typed, 0, '2026-12-17')).toBe(typed)
+
+    // Nach einer anderen Änderung beginnt ein neuer Schritt.
+    const consented = setPoolConsent(typed, 0, 'consented')
+    expect(setPoolNoticeDate(consented, 0, '2026-12-18').past).toHaveLength(consented.past.length + 1)
+  })
+
+  it('kennzeichnet einen Schritt als Teil einer Aktion beider Gesellschaften; Rückgängig und Wiederholen tragen die Kennung mit', () => {
+    const pool2 = releaseSollPerson(withVacancy(), 'P003', 'VACATE', undefined, true)
+    const objected = linkLastStep(objectTransfer(pool2, 0), 'transfer-x')
+    expect(stepLink(objected, 'past')).toBe('transfer-x')
+    expect(stepLink(pool2, 'past')).toBeUndefined()
+
+    const undone = undoBoard(objected)
+    expect(undone.sollPool).toBe(pool2.sollPool)
+    expect(undone).not.toHaveProperty('link')
+    expect(stepLink(undone, 'future')).toBe('transfer-x')
+
+    const redone = redoBoard(undone)
+    expect(redone.sollPool).toBe(objected.sollPool)
+    expect(redone).not.toHaveProperty('link')
+    expect(stepLink(redone, 'past')).toBe('transfer-x')
+
+    const fresh = createBoard(IST)
+    expect(linkLastStep(fresh, 'transfer-x')).toBe(fresh)
+  })
+
+  it('nimmt mit `recordDeparture` false nur den Pool-Eintrag, ohne Ausscheiden (Käufer-Niederlassung im Aufbau)', () => {
+    const pooled = releaseSollPerson(createBoard(IST), 'P004', 'VACATE', undefined, true)
+    const removed = dismissFromPool(pooled, 0, false)
+
+    expect(removed.sollPool).toEqual([])
+    expect(removed).not.toHaveProperty('departures')
+    expect(removed.past).toHaveLength(pooled.past.length + 1)
   })
 })
 

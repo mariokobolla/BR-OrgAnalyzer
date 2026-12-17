@@ -576,6 +576,26 @@ describe('Personenbilanz: Käufer-Niederlassung, Vorschläge und Pools', () => {
     expect(balance.unrecordedPool2).toBe(0)
   })
 
+  it('weist auf einen Widerspruch hin, der nur im Pool der Käufer-Niederlassung steht, und nennt den Zugang der Unterrichtung', () => {
+    const ist = [stelle('P1', 'Anna Alt', { personnelNumber: 'b1' }), stelle('P2', 'Ben Brücke', { personnelNumber: 'b2' })]
+    const bank = gesellschaft(ist, [], [
+      eintrag('Anna Alt', { personnelNumber: 'b1', transfer: true }),
+      eintrag('Ben Brücke', { personnelNumber: 'b2', transfer: true, transferNoticeDate: '2026-12-17' }),
+    ])
+    const buyer = gesellschaft([], [], [eintrag('Anna Alt', { personnelNumber: 'b1', objected613a: true })])
+    const balance = calculatePersonBalance({ bank, buyer })
+
+    expect(balance.objectedOnlyAtBuyerLinks.map((link) => link.name)).toEqual(['Anna Alt'])
+    expect(balance.warnings).toContain(
+      'Hinweis: Bei 1 Person ist der Widerspruch gegen den Übergang (§ 613a Abs. 6 BGB) nur bei der Käufer-Niederlassung ' +
+        'erfasst (Anna Alt). Er wirkt bei der Bank SE: im Pool der Käufer-Niederlassung „Bei der Bank SE erfassen“ wählen.',
+    )
+    expect(balance.links.find((link) => link.name === 'Ben Brücke')).toMatchObject({ disposition: 'pool2', noticeDate: '2026-12-17' })
+    // Bei der Bank SE erfasst, ist es kein Hinweis mehr dieser Art.
+    const recorded = gesellschaft(ist, [], [eintrag('Anna Alt', { personnelNumber: 'b1', objected613a: true })])
+    expect(calculatePersonBalance({ bank: recorded, buyer }).objectedOnlyAtBuyerLinks).toEqual([])
+  })
+
   it('zählt Pool 2 der Bank SE ohne Spur bei der Käufer-Niederlassung als nicht erfasst, bei leerem Käufer-Stand ebenso', () => {
     const ist = [stelle('P1', 'Anna Alt', { personnelNumber: 'b1' }), stelle('P2', 'Ben Brücke', { personnelNumber: 'b2' })]
     const bank = gesellschaft(ist, [], [

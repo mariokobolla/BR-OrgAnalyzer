@@ -1,10 +1,10 @@
 import type { TransferConsent } from '../../types.ts'
 
-/** Stand der Unterrichtung bzw. Zustimmung in Pool 2: Die Annotation stellt sicher, dass keiner fehlt. */
+/** Stand des Übergangs in Pool 2: Die Annotation stellt sicher, dass keiner fehlt. */
 const TRANSFER_CONSENT: Record<TransferConsent, string> = {
-  pending: 'Unterrichtung / Zustimmung offen',
-  no_objection: 'Kein Widerspruch',
-  consented: 'Zustimmung erteilt',
+  pending: 'Offen – Widerspruch noch möglich',
+  no_objection: 'Kein Widerspruch (Frist abgelaufen)',
+  consented: 'Verzicht auf Widerspruch erklärt',
 }
 
 /**
@@ -132,6 +132,8 @@ export const de = {
     none: 'Keine Personen',
     objection: 'Widerspruch § 613a Abs. 6',
     consent: TRANSFER_CONSENT,
+    /** Offener Stand mit erfasstem Zugang der Unterrichtung: Stand und Ende der Widerspruchsfrist (§ 613a Abs. 6 BGB) */
+    deadline: (date: string) => `Widerspruch möglich bis ${date}`,
     former: (former: string) => `bisher ${former}`,
     noTitle: 'ohne Bezeichnung',
     targetPosition: (id: string) => `Zielstelle ${id}`,

@@ -180,7 +180,8 @@ function poolCandidate(person: PoolPerson): Candidate {
 
 /**
  * Person im Pool des neuen Arbeitgebers: Sie geht über (Pool 2), ohne Vorauswahl und ohne die Hinweise der
- * Alt-Organisation. Stand der Unterrichtung bleibt; eine Zielstelle bleibt, wenn es sie in den übertragenen Stellen gibt.
+ * Alt-Organisation. Stand des Übergangs und Zugang der Unterrichtung bleiben; eine Zielstelle bleibt, wenn es sie in den
+ * übertragenen Stellen gibt.
  */
 function newEmployerPoolPerson(person: PoolPerson, exportedIds: ReadonlySet<string>): PoolPerson {
   return {
@@ -197,6 +198,7 @@ function newEmployerPoolPerson(person: PoolPerson, exportedIds: ReadonlySet<stri
     ...(person.transfer === true && person.transferConsent && person.transferConsent !== 'pending'
       ? { transferConsent: person.transferConsent }
       : {}),
+    ...(person.transfer === true && person.transferNoticeDate ? { transferNoticeDate: person.transferNoticeDate } : {}),
     ...(person.transfer === true && person.suggestedTargetId && exportedIds.has(person.suggestedTargetId)
       ? { suggestedTargetId: person.suggestedTargetId }
       : {}),

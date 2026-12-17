@@ -800,6 +800,42 @@ describe('parseSollReturnInput: Rücklauf von Human Resources', () => {
     expect(jan).toMatchObject({ transfer: true, transferConsent: 'consented' })
   })
 
+  it('liest die Begriffe zum Stand des Übergangs: „Verzicht“ und „noch möglich“ sind kein Widerspruch', () => {
+    const status = (text: string) =>
+      parseSollReturnInput(
+        csv(
+          row({ state: 'SOLL', id: 'P001', name: 'Anna', title: 'Bereichsleitung', grade: '14' }),
+          row({ state: 'Pool 2 (Übergang § 613a)', id: 'P012', pn: 'b12', name: 'Hanna', status: text }),
+          row({ state: 'Pool 1 (Verbleib)', id: 'P013', pn: 'b13', name: 'Ida', status: text }),
+        ),
+      ).pool!
+    const [inPool2, inPool1] = status('Offen – Widerspruch noch möglich')
+    expect(inPool2).not.toHaveProperty('transferConsent')
+    expect(inPool1).not.toHaveProperty('objected613a')
+    expect(status('Kein Widerspruch (Frist abgelaufen)')[0]).toMatchObject({ transferConsent: 'no_objection' })
+    expect(status('Verzicht auf Widerspruch erklärt')[0]).toMatchObject({ transferConsent: 'consented' })
+    expect(status('Verzicht auf den Widerspruch')[1]).not.toHaveProperty('objected613a')
+    expect(status('Widerspruch eingelegt')[1]).toMatchObject({ objected613a: true })
+  })
+
+  it('behält den Zugang der Unterrichtung (§ 613a Abs. 5 BGB) aus dem bisherigen Pool, solange die Person in Pool 2 bleibt', () => {
+    const informed = {
+      oldNodeId: 'P012', name: 'Hanna', personnelNumber: 'b12', oldTitle: 'x', oldGrade: 9, oldLocation: 'FRA', oldDepartment: '',
+      isInternal: true, transfer: true, transferNoticeDate: '2026-12-17',
+    }
+    const returned = (state: string) =>
+      parseSollReturnInput(
+        csv(
+          row({ state: 'SOLL', id: 'P001', name: 'Anna', title: 'Bereichsleitung', grade: '14' }),
+          row({ state, id: 'P012', pn: 'b12', name: 'Hanna' }),
+        ),
+        { existingPool: [informed] },
+      ).pool![0]
+
+    expect(returned('Pool 2 (Übergang § 613a)')).toMatchObject({ transfer: true, transferNoticeDate: '2026-12-17' })
+    expect(returned('Pool 1 (Verbleib)')).not.toHaveProperty('transferNoticeDate')
+  })
+
   it('übernimmt Hinweise zu Personen aus dem bisherigen Pool und meldet mehrfach genannte Personen', () => {
     const existing = [
       {

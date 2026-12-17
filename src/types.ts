@@ -103,9 +103,12 @@ export interface EmployeeNode {
 export type OrgTree = EmployeeNode[]
 
 /**
- * Stand der Unterrichtung und Zustimmung bei einem Betriebsübergang (§ 613a BGB) für eine Person in Pool 2:
- * `pending` = offen (Standard, auch bei fehlender Angabe), `no_objection` = kein Widerspruch, `consented` = Zustimmung
- * erteilt. Ein Widerspruch (§ 613a Abs. 6 BGB) ist kein Stand, sondern verschiebt die Person nach Pool 1 (`objected613a`).
+ * Stand des Übergangs (§ 613a BGB) für eine Person in Pool 2. Das Arbeitsverhältnis geht kraft Gesetzes über, eine
+ * Zustimmung braucht es nicht; offen ist nur, ob die Person widerspricht (§ 613a Abs. 6 BGB):
+ * `pending` = offen, ein Widerspruch ist noch möglich (Standard, auch bei fehlender Angabe; auch solange die Unterrichtung
+ * nach § 613a Abs. 5 BGB fehlt oder fehlerhaft ist, denn dann läuft die Frist nicht), `no_objection` = die Frist ist ohne
+ * Widerspruch abgelaufen, `consented` = die Person hat auf den Widerspruch verzichtet (bzw. dem Übergang zugestimmt). Ein
+ * Widerspruch ist kein Stand, sondern verschiebt die Person nach Pool 1 (`objected613a`).
  */
 export type TransferConsent = 'pending' | 'no_objection' | 'consented'
 
@@ -138,8 +141,14 @@ export interface PoolPerson {
    * Weiterbeschäftigungsprüfung: Ein Übergang ist kein Personalabbau. Fehlt die Angabe, liegt die Person in Pool 1.
    */
   transfer?: boolean
-  /** Pool 2: Stand der Unterrichtung bzw. Zustimmung; fehlt die Angabe, gilt `pending` */
+  /** Pool 2: Stand des Übergangs (Widerspruch noch möglich, Frist abgelaufen, Verzicht); fehlt die Angabe, gilt `pending` */
   transferConsent?: TransferConsent
+  /**
+   * Pool 2: Zugang der Unterrichtung nach § 613a Abs. 5 BGB bei der Person (ISO-Datum JJJJ-MM-TT). Mit ihm beginnt die
+   * Widerspruchsfrist von einem Monat (§ 613a Abs. 6 BGB, siehe `calculateObjectionDeadline` in betrvg.ts); fehlt er, ist
+   * die Unterrichtung nicht erfasst.
+   */
+  transferNoticeDate?: string
   /**
    * Die Person hat dem Übergang ihres Arbeitsverhältnisses widersprochen (§ 613a Abs. 6 BGB) und ist deshalb von Pool 2
    * nach Pool 1 gewechselt: Sie bleibt beim Alt-Arbeitgeber, ihr Verbleib ist ungeklärt, und sie zählt bei den
@@ -305,8 +314,10 @@ export interface PoolFinding extends FindingBase {
   isInternal: boolean
   /** Nur gesetzt, wenn die Person im Betriebsübergang übergeht (Pool 2): keine Verbleibsanfrage, siehe PoolPerson.transfer */
   transfer?: boolean
-  /** Pool 2: Stand der Unterrichtung bzw. Zustimmung, siehe PoolPerson.transferConsent */
+  /** Pool 2: Stand des Übergangs, siehe PoolPerson.transferConsent */
   transferConsent?: TransferConsent
+  /** Pool 2: Zugang der Unterrichtung nach § 613a Abs. 5 BGB, siehe PoolPerson.transferNoticeDate */
+  transferNoticeDate?: string
   /** Pool 1: Die Person hat dem Übergang widersprochen (§ 613a Abs. 6 BGB), siehe PoolPerson.objected613a */
   objected613a?: boolean
   /** Pool 2: geplante Zielstelle beim neuen Arbeitgeber, siehe PoolPerson.suggestedTargetId */

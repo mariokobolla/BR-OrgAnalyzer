@@ -31,3 +31,11 @@ export const HINT_TEXT = 'block text-xs font-normal text-slate-500'
 export const RADIO_OPTION =
   'flex cursor-pointer items-start gap-2 rounded-md border border-slate-200 px-3 py-2 text-sm ' +
   'has-[:checked]:border-blue-600 has-[:checked]:bg-blue-50 has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-50'
+
+/** Textfarbe eines Stands des Übergangs (`StatusTone` in transferStatus.ts): gesperrt, Warnung, offen, geklärt. */
+export const STATUS_TONE_TEXT = {
+  blocked: 'text-rose-800',
+  warning: 'text-amber-800',
+  info: 'text-indigo-800',
+  ok: 'text-emerald-800',
+} as const

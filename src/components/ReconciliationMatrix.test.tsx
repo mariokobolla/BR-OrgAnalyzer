@@ -71,11 +71,11 @@ describe('ReconciliationMatrix', () => {
       dom.show(<Host persons={personsOf()} />)
 
       expect(cells(rowOf('Person F'))[5]).toBe('Pool 1 (Bank SE): Verbleib ungeklärtWiderspruch § 613a Abs. 6')
-      expect(cells(rowOf('Person G')).slice(4, 6)).toEqual(['Vorschlag: B030', 'Pool 2: Übergang ohne Day-1-StelleUnterrichtung / Zustimmung offen'])
+      expect(cells(rowOf('Person G')).slice(4, 6)).toEqual(['Vorschlag: B030', 'Pool 2: Übergang ohne Day-1-StelleOffen – Widerspruch noch möglich'])
       expect(cells(rowOf('Person G'))[6]).toBe(
         'Übergang vorgesehen, Besetzungsvorschlag liegt vor, noch ohne Day-1-Stelle bei der Käufer-Niederlassung: Vorschlag übernehmen',
       )
-      expect(cells(rowOf('Person H'))[5]).toBe('Pool 2: Übergang ohne Day-1-StelleZustimmung erteilt')
+      expect(cells(rowOf('Person H'))[5]).toBe('Pool 2: Übergang ohne Day-1-StelleVerzicht auf Widerspruch erklärt')
       expect(cells(rowOf('Person I'))[6]).toBe('Rente: geordnetes Ausscheiden')
     })
 

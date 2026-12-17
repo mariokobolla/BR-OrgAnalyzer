@@ -65,7 +65,7 @@ import { checkGovernance, countSeverities } from './governanceCheck.ts'
 import { formatFte, formatPercent } from './fte.ts'
 import { hearingHeaderLines } from './hearing.ts'
 import { occupancyOf, occupantName } from './occupancy.ts'
-import { POOL_TITLE } from './pool.ts'
+import { ACQUIRER_POOL_TITLE, POOL_TITLE } from './pool.ts'
 import { capabilityDifference, capabilityHeads, summarizeTom, tomAlert, type CapabilityHeads } from './tom.ts'
 import { tsaFteOf } from './tsa.ts'
 import { effectiveDepartments, flattenTree, indexTree } from './tree.ts'
@@ -244,6 +244,12 @@ export interface MeetingDocument {
    * Interessenausgleich; kein Personalabbau und keine Verbleibsanfrage. Steht in Abschnitt 5.
    */
   transferPool: Hint[]
+  /**
+   * Überschrift und Einleitung des Abschnitts zu `transferPool`: in der Vorlage der Käufer-Niederlassung
+   * (`options.cockpit.role === 'buyer'`) „Übergang ohne Stelle (§ 613a BGB) – Zuordnung offen“, denn dort gibt es keinen Pool 1,
+   * und den Stand des Übergangs führt die Bank SE; sonst „Pool 2: Vorgesehene Übergänge …“ wie bisher.
+   */
+  transferPoolHeading: { title: string; intro: string }
   /** Prüfhinweis zur Weiterbeschäftigung, wenn Personen im Pool und unbesetzte Stellen im SOLL zugleich bestehen */
   continuedEmployment: ContinuedEmployment | null
   /** Befunde der Prüfung gegen die bankinterne Kompetenzordnung im Zuständigkeitsbereich des Betriebsrats; nicht blockierend */
@@ -454,6 +460,13 @@ export const DOCUMENT_TEXT = {
     'übergeht – zur Dokumentation für den Interessenausgleich (§ 112 BetrVG). Ein Übergang ist kein Personalabbau und ' +
     'keine Verbleibsanfrage. Jede Person kann dem Übergang innerhalb eines Monats nach der Unterrichtung widersprechen ' +
     '(§ 613a Abs. 6 BGB); sie bleibt dann beim bisherigen Arbeitgeber und steht in Pool 1.',
+  /** Pool der Käufer-Niederlassung im Aufbau (Vorlage 2) statt Pool 2, siehe `ACQUIRER_POOL_TITLE` in pool.ts */
+  acquirerPoolTitle: ACQUIRER_POOL_TITLE,
+  acquirerPoolIntro:
+    'Personen, deren Arbeitsverhältnis nach dem Plan der Bank SE im Betriebsübergang (§ 613a BGB) auf die ' +
+    'Käufer-Niederlassung übergeht und die dort noch keine Stelle haben. Jede Zuordnung zu einer Stelle ist vorläufig, ' +
+    'solange ein Widerspruch noch möglich ist (§ 613a Abs. 6 BGB: ein Monat nach Zugang einer ordnungsgemäßen ' +
+    'Unterrichtung). Den Stand des Übergangs und einen Widerspruch führt die Bank SE; wer widerspricht, bleibt dort beschäftigt.',
   continuedEmploymentTitle: CONTINUED_EMPLOYMENT_TITLE,
   governanceEmpty:
     'Im Zuständigkeitsbereich des Betriebsrats wurden keine Auffälligkeiten gegenüber der bankinternen Kompetenzordnung erkannt.',
@@ -1166,6 +1179,10 @@ export function buildMeetingDocument(
     outside,
     pool,
     transferPool,
+    transferPoolHeading:
+      options.cockpit?.role === 'buyer'
+        ? { title: DOCUMENT_TEXT.acquirerPoolTitle, intro: DOCUMENT_TEXT.acquirerPoolIntro }
+        : { title: DOCUMENT_TEXT.transferPoolTitle, intro: DOCUMENT_TEXT.transferPoolIntro },
     continuedEmployment,
     governance,
     // Nur in der Vorlage der Käufer-Niederlassung, unabhängig davon, ob der Cockpit-Abschnitt Inhalt hat.

@@ -346,17 +346,27 @@ describe('buildPoolTile', () => {
   })
 
   it.each([
-    ['en', 'Retention unresolved', 'formerly ZV05 Sachbearbeiter', '[FRA] [INT] [G8] [0.6 FTE]', 'Objection § 613a para. 6', 'Information / consent pending', 'Consent given · Target position N010'],
+    [
+      'en',
+      'Retention unresolved',
+      'formerly ZV05 Sachbearbeiter',
+      '[FRA] [INT] [G8] [0.6 FTE]',
+      'Objection § 613a para. 6',
+      'Open – objection still possible',
+      'Waiver of objection declared · Target position N010',
+      'Objection possible until 18/01/2027',
+    ],
     [
       'fr',
       'Maintien non résolu',
       'précédemment ZV05 Sachbearbeiter',
       '[FRA] [INT] [G8] [0,6 ETP]',
       'Opposition § 613a al. 6',
-      'Information / accord en attente',
-      'Accord donné · Poste cible N010',
+      'Ouvert – opposition encore possible',
+      'Renonciation à l’opposition déclarée · Poste cible N010',
+      'Opposition possible jusqu’au 18/01/2027',
     ],
-  ] as const)('beschriftet die Pool-Kacheln in der Sprache (%s)', (locale, open, former, features, objection, pending, planned) => {
+  ] as const)('beschriftet die Pool-Kacheln in der Sprache (%s)', (locale, open, former, features, objection, pending, planned, deadline) => {
     const tileOf = (finding: PoolFinding, fte?: number) => buildPoolTile({ finding, fte, width: 3, height: 0.84, locale })
     const pool1 = tileOf(base, 0.6)
     expect(pool1.kind).toBe('pool1')
@@ -365,7 +375,9 @@ describe('buildPoolTile', () => {
     expect(texts(pool1)).toContain(features)
     expect(texts(tileOf({ ...base, objected613a: true }))).toContain(objection)
     expect(texts(tileOf({ ...base, transfer: true }))).toContain(pending)
-    expect(texts(tileOf({ ...base, transfer: true, transferConsent: 'consented', suggestedTargetId: 'N010' }))).toContain(planned)
+    expect(texts(tileOf({ ...base, transfer: true, transferConsent: 'consented', suggestedTargetId: 'N010' })).join(' ')).toContain(planned)
+    // Offener Stand mit Zugang der Unterrichtung: Fristende (ein Monat, 17.01.2027 ist ein Sonntag, also Montag)
+    expect(texts(tileOf({ ...base, transfer: true, transferNoticeDate: '2026-12-17' })).join(' ')).toContain(deadline)
     // Der Name ist eine Eingabe und bleibt.
     expect(pool1.lines[0]).toMatchObject({ text: 'Jan Klein', bold: true })
   })

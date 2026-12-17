@@ -137,6 +137,20 @@ describe('Einleitung von Abschnitt 6 in der Vorlage der Käufer-Niederlassung', 
       expect(governanceIntroText(document)).toBe(DOCUMENT_TEXT.governanceIntro)
     }
   })
+
+  it('nennt Pool 2 in der Vorlage der Käufer-Niederlassung „Übergang ohne Stelle“: Dort gibt es keinen Pool 1', () => {
+    expect(build(assembleCockpitData(plainInput('buyer'))).transferPoolHeading).toEqual({
+      title: 'Übergang ohne Stelle (§ 613a BGB) – Zuordnung offen',
+      intro: DOCUMENT_TEXT.acquirerPoolIntro,
+    })
+    expect(DOCUMENT_TEXT.acquirerPoolIntro).toContain('Den Stand des Übergangs und einen Widerspruch führt die Bank SE')
+    for (const cockpit of [undefined, assembleCockpitData(plainInput('bank'))]) {
+      expect(build(cockpit).transferPoolHeading).toEqual({
+        title: DOCUMENT_TEXT.transferPoolTitle,
+        intro: DOCUMENT_TEXT.transferPoolIntro,
+      })
+    }
+  })
 })
 
 describe('TOM- und FTE-Bilanz mit TSA', () => {

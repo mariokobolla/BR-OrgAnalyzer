@@ -19,8 +19,18 @@ interface ReleasePersonDialogProps {
   person?: string
   /** Personen, die bei `person` auf der Stelle bleiben */
   sharedWith?: string
-  /** `transfer`: Die Person kommt in Pool 2 (Übergang § 613a BGB) statt in Pool 1; ohne Wirkung bei `REMOVE` */
-  onConfirm: (mode: ReleaseMode, transfer: boolean) => void
+  /**
+   * Käufer-Niederlassung im Aufbau: Statt Pool 1 oder Pool 2 bleibt die Person im Übergang (Pool „Übergang ohne Stelle –
+   * Zuordnung offen“); mit `canObject` (eine interne Person) lässt sich stattdessen ihr Widerspruch gegen den Übergang
+   * erfassen, der bei der Bank SE wirkt.
+   */
+  acquirer?: { canObject: boolean }
+  /**
+   * `transfer`: Die Person kommt in Pool 2 (Übergang § 613a BGB) statt in Pool 1; ohne Wirkung bei `REMOVE`. Bei der
+   * Käufer-Niederlassung im Aufbau (`acquirer`) ist `transfer` außer bei `REMOVE` immer true, und `objection` meldet die Wahl
+   * „Widerspruch gegen den Übergang“; sonst fehlt `objection`.
+   */
+  onConfirm: (mode: ReleaseMode, transfer: boolean, objection?: boolean) => void
   onClose: () => void
 }
 
@@ -32,6 +42,7 @@ export function ReleasePersonDialog({
   persons = 1,
   person,
   sharedWith,
+  acquirer,
   onConfirm,
   onClose,
 }: ReleasePersonDialogProps) {
@@ -41,6 +52,7 @@ export function ReleasePersonDialog({
   const id = useId()
   const [mode, setMode] = useState<ReleaseMode>('VACATE')
   const [transfer, setTransfer] = useState(false)
+  const [objection, setObjection] = useState(false)
 
   useEffect(() => {
     const dialog = dialogRef.current
@@ -49,7 +61,8 @@ export function ReleasePersonDialog({
 
   const submit = (event: FormEvent) => {
     event.preventDefault()
-    onConfirm(mode, mode !== 'REMOVE' && transfer)
+    if (acquirer) onConfirm(mode, mode !== 'REMOVE', mode !== 'REMOVE' && acquirer.canObject && objection)
+    else onConfirm(mode, mode !== 'REMOVE' && transfer)
   }
 
   const promotion = reports > 0 ? t.pool.shared.promotion(reports) : ''
@@ -134,35 +147,69 @@ export function ReleasePersonDialog({
             </label>
           </fieldset>
 
-          <fieldset className="space-y-2" disabled={mode === 'REMOVE'}>
-            <legend className={LABEL}>{many && !single ? text.poolQuestion.many : text.poolQuestion.one}</legend>
-            <label className={RADIO_OPTION}>
-              <input
-                type="radio"
-                name={`${id}-pool`}
-                className="mt-1"
-                checked={mode !== 'REMOVE' && !transfer}
-                onChange={() => setTransfer(false)}
-              />
-              <span className="font-semibold">
-                {t.pool.names.pool1}
-                <span className={HINT_TEXT}>{text.pool1Hint}</span>
-              </span>
-            </label>
-            <label className={RADIO_OPTION}>
-              <input
-                type="radio"
-                name={`${id}-pool`}
-                className="mt-1"
-                checked={mode !== 'REMOVE' && transfer}
-                onChange={() => setTransfer(true)}
-              />
-              <span className="font-semibold">
-                {text.pool2.label}
-                <span className={HINT_TEXT}>{text.pool2.hint}</span>
-              </span>
-            </label>
-          </fieldset>
+          {acquirer ? (
+            <fieldset className="space-y-2" disabled={mode === 'REMOVE'}>
+              <legend className={LABEL}>{many && !single ? text.acquirer.question.many : text.acquirer.question.one}</legend>
+              <label className={RADIO_OPTION}>
+                <input
+                  type="radio"
+                  name={`${id}-acquirer`}
+                  className="mt-1"
+                  checked={mode !== 'REMOVE' && !objection}
+                  onChange={() => setObjection(false)}
+                />
+                <span className="font-semibold">
+                  {t.pool.names.acquirerPool}
+                  <span className={HINT_TEXT}>{text.acquirer.stayHint}</span>
+                </span>
+              </label>
+              {acquirer.canObject && (
+                <label className={RADIO_OPTION}>
+                  <input
+                    type="radio"
+                    name={`${id}-acquirer`}
+                    className="mt-1"
+                    checked={mode !== 'REMOVE' && objection}
+                    onChange={() => setObjection(true)}
+                  />
+                  <span className="font-semibold">
+                    {text.acquirer.object.label}
+                    <span className={HINT_TEXT}>{text.acquirer.object.hint}</span>
+                  </span>
+                </label>
+              )}
+            </fieldset>
+          ) : (
+            <fieldset className="space-y-2" disabled={mode === 'REMOVE'}>
+              <legend className={LABEL}>{many && !single ? text.poolQuestion.many : text.poolQuestion.one}</legend>
+              <label className={RADIO_OPTION}>
+                <input
+                  type="radio"
+                  name={`${id}-pool`}
+                  className="mt-1"
+                  checked={mode !== 'REMOVE' && !transfer}
+                  onChange={() => setTransfer(false)}
+                />
+                <span className="font-semibold">
+                  {t.pool.names.pool1}
+                  <span className={HINT_TEXT}>{text.pool1Hint}</span>
+                </span>
+              </label>
+              <label className={RADIO_OPTION}>
+                <input
+                  type="radio"
+                  name={`${id}-pool`}
+                  className="mt-1"
+                  checked={mode !== 'REMOVE' && transfer}
+                  onChange={() => setTransfer(true)}
+                />
+                <span className="font-semibold">
+                  {text.pool2.label}
+                  <span className={HINT_TEXT}>{text.pool2.hint}</span>
+                </span>
+              </label>
+            </fieldset>
+          )}
 
           {external && (
             <p className="rounded-md bg-slate-100 px-3 py-2 text-xs text-slate-700">

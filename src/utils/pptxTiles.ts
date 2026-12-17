@@ -1,8 +1,8 @@
 import type { DiffFinding, EmployeeNode, FindingKind, PoolFinding } from '../types.ts'
-import { formatFteFor, formatPercentFor } from '../i18n/format.ts'
+import { formatDateFor, formatFteFor, formatPercentFor } from '../i18n/format.ts'
 import type { Locale } from '../i18n/locale.ts'
 import { slideTextsFor } from '../i18n/pptx/index.ts'
-import { CONSENT_KINDS } from './betrvg.ts'
+import { CONSENT_KINDS, calculateObjectionDeadline } from './betrvg.ts'
 import { TILE_PRIORITY } from './findingText.ts'
 import { occupancyOf, occupantName } from './occupancy.ts'
 import { TILE_HEIGHT } from './orgLayout.ts'
@@ -381,8 +381,14 @@ export function buildPoolTile({ finding, fte, width, height, style: look = DEFAU
   const kind: TileKind = !finding.brRelevant ? 'outside' : transfer ? 'pool2' : objection ? 'pool1Objection' : 'pool1'
   const style = kindStyle(kind, palette)
 
+  const consent = transferConsentOf(finding)
+  // Offen mit erfasstem Zugang der Unterrichtung: „Widerspruch möglich bis …“ nennt Stand und Fristende in einer kurzen Zeile.
+  const deadline = transfer && consent === 'pending' ? calculateObjectionDeadline(finding.transferNoticeDate) : null
   const status = transfer
-    ? [text.pool.consent[transferConsentOf(finding)], finding.suggestedTargetId ? text.pool.targetPosition(finding.suggestedTargetId) : '']
+    ? [
+        deadline ? text.pool.deadline(formatDateFor(deadline.deadline, locale)) : text.pool.consent[consent],
+        finding.suggestedTargetId ? text.pool.targetPosition(finding.suggestedTargetId) : '',
+      ]
         .filter(Boolean)
         .join(' · ')
     : objection

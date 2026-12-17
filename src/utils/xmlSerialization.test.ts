@@ -454,6 +454,20 @@ describe('XML-Speicherung: zwei Pools, Besetzungsvorschläge, Übergangsmandat u
     expect(() => pool('objected613a="ja"')).toThrow('Person 1: „objected613a“ muss true oder false sein.')
   })
 
+  it('speichert den Zugang der Unterrichtung (§ 613a Abs. 5 BGB) in Pool 2 und überliest ein ungültiges Datum', () => {
+    const informed: PoolPerson = { ...BASE, transfer: true, transferNoticeDate: '2026-12-17' }
+    const xml = exportToXml(plain({ sollPool: [informed] }), { createdAt: CREATED })
+
+    expect(xml).toContain('transfer="true" transferNoticeDate="2026-12-17"')
+    expect(importFromXml(xml).sollPool).toEqual([informed])
+    // Der Zugang gehört zu Pool 2; ein ungültiges Datum bricht das Lesen nicht ab.
+    expect(pool('transferNoticeDate="2026-12-17"')).not.toHaveProperty('transferNoticeDate')
+    expect(pool('transfer="true" transferNoticeDate="17.12.2026"')).toEqual(pool('transfer="true"'))
+    expect(exportToXml(plain({ sollPool: [{ ...BASE, transferNoticeDate: '2026-12-17' }] }), { createdAt: CREATED })).not.toContain(
+      'transferNoticeDate',
+    )
+  })
+
   it('schreibt Besetzungsvorschläge als suggestedOccupant unter die Stelle und stellt sie unverändert wieder her', () => {
     const FIONA = { name: 'Fiona Neu', personnelNumber: 'b30001', fte: 0.6, isInternal: true }
     const GERD = { name: 'Gerd Extern', fte: 1, isInternal: false }

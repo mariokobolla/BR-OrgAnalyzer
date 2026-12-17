@@ -95,6 +95,13 @@ export const de = {
       sollFocus:
         'Teilbaum im Fokus: Kacheln per Drag & Drop innerhalb des Teilbaums umhängen; Personen ohne Stelle kommen in Pool 1 ' +
         '(Verbleib ungeklärt) oder Pool 2 (Übergang § 613a).',
+      /** Käufer-Niederlassung im Aufbau: nur der Pool „Übergang ohne Stelle“ */
+      sollAcquirer:
+        'Kacheln per Drag & Drop umhängen; Personen ohne Stelle bleiben im Übergang (Pool „Übergang ohne Stelle“). Den Stand des ' +
+        'Übergangs pflegt die Bank SE.',
+      sollFocusAcquirer:
+        'Teilbaum im Fokus: Kacheln per Drag & Drop innerhalb des Teilbaums umhängen; Personen ohne Stelle bleiben im Übergang ' +
+        '(Pool „Übergang ohne Stelle“).',
     },
     /** Text eines leeren Baums, wenn der Grund nicht „noch keine Stellen“ ist */
     empty: {
@@ -269,6 +276,9 @@ export const de = {
     /** Pool und Besetzungen; die übrigen Rückmeldungen erzeugen die Funktionen aus `utils/findingText.ts` */
     poolDismissed: (person: string) =>
       `${person} ist aus dem Pool entfernt und gilt als ausgeschieden (gewöhnlicher Wegfall). „Rückgängig“ stellt den Eintrag wieder her.`,
+    /** Käufer-Niederlassung im Aufbau: nur der Pool-Eintrag entfällt, ein Ausscheiden erfasst die Bank SE */
+    poolRemoved: (person: string) =>
+      `${person} ist aus dem Pool der Käufer-Niederlassung entfernt; ein Ausscheiden erfasst die Bank SE. „Rückgängig“ stellt den Eintrag wieder her.`,
   },
 
   /** Rückfragen vor Aktionen, die Stand verwerfen (`window.confirm`); Antwort „OK“ führt die Aktion aus */
@@ -426,6 +436,12 @@ export const en: typeof de = {
       sollFocus:
         'Sub-tree in focus: drag and drop tiles to move them within the sub-tree; persons without a position go to Pool 1 ' +
         '(retention unresolved) or Pool 2 (transfer § 613a).',
+      sollAcquirer:
+        'Drag and drop tiles to move them; persons without a position remain in transfer (pool “Transfer without position”). ' +
+        'Bank SE maintains the transfer status.',
+      sollFocusAcquirer:
+        'Sub-tree in focus: drag and drop tiles to move them within the sub-tree; persons without a position remain in transfer ' +
+        '(pool “Transfer without position”).',
     },
     empty: {
       focusNotInIst: 'The focused position does not exist in the current state (new position in the target state).',
@@ -581,6 +597,8 @@ export const en: typeof de = {
 
     poolDismissed: (person: string) =>
       `${person} has been removed from the pool and counts as having left (ordinary removal). “Undo” restores the entry.`,
+    poolRemoved: (person: string) =>
+      `${person} has been removed from the buyer branch pool; a departure is recorded at Bank SE. “Undo” restores the entry.`,
   },
 
   confirms: {
@@ -729,6 +747,12 @@ export const fr: typeof de = {
       sollFocus:
         'Sous-arbre ciblé\u00A0: déplacez les tuiles par glisser-déposer au sein du sous-arbre\u00A0; les personnes sans poste vont ' +
         'dans le Pool 1 (maintien non résolu) ou le Pool 2 (transfert § 613a).',
+      sollAcquirer:
+        'Déplacez les tuiles par glisser-déposer\u00A0; les personnes sans poste restent en transfert (pool «\u00A0Transfert sans ' +
+        'poste\u00A0»). Bank SE gère le statut du transfert.',
+      sollFocusAcquirer:
+        'Sous-arbre ciblé\u00A0: déplacez les tuiles par glisser-déposer au sein du sous-arbre\u00A0; les personnes sans poste restent ' +
+        'en transfert (pool «\u00A0Transfert sans poste\u00A0»).',
     },
     empty: {
       focusNotInIst: 'Le poste ciblé n’existe pas dans la situation actuelle (nouveau poste dans la situation cible).',
@@ -892,6 +916,8 @@ export const fr: typeof de = {
 
     poolDismissed: (person: string) =>
       `La personne ${person} est retirée du pool et compte comme ayant quitté l’entreprise (suppression ordinaire). «\u00A0Défaire\u00A0» rétablit l’entrée.`,
+    poolRemoved: (person: string) =>
+      `La personne ${person} est retirée du pool de la succursale de l’acquéreur\u00A0; un départ est saisi chez Bank SE. «\u00A0Défaire\u00A0» rétablit l’entrée.`,
   },
 
   confirms: {

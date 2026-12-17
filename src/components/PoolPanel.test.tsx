@@ -8,7 +8,8 @@ import type { Locale } from '../i18n/locale.ts'
 import { MESSAGES } from '../i18n/messages.ts'
 import { countGermanFragments, expectNoGerman } from '../i18n/testDom.ts'
 import type { PoolPerson, TransferConsent } from '../types.ts'
-import { OBJECTION_LABEL, POOL1_TITLE, POOL2_TITLE, TRANSFER_CONSENT_LABELS } from '../utils/pool.ts'
+import { ACQUIRER_POOL_TITLE, OBJECTION_LABEL, POOL1_TITLE, POOL2_TITLE, TRANSFER_CONSENT_LABELS } from '../utils/pool.ts'
+import type { StatusView } from '../utils/transferStatus.ts'
 import { PoolPanel } from './PoolPanel.tsx'
 
 type Props = ComponentProps<typeof PoolPanel>
@@ -62,11 +63,13 @@ const props = (overrides: Partial<Props> = {}): Props => ({
   releasableOccupant: null,
   draggedPerson: null,
   targets: TARGETS,
+  today: '2027-01-04',
   onDragPerson: vi.fn(),
   onDropNode: vi.fn(),
   onMove: vi.fn(),
   onObject: vi.fn(),
   onConsent: vi.fn(),
+  onNoticeDate: vi.fn(),
   onTarget: vi.fn(),
   onAssign: vi.fn(),
   onDismiss: vi.fn(),
@@ -226,10 +229,18 @@ describe('PoolPanel: Mitarbeiter-Pools unter dem SOLL-Baum', () => {
         'Übergang § 613a',
         'Übergang im Betriebsübergang (§ 613a BGB) vorgesehen: kein Personalabbau, zählt nicht als Verbleibsanfrage',
       ])
-      expect([...gamma.querySelectorAll('label > span')].map((label) => label.textContent)).toEqual(['Status:', 'Zielstelle (neuer AG):'])
+      expect([...gamma.querySelectorAll('label > span')].map((label) => label.textContent)).toEqual([
+        'Status:',
+        'Unterrichtet am:',
+        'Zielstelle (neuer AG):',
+      ])
       const [consent, target] = selects(gamma)
-      expect(consent.getAttribute('aria-label')).toBe('Stand der Unterrichtung von Gamma (§ 613a BGB)')
-      expect(optionsOf(consent)).toEqual(['Unterrichtung / Zustimmung offen', 'Kein Widerspruch', 'Zustimmung erteilt'])
+      expect(consent.getAttribute('aria-label')).toBe('Stand des Übergangs von Gamma (§ 613a BGB)')
+      expect(optionsOf(consent)).toEqual([
+        'Offen – Widerspruch noch möglich',
+        'Kein Widerspruch (Frist abgelaufen)',
+        'Verzicht auf Widerspruch erklärt',
+      ])
       expect(optionsOf(consent)).toEqual(['pending', 'no_objection', 'consented'].map((value) => TRANSFER_CONSENT_LABELS[value as TransferConsent]))
       expect(target.getAttribute('aria-label')).toBe('Geplante Zielstelle von Gamma beim neuen Arbeitgeber')
       expect(optionsOf(target)).toEqual(['automatisch (bisherige Stelle)', 'N9', 'N1 Role X (vacant)', 'N2 Role Y (vacant)'])
@@ -435,14 +446,16 @@ describe('PoolPanel: Mitarbeiter-Pools unter dem SOLL-Baum', () => {
       expectNoGerman(gamma, locale)
       expect(optionsOf(consent)).toEqual(
         locale === 'en'
-          ? ['Information / consent pending', 'No objection', 'Consent given']
-          : ['Information / accord en attente', 'Pas d’opposition', 'Accord donné'],
+          ? ['Open – objection still possible', 'No objection (period expired)', 'Waiver of objection declared']
+          : ['Ouvert – opposition encore possible', 'Pas d’opposition (délai expiré)', 'Renonciation à l’opposition déclarée'],
       )
       expect(consent.getAttribute('aria-label')).toBe(
-        locale === 'en' ? 'Information status of Gamma (§ 613a BGB)' : 'Statut de l’information de Gamma (§ 613a BGB)',
+        locale === 'en' ? 'Transfer status of Gamma (§ 613a BGB)' : 'Statut du transfert de Gamma (§ 613a BGB)',
       )
       expect([...gamma.querySelectorAll('label > span')].map((label) => label.textContent)).toEqual(
-        locale === 'en' ? ['Status:', 'Target position (new employer):'] : ['Statut\u00A0:', 'Poste cible (nouvel employeur)\u00A0:'],
+        locale === 'en'
+          ? ['Status:', 'Informed on:', 'Target position (new employer):']
+          : ['Statut\u00A0:', 'Informé le\u00A0:', 'Poste cible (nouvel employeur)\u00A0:'],
       )
       expect(optionsOf(target)).toEqual([
         locale === 'en' ? 'automatic (previous position)' : 'automatique (poste précédent)',
@@ -625,12 +638,122 @@ describe('PoolPanel: Mitarbeiter-Pools unter dem SOLL-Baum', () => {
     )
     expect(container.querySelector('h3')?.textContent).toBe('Pool 1: No position / retention unresolved (former employer)3')
     expect(hints()).toEqual(['Drop here: move Alpha to Pool 2.'])
-    expect(tileOf('Gamma').querySelectorAll('select')[0].selectedOptions[0].textContent).toBe('Information / consent pending')
+    expect(tileOf('Gamma').querySelectorAll('select')[0].selectedOptions[0].textContent).toBe('Open – objection still possible')
 
     act(() => container.querySelector('button')!.click())
     expect(container.querySelector('h3')?.textContent).toBe('Pool 1\u00A0: Sans poste / maintien non résolu (ancien employeur)3')
     expect(hints()).toEqual(['Déposer ici\u00A0: déplacer Alpha vers le Pool 2.'])
-    expect(tileOf('Gamma').querySelectorAll('select')[0].selectedOptions[0].textContent).toBe('Information / accord en attente')
+    expect(tileOf('Gamma').querySelectorAll('select')[0].selectedOptions[0].textContent).toBe('Ouvert – opposition encore possible')
     expectNoGerman(container, 'fr')
+  })
+
+  describe('Zugang der Unterrichtung und Widerspruchsfrist in Pool 2 (Bank SE)', () => {
+    /** Gibt ein Datum ein wie ein Mensch: React liest es über das native Setzen und das Ereignis `input`. */
+    const enter = (input: HTMLInputElement, value: string) =>
+      act(() => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
+        input.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+
+    it('erfasst den Zugang der Unterrichtung und zeigt das Ende der Widerspruchsfrist mit den verbleibenden Tagen', () => {
+      const informed = POOL.map((entry, index) => (index === GAMMA ? { ...entry, transferNoticeDate: '2026-12-17' } : entry))
+      const properties = props({ pool: informed })
+      show(properties)
+      const date = tileOf('Gamma').querySelector<HTMLInputElement>('input[type="date"]')!
+
+      expect(date.value).toBe('2026-12-17')
+      expect(date.getAttribute('aria-label')).toBe('Zugang der Unterrichtung von Gamma (§ 613a Abs. 5 BGB)')
+      // Heute ist der 04.01.2027; 17.01.2027 ist ein Sonntag, die Frist endet am Montag.
+      expect(tileOf('Gamma').textContent).toContain('Widerspruchsfrist bis Mo., 18.01.2027 (noch 14 Tage)')
+
+      enter(date, '2026-12-20')
+      expect(properties.onNoticeDate).toHaveBeenLastCalledWith(GAMMA, '2026-12-20')
+      enter(date, '')
+      expect(properties.onNoticeDate).toHaveBeenLastCalledWith(GAMMA, undefined)
+    })
+
+    it('nennt ohne Zugang, dass die Frist noch nicht läuft, und bei geklärtem Stand nur das Fristende', () => {
+      show(props())
+      expect(tileOf('Gamma').textContent).toContain('Unterrichtung nicht erfasst – Frist läuft noch nicht')
+
+      const settled = POOL.map((entry, index) =>
+        index === GAMMA ? { ...entry, transferConsent: 'no_objection' as const, transferNoticeDate: '2026-12-17' } : entry,
+      )
+      show(props({ pool: settled, today: '2027-02-01' }))
+      expect(tileOf('Gamma').textContent).toContain('Widerspruchsfrist bis Mo., 18.01.2027')
+      expect(tileOf('Gamma').textContent).not.toContain('abgelaufen am')
+    })
+  })
+
+  describe('Käufer-Niederlassung im Aufbau: ein Pool „Übergang ohne Stelle“', () => {
+    /** Alpha offen, Beta mit Widerspruch bei der Bank SE, Gamma mit einem nur hier erfassten Widerspruch, Delta extern */
+    const ACQUIRER_POOL: readonly PoolPerson[] = [
+      person({ transfer: true }),
+      person({ oldNodeId: 'A2', name: 'Beta', personnelNumber: 'a2', transfer: true }),
+      person({ oldNodeId: 'A3', name: 'Gamma', personnelNumber: 'a3', objected613a: true }),
+      person({ oldNodeId: 'A4', name: 'Delta', personnelNumber: 'a4', transfer: true, isInternal: false }),
+    ]
+    const statusOf = (entry: PoolPerson): StatusView | null =>
+      entry.name === 'Alpha'
+        ? { text: 'Bank SE: Offen – Widerspruch noch möglich', title: 'Frist', tone: 'info', blocked: false }
+        : entry.name === 'Beta'
+          ? { text: 'Bank SE: Widerspruch § 613a Abs. 6 – bleibt bei der Bank SE', title: 'Sperre', tone: 'blocked', blocked: true }
+          : entry.name === 'Gamma'
+            ? { text: 'Widerspruch nur hier erfasst – bei der Bank SE erfassen', title: 'Sperre', tone: 'blocked', blocked: true }
+            : null
+    const acquirerProps = (overrides: Partial<Props> = {}) => props({ pool: ACQUIRER_POOL, acquirer: { statusOf }, ...overrides })
+
+    it('zeigt nur den Pool „Übergang ohne Stelle“: ohne Pool 1, ohne Stand zur Auswahl, ohne Zielstelle', () => {
+      show(acquirerProps())
+
+      expect(sections().map((section) => section.getAttribute('aria-label'))).toEqual([ACQUIRER_POOL_TITLE])
+      expect(container.querySelector('h3')?.textContent).toBe(`${ACQUIRER_POOL_TITLE}4`)
+      expect(container.querySelectorAll('select, input')).toHaveLength(0)
+      expect(tileOf('Alpha').textContent).toContain('Bank SE: Offen – Widerspruch noch möglich')
+      expect(buttonsOf(tileOf('Alpha')).map((entry) => entry.text)).toEqual(['Widerspruch erfassen', 'Stelle zuweisen', 'Entfernen'])
+      expect(buttonsOf(tileOf('Alpha'))[2].aria).toBe('Alpha aus dem Pool der Käufer-Niederlassung entfernen')
+      // Fremdpersonal geht nicht über und widerspricht nicht.
+      expect(buttonsOf(tileOf('Delta')).map((entry) => entry.text)).toEqual(['Stelle zuweisen', 'Entfernen'])
+    })
+
+    it('sperrt Personen mit Widerspruch und lässt einen nur hier erfassten Widerspruch bei der Bank SE erfassen', () => {
+      const properties = acquirerProps()
+      show(properties)
+      const beta = tileOf('Beta')
+
+      expect(beta.getAttribute('draggable')).toBe('false')
+      expect(tileOf('Alpha').getAttribute('draggable')).toBe('true')
+      const assign = button(beta, 'Stelle zuweisen')
+      expect(assign.disabled).toBe(true)
+      expect(assign.title).toBe('Widerspruch erfasst: Die Person bleibt bei der Bank SE und kann hier keine Stelle besetzen.')
+
+      act(() => button(tileOf('Gamma'), 'Bei der Bank SE erfassen').click())
+      expect(properties.onObject).toHaveBeenLastCalledWith(2)
+      act(() => button(tileOf('Alpha'), 'Widerspruch erfassen').click())
+      expect(properties.onObject).toHaveBeenLastCalledWith(0)
+      act(() => button(tileOf('Alpha'), 'Entfernen').click())
+      expect(properties.onDismiss).toHaveBeenCalledExactlyOnceWith(0)
+    })
+
+    it('legt eine abgelegte Kachel immer in den Pool „Übergang ohne Stelle“ und schiebt keine Personen zwischen Pools', () => {
+      const released = acquirerProps({ pool: [], releasableNodeId: 'P1' })
+      show(released)
+      expect(hints()).toEqual([
+        'Hier ablegen: Person von Stelle P1 lösen – die Stelle wird vakant, die Person kommt in den Pool „Übergang ohne Stelle“.',
+      ])
+      act(() => sections()[0].dispatchEvent(dragEvent('drop')))
+      expect(released.onDropNode).toHaveBeenCalledExactlyOnceWith('P1', undefined, true)
+
+      // Eine gezogene Person des Pools hat kein Ablageziel im Pool selbst.
+      show(acquirerProps({ draggedPerson: 0 }))
+      expect(hints()).toEqual([])
+    })
+
+    it('übersetzt den Pool der Käufer-Niederlassung', () => {
+      show(acquirerProps({ acquirer: { statusOf: () => null } }), 'en')
+      expect(container.querySelector('h3')?.textContent).toBe('Transfer without position (§ 613a BGB) – assignment open4')
+      expect(buttonsOf(tileOf('Gamma')).map((entry) => entry.text)).toEqual(['Record at Bank SE', 'Assign position', 'Remove'])
+      expectNoGerman(container, 'en')
+    })
   })
 })

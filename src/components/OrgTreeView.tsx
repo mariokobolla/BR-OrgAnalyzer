@@ -1,14 +1,15 @@
 import { useEffect, useEffectEvent, useMemo, useState, type DragEvent } from 'react'
 import { BookOpen, Check, ChevronDown, ChevronRight, Focus, MapPin, Pencil, Plus, Trash2, UserMinus, UserPlus } from 'lucide-react'
 import { formatFteFor, formatPercentFor, useI18n, type Locale } from '../i18n/index.ts'
-import type { DiffFinding, EmployeeNode, GovernanceFinding, OrgTree } from '../types.ts'
+import type { DiffFinding, EmployeeNode, GovernanceFinding, OrgTree, PositionOccupant } from '../types.ts'
 import type { FindingText } from '../utils/findingText.ts'
 import { severityPrefix } from '../utils/governanceCheck.ts'
 import { displayName, occupancyOf, occupantName } from '../utils/occupancy.ts'
+import type { StatusView } from '../utils/transferStatus.ts'
 import { flattenTree } from '../utils/tree.ts'
 import { hiddenCounts, isShownByFilter, type TreeFilterResult } from '../utils/treeFilter.ts'
 import { FINDING_STYLES, OUTSIDE_BADGE, tileStyle } from './findingStyles.ts'
-import { BUTTON_SMALL, ICON_BUTTON, TAG } from './ui.ts'
+import { BUTTON_SMALL, ICON_BUTTON, STATUS_TONE_TEXT, TAG } from './ui.ts'
 
 /** Besetzen von Stellen mit freier Kapazität (vakant oder Teilvakanz); nur im SOLL-Baum belegt. */
 export interface VacancyFilling {
@@ -23,6 +24,11 @@ export interface VacancyFilling {
   onFill: (targetId: string) => void
   /** „Vorschlag übernehmen“: Besetzungsvorschlag Nr. `suggestionIndex` der Stelle als Besetzung eintragen (§ 613a-Zuordnung) */
   onAcceptSuggestion?: (targetId: string, suggestionIndex: number) => void
+  /**
+   * Stand des Übergangs der vorgeschlagenen Person nach den Angaben der Bank SE (nur Käufer-Niederlassung im Aufbau): Er steht am
+   * Vorschlag; bei einem Widerspruch (`blocked`) lässt sich der Vorschlag nicht übernehmen. `null`: nichts anzuzeigen.
+   */
+  suggestionStatus?: (person: PositionOccupant) => StatusView | null
 }
 
 /** Zusammenspiel mit dem Mitarbeiter-Pool unter dem SOLL-Baum; nur dort belegt. */
@@ -481,6 +487,8 @@ export function OrgTreeView({
               <ul className="mt-1 space-y-1" aria-label={labels.suggestions.list(node.id)}>
                 {node.suggestedOccupants.map((person, index) => {
                   const name = occupantName(person)
+                  const status = fill?.suggestionStatus?.(person) ?? null
+                  const blocked = status?.blocked === true
                   return (
                     <li
                       key={`${index}-${name}`}
@@ -501,12 +509,18 @@ export function OrgTreeView({
                           type="button"
                           className={BUTTON_SMALL}
                           onClick={() => fill.onAcceptSuggestion?.(node.id, index)}
+                          disabled={blocked}
                           aria-label={labels.suggestions.accept.aria(name, node.id)}
-                          title={labels.suggestions.accept.title}
+                          title={blocked ? labels.suggestions.accept.blocked : labels.suggestions.accept.title}
                         >
                           <Check size={13} aria-hidden />
                           {labels.suggestions.accept.label}
                         </button>
+                      )}
+                      {status && (
+                        <span className={`basis-full font-semibold ${STATUS_TONE_TEXT[status.tone]}`} title={status.title}>
+                          {status.text}
+                        </span>
                       )}
                     </li>
                   )
